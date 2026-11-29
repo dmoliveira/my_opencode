@@ -35,12 +35,20 @@ const COMPACT_CONCISE_RUNTIME_CONTRACT = [
   "Pattern: [problem]. [cause]. [fix]. [next step].",
 ].join("\n")
 
-// Derived from agents_md/skills/concise-mode/SKILL.md after frontmatter removal
-// and trim. New canonical revisions must register a reviewed additive mapping.
+// Derived from ../agents_md/.agents/skills/concise-mode/SKILL.md after
+// frontmatter removal and trim. Keep older fingerprints for compatibility;
+// new canonical revisions must register a reviewed additive mapping.
 const CANONICAL_CONCISE_RUNTIME_CONTRACTS = new Map<
   string,
   { compactKind: "canonical-v1"; body: string }
 >([
+  [
+    "4b9cfe4d743790f2a0b278e2b01fa5f7850b49b40def5c041ce7fc9bbaf24699",
+    {
+      compactKind: "canonical-v1",
+      body: COMPACT_CONCISE_RUNTIME_CONTRACT,
+    },
+  ],
   [
     "bf27645f37241c9c852c030192f582a341d04376286a90e9c34bf5635d596580",
     {
@@ -177,18 +185,24 @@ function candidateSkillPaths(
     return cached.candidates
   }
   const candidates = [
-    resolve(directory, "skills", "concise-mode", "SKILL.md"),
-    resolve(directory, "..", "agents_md", "skills", "concise-mode", "SKILL.md"),
-    resolve(directory, "..", "agents.md", "skills", "concise-mode", "SKILL.md"),
-    join(home, ".config", "opencode", "agents_md", "skills", "concise-mode", "SKILL.md"),
+    resolve(directory, ".opencode", "skills", "concise-mode", "SKILL.md"),
+    resolve(directory, ".agents", "skills", "concise-mode", "SKILL.md"),
+    resolve(directory, "..", "agents_md", ".agents", "skills", "concise-mode", "SKILL.md"),
+    resolve(directory, "..", "agents.md", ".agents", "skills", "concise-mode", "SKILL.md"),
+    join(home, ".config", "opencode", "agents_md", ".agents", "skills", "concise-mode", "SKILL.md"),
   ]
   try {
     const siblings = readdirSync(siblingsRoot, { withFileTypes: true })
     for (const entry of siblings) {
-      if (!entry.isDirectory() || !entry.name.startsWith("agents_md")) {
+      if (
+        !entry.isDirectory() ||
+        (!entry.name.startsWith("agents_md") && !entry.name.startsWith("agents.md"))
+      ) {
         continue
       }
-      candidates.push(resolve(directory, "..", entry.name, "skills", "concise-mode", "SKILL.md"))
+      candidates.push(
+        resolve(directory, "..", entry.name, ".agents", "skills", "concise-mode", "SKILL.md"),
+      )
     }
   } catch {
     // best-effort sibling worktree discovery only

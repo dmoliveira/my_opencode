@@ -10,9 +10,11 @@ from typing import Any
 
 from gateway_state_protocol import (
     DomainMutation,
-    load_gateway_state as load_gateway_state_protocol,
     mutate_gateway_state_domain,
     update_gateway_state_domain,
+)
+from gateway_state_protocol import (
+    load_gateway_state as load_gateway_state_protocol,
 )
 
 UTC = getattr(datetime, "UTC", timezone.utc)
@@ -197,16 +199,26 @@ def set_default_mode(cwd: Path, mode: str, *, enabled: bool = True) -> dict[str,
 def concise_skill_candidates(cwd: Path) -> list[Path]:
     home = Path(os.environ.get("HOME") or str(Path.home())).expanduser()
     candidates = [
-        cwd / "skills" / "concise-mode" / "SKILL.md",
-        cwd.parent / "agents_md" / "skills" / "concise-mode" / "SKILL.md",
-        cwd.parent / "agents.md" / "skills" / "concise-mode" / "SKILL.md",
-        home / ".config" / "opencode" / "agents_md" / "skills" / "concise-mode" / "SKILL.md",
+        cwd / ".opencode" / "skills" / "concise-mode" / "SKILL.md",
+        cwd / ".agents" / "skills" / "concise-mode" / "SKILL.md",
+        cwd.parent / "agents_md" / ".agents" / "skills" / "concise-mode" / "SKILL.md",
+        cwd.parent / "agents.md" / ".agents" / "skills" / "concise-mode" / "SKILL.md",
+        home
+        / ".config"
+        / "opencode"
+        / "agents_md"
+        / ".agents"
+        / "skills"
+        / "concise-mode"
+        / "SKILL.md",
     ]
     try:
-        for sibling in cwd.parent.glob("agents_md*/skills/concise-mode/SKILL.md"):
-            candidates.append(sibling)
-    except Exception:
-        pass
+        for prefix in ("agents_md*", "agents.md*"):
+            candidates.extend(
+                cwd.parent.glob(f"{prefix}/.agents/skills/concise-mode/SKILL.md")
+            )
+    except OSError:
+        return candidates
     return candidates
 
 

@@ -6578,7 +6578,8 @@ exit 0
         )
         offroot_bg_payload = parse_json_output(bg_read_result.stdout)
         expect(
-            offroot_bg_payload.get("job", {}).get("cwd") == str(swarm_bg_workspace),
+            Path(offroot_bg_payload.get("job", {}).get("cwd", "")).resolve()
+            == swarm_bg_workspace.resolve(),
             "workflow swarm accept-handoff should enqueue background work against the swarm plan cwd",
         )
 

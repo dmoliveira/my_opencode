@@ -83,8 +83,10 @@ class OpenCodeSessionWrapperTest(unittest.TestCase):
                 self.assertEqual(payload["args"], ["--session", "synthetic id"])
                 self.assertEqual(payload["env"]["MY_OPENCODE_GATEWAY_EVENT_AUDIT"], "0")
                 self.assertEqual(
-                    payload["env"]["MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH"],
-                    str(self.project / ".opencode" / "gateway-events.jsonl"),
+                    Path(
+                        payload["env"]["MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH"]
+                    ).resolve(),
+                    (self.project / ".opencode" / "gateway-events.jsonl").resolve(),
                 )
                 self.assertEqual(
                     payload["env"]["MY_OPENCODE_GATEWAY_EVENT_AUDIT_MAX_BYTES"],

@@ -983,8 +983,11 @@ def _replacement_state(
             int(temporary.st_dev),
             int(temporary.st_ino),
         ) == temporary_identity
+        current_path = (
+            source_snapshot.path if source_snapshot is not None else authority.target
+        )
         current = _read_authorized_bytes(
-            authority, authority.target, max_bytes=max_bytes, allow_missing=True
+            authority, current_path, max_bytes=max_bytes, allow_missing=True
         )
         source_unchanged = (
             current is None

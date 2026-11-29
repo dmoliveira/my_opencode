@@ -17,6 +17,13 @@
 - do not maintain separate plugin packages for autopilot loop behavior
 - keep deterministic reason-code reporting for runtime routing and guardrails
 
+## Shared agent skills
+
+- Keep reusable, host-neutral skills canonical in the sibling `agents_md/.agents/skills/` tree. This repository exposes them through the root `.agents` symlink; do not copy them into `.opencode/skills/`.
+- Keep the 14 OpenCode-specific skills in `.opencode/skills/`. The shared `.agents/skills/` source is additive, and shared IDs must remain distinct from local IDs unless an intentional OpenCode-native override is documented.
+- OpenCode [discovers both `.agents/skills/` and `.opencode/skills/`](https://opencode.ai/v2/docs/skills); its documented source precedence places project `.opencode/skills/` after `.agents/skills/`, so native same-ID overrides win. The gateway concise-mode hook follows that source order and keeps sibling-repository fallbacks for command use outside normal discovery.
+- The concise-mode hook only injects deterministic context and compacts a fingerprint-matched canonical body. Lifecycle, TUI, session, and permission enforcement remain in native OpenCode/plugin paths; shared skills do not add enforcement, and MCP is not a substitute for synchronous host enforcement.
+
 ## Quality gates
 
 - `make validate`

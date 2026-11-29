@@ -24,14 +24,14 @@ const COMPACT_CONCISE_CONTRACT = [
   "Pattern: [problem]. [cause]. [fix]. [next step].",
 ].join("\n")
 const CANONICAL_CONCISE_FINGERPRINT =
-  "bf27645f37241c9c852c030192f582a341d04376286a90e9c34bf5635d596580"
+  "4b9cfe4d743790f2a0b278e2b01fa5f7850b49b40def5c041ce7fc9bbaf24699"
 
 function saveConciseState(directory, conciseMode) {
   saveGatewayConciseMode(directory, conciseMode, { lastUpdatedAt: nowIso() })
 }
 
 function writeConciseSkill(directory, content) {
-  const skillDirectory = join(directory, "skills", "concise-mode")
+  const skillDirectory = join(directory, ".agents", "skills", "concise-mode")
   mkdirSync(skillDirectory, { recursive: true })
   writeFileSync(join(skillDirectory, "SKILL.md"), content, "utf8")
 }
@@ -198,6 +198,37 @@ test("session-runtime-system-context compacts canonical lite context with exact 
   assert.equal(observation.sessionMarkerPresent, true)
 })
 
+test("session-runtime-system-context prefers an OpenCode-native concise override", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "gateway-session-runtime-override-"))
+  try {
+    writeConciseSkill(directory, "---\nname: concise-mode\n---\nShared concise rules.\n")
+    const nativeSkillDirectory = join(directory, ".opencode", "skills", "concise-mode")
+    mkdirSync(nativeSkillDirectory, { recursive: true })
+    writeFileSync(
+      join(nativeSkillDirectory, "SKILL.md"),
+      "---\nname: concise-mode\n---\nNative concise override.\n",
+      "utf8",
+    )
+    const hook = createSessionRuntimeSystemContextHook({
+      directory,
+      enabled: true,
+      conciseModeEnabled: true,
+      conciseDefaultMode: "lite",
+    })
+    const output = { system: ["baseline"] }
+    await hook.event("experimental.chat.system.transform", {
+      input: { sessionID: "session-native-override" },
+      output,
+      directory,
+    })
+    const concise = output.system.find((entry) => entry.startsWith("runtime_concise_mode:"))
+    assert.match(concise, /Native concise override\./)
+    assert.doesNotMatch(concise, /Shared concise rules\./)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 test("session-runtime-system-context canonical matching follows loader normalization and fails open", async () => {
   const canonical = `---\nname: concise-mode\n---\n${CANONICAL_CONCISE_BODY}\n`
   const outerBom = `---\nname: concise-mode\n---\n\uFEFF${CANONICAL_CONCISE_BODY}\uFEFF`
@@ -264,9 +295,9 @@ test("session-runtime-system-context keeps generic and specialized mode semantic
 test("session-runtime-system-context injects active concise mode from gateway state", async () => {
   const directory = mkdtempSync(join(tmpdir(), "gateway-session-runtime-system-"))
   try {
-    mkdirSync(join(directory, "skills", "concise-mode"), { recursive: true })
+    mkdirSync(join(directory, ".agents", "skills", "concise-mode"), { recursive: true })
     writeFileSync(
-      join(directory, "skills", "concise-mode", "SKILL.md"),
+      join(directory, ".agents", "skills", "concise-mode", "SKILL.md"),
       "---\nname: concise-mode\n---\nRespond terse. Keep technical terms exact.\n",
       "utf-8",
     )
@@ -309,8 +340,8 @@ test("session-runtime-system-context treats compact-contract custom files as pas
 test("session-runtime-system-context reloads changed concise skill body on later transforms", async () => {
   const directory = mkdtempSync(join(tmpdir(), "gateway-session-runtime-system-"))
   try {
-    mkdirSync(join(directory, "skills", "concise-mode"), { recursive: true })
-    const skillPath = join(directory, "skills", "concise-mode", "SKILL.md")
+    mkdirSync(join(directory, ".agents", "skills", "concise-mode"), { recursive: true })
+    const skillPath = join(directory, ".agents", "skills", "concise-mode", "SKILL.md")
     writeFileSync(skillPath, "---\nname: concise-mode\n---\nFirst concise rules.\n", "utf-8")
     saveConciseState(directory, {
         mode: "full",
@@ -362,6 +393,35 @@ test("session-runtime-system-context ignores concise mode from a different sessi
       directory,
     })
     assert.equal(output.system.some((line) => line.includes("runtime_concise_mode:")), false)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("session-runtime-system-context keeps explicit off ahead of the repo default", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "gateway-session-runtime-off-"))
+  try {
+    saveConciseState(directory, {
+      mode: "off",
+      source: "test",
+      sessionId: "session-explicit-off",
+      activatedAt: nowIso(),
+      updatedAt: nowIso(),
+    })
+    const hook = createSessionRuntimeSystemContextHook({
+      directory,
+      enabled: true,
+      conciseModeEnabled: true,
+      conciseDefaultMode: "lite",
+    })
+    const output = { system: ["baseline", "runtime_concise_mode: stale"] }
+    await hook.event("experimental.chat.system.transform", {
+      input: { sessionID: "session-explicit-off" },
+      output,
+      directory,
+    })
+    assert.equal(output.system.some((entry) => entry.startsWith("runtime_concise_mode:")), false)
+    assert.ok(output.system.some((entry) => entry.startsWith("runtime_session_context:")))
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
