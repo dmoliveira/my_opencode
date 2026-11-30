@@ -1,5 +1,5 @@
 ---
-status: doing
+status: done
 priority: high
 updated: 2026-11-30
 ---
@@ -45,3 +45,15 @@ Do not run the live Playwright CLI installer as part of this task.
   high-risk filesystem-write boundary.
 - `git diff --check`; inspect the complete diff for path/race and no-clobber
   regressions. No live npm/npx or Playwright install.
+
+## Outcome
+
+- Cache path traversal is descriptor-anchored and rejects unsafe or replaced
+  directories and files without repairing existing state.
+- npm config files are only created when absent; attestation publication is
+  exclusive and never replaces existing data.
+- Synthetic regressions pass, including symlink/hard-link preservation and
+  cleanup of an owned staging file after a failed write.
+- PR #819: https://github.com/dmoliveira/my_opencode/pull/819
+- The documented live-install safety hold remains unchanged; no live installer
+  was run.
