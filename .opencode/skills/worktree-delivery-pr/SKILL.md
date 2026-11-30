@@ -30,7 +30,14 @@ Run the smallest safe worktree-to-PR delivery flow with clear validation and cle
 - Validate the current diff before commit, then keep commit and push separate.
 - Re-check branch freshness before PR create or merge.
 - Prefer automation-safe `gh` usage and structured status output.
-- After merge, delete the task worktree and sync local `main`.
+- Before deleting a task worktree, complete the location-safe session handoff below; then sync local `main`.
+
+## Location-safe worktree cleanup
+- OpenCode 2.4.2 can leave sessions pointed at a managed worktree after it is removed. Later requests may fail with `Location not found`, while snapshot capture logs `ENOENT`. Do not assume worktree removal also relocates session history.
+- Before removing a worktree, identify the task's root OpenCode session and its subagents. If any still target that worktree, move the root session to the existing canonical checkout while the worktree still exists.
+- In this OpenCode harness, use the native session-move capability (`tools.opencode.session.move`) for the root session. Wait for the move to complete at a safe boundary, then verify the destination exists and the root and its subagents are no longer located inside the worktree. OpenCode V2 2.4.2+ also moves the session's subagents with the parent.
+- If the move is unavailable, fails, or cannot be verified—or if any affected session remains pointed at the worktree—retain the worktree and report a cleanup blocker. Never delete an active session's location.
+- To recover an already-orphaned session, move it through OpenCode's native session-move UI/API to the existing canonical checkout; do not recreate an empty directory or edit the runtime database.
 
 ## Evidence / Done
 - Worktree branch and Codememory session are explicit.
