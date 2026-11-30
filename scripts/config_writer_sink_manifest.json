@@ -839,18 +839,45 @@
   {
     "language": "python",
     "file": "devtools_command.py",
-    "function": "_prepare_private_directory",
-    "kind": "path.chmod",
-    "destination": "path",
+    "function": "_create_empty_private_file_at",
+    "kind": "os.open",
+    "destination": "name",
     "count": 1,
     "classification": "runtime_or_artifact_exemption"
   },
   {
     "language": "python",
     "file": "devtools_command.py",
-    "function": "_prepare_private_directory",
-    "kind": "path.mkdir",
-    "destination": "path",
+    "function": "_open_directory_at",
+    "kind": "os.mkdir",
+    "destination": "name",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "devtools_command.py",
+    "function": "_open_directory_at",
+    "kind": "os.open",
+    "destination": "name",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "devtools_command.py",
+    "function": "_open_private_directory",
+    "kind": "os.open",
+    "destination": "os.sep",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "devtools_command.py",
+    "function": "_read_private_file_at",
+    "kind": "os.open",
+    "destination": "name",
     "count": 1,
     "classification": "runtime_or_artifact_exemption"
   },
@@ -858,8 +885,8 @@
     "language": "python",
     "file": "devtools_command.py",
     "function": "_write_attestation",
-    "kind": "os.replace",
-    "destination": "destination",
+    "kind": "os.link",
+    "destination": "PLAYWRIGHT_CLI_ATTESTATION",
     "count": 1,
     "classification": "runtime_or_artifact_exemption"
   },
@@ -867,8 +894,8 @@
     "language": "python",
     "file": "devtools_command.py",
     "function": "_write_attestation",
-    "kind": "path.chmod",
-    "destination": "temporary",
+    "kind": "os.open",
+    "destination": "PLAYWRIGHT_CLI_ATTESTATION_STAGE",
     "count": 1,
     "classification": "runtime_or_artifact_exemption"
   },
@@ -876,27 +903,9 @@
     "language": "python",
     "file": "devtools_command.py",
     "function": "_write_attestation",
-    "kind": "path.write_text",
-    "destination": "temporary",
-    "count": 1,
-    "classification": "runtime_or_artifact_exemption"
-  },
-  {
-    "language": "python",
-    "file": "devtools_command.py",
-    "function": "prepare_playwright_cli_cache",
-    "kind": "path.chmod",
-    "destination": "config",
-    "count": 1,
-    "classification": "runtime_or_artifact_exemption"
-  },
-  {
-    "language": "python",
-    "file": "devtools_command.py",
-    "function": "prepare_playwright_cli_cache",
-    "kind": "path.write_text",
-    "destination": "config",
-    "count": 1,
+    "kind": "os.unlink",
+    "destination": "PLAYWRIGHT_CLI_ATTESTATION_STAGE",
+    "count": 2,
     "classification": "runtime_or_artifact_exemption"
   },
   {
