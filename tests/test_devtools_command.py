@@ -17,8 +17,8 @@ SCRIPTS = ROOT / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import devtools_command as devtools
 import auto_slash_schema
+import devtools_command as devtools
 from playwright_defaults import (
     PLAYWRIGHT_CLI_INTEGRITY,
     PLAYWRIGHT_CLI_LICENSE,
@@ -48,6 +48,24 @@ def completed(
     command: list[str], returncode: int = 0, stdout: str = "", stderr: str = ""
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+
+def private_cache(root: Path) -> Path:
+    cache = root / "playwright-cli" / PLAYWRIGHT_CLI_VERSION
+    cache.mkdir(parents=True, mode=0o700)
+    for directory in (root, root / "playwright-cli", cache):
+        directory.chmod(0o700)
+    return cache
+
+
+def attestation_payload() -> dict[str, object]:
+    return {
+        "package_spec": PLAYWRIGHT_CLI_PACKAGE_SPEC,
+        "command": list(devtools.PLAYWRIGHT_CLI_COMMAND),
+        "version_output": devtools.PLAYWRIGHT_CLI_VERSION_OUTPUT,
+        "source_revision": devtools.PLAYWRIGHT_CLI_SOURCE_REVISION,
+        "provenance": devtools.inspect_playwright_cli_metadata(metadata()),
+    }
 
 
 class DevtoolsPlaywrightCliTest(unittest.TestCase):
@@ -107,7 +125,9 @@ class DevtoolsPlaywrightCliTest(unittest.TestCase):
                 self.assertNotIn("OPENAI_API_KEY", env)
                 self.assertNotIn("NPM_TOKEN", env)
                 self.assertEqual("true", env["npm_config_ignore_scripts"])
-                self.assertEqual("https://registry.npmjs.org/", env["npm_config_registry"])
+                self.assertEqual(
+                    "https://registry.npmjs.org/", env["npm_config_registry"]
+                )
                 self.assertNotEqual(str(host_home), env["HOME"])
                 self.assertEqual("", Path(env["npm_config_userconfig"]).read_text())
                 self.assertEqual("", Path(env["npm_config_globalconfig"]).read_text())
@@ -121,12 +141,287 @@ class DevtoolsPlaywrightCliTest(unittest.TestCase):
                 json.loads(attestation.read_text())["package_spec"],
             )
             self.assertEqual("verified", devtools._attestation_state(cache))
+            existing_files = [
+                attestation,
+                cache / "user.npmrc",
+                cache / "global.npmrc",
+            ]
+            before = {
+                path: (
+                    path.read_bytes(),
+                    path.stat().st_mode,
+                    path.stat().st_ino,
+                    path.stat().st_mtime_ns,
+                )
+                for path in existing_files
+            }
+            self.assertEqual(0, devtools.install_tools(["playwright-cli"]))
+            self.assertEqual(
+                2, len([call for call, _env in calls if call[0] in {"npm", "npx"}])
+            )
+            self.assertEqual(
+                before,
+                {
+                    path: (
+                        path.read_bytes(),
+                        path.stat().st_mode,
+                        path.stat().st_ino,
+                        path.stat().st_mtime_ns,
+                    )
+                    for path in existing_files
+                },
+            )
             tampered = json.loads(attestation.read_text())
             tampered["provenance"]["expected"]["integrity"] = "sha512-drift"
             tampered["provenance"]["observed"]["integrity"] = "sha512-drift"
             attestation.write_text(json.dumps(tampered), encoding="utf-8")
             attestation.chmod(0o600)
             self.assertEqual("drift", devtools._attestation_state(cache))
+
+    def test_hardlinked_npm_config_fails_before_package_execution(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="devtools-hardlink-test-") as raw_tmp:
+            root = Path(raw_tmp).resolve()
+            cache = private_cache(root / "cache-root")
+            outside = root / "preserved-npmrc"
+            outside.write_text("registry=https://private.example/\n", encoding="utf-8")
+            outside.chmod(0o640)
+            os.link(outside, cache / "user.npmrc")
+            before = outside.stat()
+            calls: list[list[str]] = []
+
+            def run(command, **_kwargs):
+                command = list(command)
+                calls.append(command)
+                if Path(command[0]).name == "node":
+                    return completed(command, stdout="v22.0.0\n")
+                raise AssertionError("npm/npx must not run for unsafe cache state")
+
+            with (
+                patch.dict(
+                    os.environ,
+                    {devtools.PLAYWRIGHT_CLI_CACHE_ENV: str(root / "cache-root")},
+                    clear=True,
+                ),
+                patch.object(
+                    devtools.shutil,
+                    "which",
+                    side_effect=lambda name: f"/fake/{name}",
+                ),
+                patch.object(devtools.subprocess, "run", side_effect=run),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(1, devtools.install_playwright_cli())
+
+            after = outside.stat()
+            self.assertEqual(1, len(calls))
+            self.assertEqual("node", Path(calls[0][0]).name)
+            self.assertEqual("registry=https://private.example/\n", outside.read_text())
+            self.assertEqual(stat.S_IMODE(before.st_mode), stat.S_IMODE(after.st_mode))
+            self.assertEqual(before.st_mtime_ns, after.st_mtime_ns)
+            self.assertEqual(2, after.st_nlink)
+            self.assertEqual(before.st_ino, after.st_ino)
+
+    def test_symlinked_npm_config_is_preserved_and_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="devtools-symlink-test-") as raw_tmp:
+            root = Path(raw_tmp).resolve()
+            cache = private_cache(root / "cache-root")
+            outside = root / "preserved-npmrc"
+            outside.write_text("sensitive config\n", encoding="utf-8")
+            outside.chmod(0o600)
+            symlink = cache / "global.npmrc"
+            symlink.symlink_to(outside)
+            before = outside.stat()
+
+            with self.assertRaises(PermissionError):
+                devtools.prepare_playwright_cli_cache(
+                    root / "cache-root" / "playwright-cli" / PLAYWRIGHT_CLI_VERSION
+                )
+
+            after = outside.stat()
+            self.assertTrue(symlink.is_symlink())
+            self.assertEqual("sensitive config\n", outside.read_text())
+            self.assertEqual(before.st_mode, after.st_mode)
+            self.assertEqual(before.st_mtime_ns, after.st_mtime_ns)
+            self.assertEqual(before.st_ino, after.st_ino)
+
+    def test_unsafe_cache_directory_ancestor_is_not_followed(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="devtools-ancestor-test-") as raw_tmp:
+            root = Path(raw_tmp).resolve()
+            cache_root = root / "cache-root"
+            cache_root.mkdir(mode=0o700)
+            outside = root / "outside"
+            outside.mkdir(mode=0o700)
+            (cache_root / "playwright-cli").symlink_to(
+                outside, target_is_directory=True
+            )
+
+            with self.assertRaises(PermissionError):
+                devtools.prepare_playwright_cli_cache(
+                    cache_root / "playwright-cli" / PLAYWRIGHT_CLI_VERSION
+                )
+
+            self.assertEqual([], list(outside.iterdir()))
+
+    def test_attestation_stage_symlink_and_hardlink_are_never_written(self) -> None:
+        for kind in ("symlink", "hardlink"):
+            with (
+                self.subTest(kind=kind),
+                tempfile.TemporaryDirectory(
+                    prefix="devtools-attestation-stage-"
+                ) as raw_tmp,
+            ):
+                root = Path(raw_tmp).resolve()
+                cache = private_cache(root / "cache-root")
+                outside = root / "outside"
+                outside.write_text("preserve attestation target\n", encoding="utf-8")
+                outside.chmod(0o640)
+                stage = cache / devtools.PLAYWRIGHT_CLI_ATTESTATION_STAGE
+                if kind == "symlink":
+                    stage.symlink_to(outside)
+                else:
+                    os.link(outside, stage)
+                before = outside.stat()
+                calls: list[list[str]] = []
+
+                def run(command, _calls=calls, **_kwargs):
+                    command = list(command)
+                    _calls.append(command)
+                    if Path(command[0]).name == "node":
+                        return completed(command, stdout="v22.0.0\n")
+                    raise AssertionError(
+                        "npm/npx must not run for an unsafe attestation stage"
+                    )
+
+                with (
+                    patch.dict(
+                        os.environ,
+                        {devtools.PLAYWRIGHT_CLI_CACHE_ENV: str(root / "cache-root")},
+                        clear=True,
+                    ),
+                    patch.object(
+                        devtools.shutil,
+                        "which",
+                        side_effect=lambda name: f"/fake/{name}",
+                    ),
+                    patch.object(devtools.subprocess, "run", side_effect=run),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(1, devtools.install_playwright_cli())
+
+                with self.assertRaises(PermissionError):
+                    devtools._write_attestation(cache, attestation_payload())
+
+                after = outside.stat()
+                self.assertEqual(1, len(calls))
+                self.assertEqual("node", Path(calls[0][0]).name)
+                self.assertEqual("preserve attestation target\n", outside.read_text())
+                self.assertEqual(before.st_mode, after.st_mode)
+                self.assertEqual(before.st_mtime_ns, after.st_mtime_ns)
+                self.assertEqual(before.st_ino, after.st_ino)
+                self.assertTrue(
+                    stage.is_symlink() if kind == "symlink" else stage.exists()
+                )
+                self.assertFalse((cache / devtools.PLAYWRIGHT_CLI_ATTESTATION).exists())
+
+    def test_attestation_destination_symlink_and_hardlink_are_preserved(self) -> None:
+        for kind in ("symlink", "hardlink"):
+            with (
+                self.subTest(kind=kind),
+                tempfile.TemporaryDirectory(
+                    prefix="devtools-attestation-destination-"
+                ) as raw_tmp,
+            ):
+                root = Path(raw_tmp).resolve()
+                cache = private_cache(root / "cache-root")
+                payload = attestation_payload()
+                outside = root / "outside"
+                outside.write_text(
+                    json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+                )
+                outside.chmod(0o600)
+                destination = cache / devtools.PLAYWRIGHT_CLI_ATTESTATION
+                if kind == "symlink":
+                    destination.symlink_to(outside)
+                else:
+                    os.link(outside, destination)
+                before = outside.stat()
+
+                with self.assertRaises(PermissionError):
+                    devtools._write_attestation(cache, payload)
+
+                after = outside.stat()
+                self.assertEqual(
+                    json.dumps(payload, indent=2) + "\n", outside.read_text()
+                )
+                self.assertEqual(before.st_mode, after.st_mode)
+                self.assertEqual(before.st_mtime_ns, after.st_mtime_ns)
+                self.assertEqual(before.st_ino, after.st_ino)
+                self.assertTrue(
+                    destination.is_symlink()
+                    if kind == "symlink"
+                    else destination.exists()
+                )
+
+    def test_attestation_publication_is_idempotent_and_never_clobbers(self) -> None:
+        with tempfile.TemporaryDirectory(
+            prefix="devtools-attestation-test-"
+        ) as raw_tmp:
+            root = Path(raw_tmp).resolve()
+            cache = private_cache(root / "cache-root")
+            payload = attestation_payload()
+            devtools._write_attestation(cache, payload)
+            attestation = cache / devtools.PLAYWRIGHT_CLI_ATTESTATION
+            before = (
+                attestation.read_bytes(),
+                attestation.stat().st_mode,
+                attestation.stat().st_ino,
+                attestation.stat().st_mtime_ns,
+            )
+
+            devtools._write_attestation(cache, payload)
+            self.assertFalse(
+                (cache / devtools.PLAYWRIGHT_CLI_ATTESTATION_STAGE).exists()
+            )
+            self.assertEqual(
+                before,
+                (
+                    attestation.read_bytes(),
+                    attestation.stat().st_mode,
+                    attestation.stat().st_ino,
+                    attestation.stat().st_mtime_ns,
+                ),
+            )
+            changed = dict(payload)
+            changed["version_output"] = "drift"
+            with self.assertRaises(PermissionError):
+                devtools._write_attestation(cache, changed)
+            self.assertEqual(
+                before,
+                (
+                    attestation.read_bytes(),
+                    attestation.stat().st_mode,
+                    attestation.stat().st_ino,
+                    attestation.stat().st_mtime_ns,
+                ),
+            )
+
+    def test_failed_attestation_stage_write_cleans_up_only_its_own_file(self) -> None:
+        with tempfile.TemporaryDirectory(
+            prefix="devtools-attestation-write-failure-"
+        ) as raw_tmp:
+            root = Path(raw_tmp).resolve()
+            cache = private_cache(root / "cache-root")
+            stage = cache / devtools.PLAYWRIGHT_CLI_ATTESTATION_STAGE
+            destination = cache / devtools.PLAYWRIGHT_CLI_ATTESTATION
+
+            with (
+                patch.object(devtools.os, "write", side_effect=OSError("disk full")),
+                self.assertRaisesRegex(OSError, "disk full"),
+            ):
+                devtools._write_attestation(cache, attestation_payload())
+
+            self.assertFalse(stage.exists())
+            self.assertFalse(destination.exists())
 
     def test_node_before_18_fails_before_registry_or_package_execution(self) -> None:
         calls: list[list[str]] = []
@@ -202,8 +497,8 @@ class DevtoolsPlaywrightCliTest(unittest.TestCase):
             with self.subTest(targets=targets):
                 commands: list[list[str]] = []
 
-                def run(command, **_kwargs):
-                    commands.append(list(command))
+                def run(command, _commands=commands, **_kwargs):
+                    _commands.append(list(command))
                     return completed(list(command))
 
                 with (
@@ -232,13 +527,18 @@ class DevtoolsPlaywrightCliTest(unittest.TestCase):
 
     def test_unmanaged_host_targets_are_manual_only(self) -> None:
         for target in set(devtools.TOOLS) - {"ast-grep"}:
-            with self.subTest(target=target), patch.object(
-                devtools.shutil, "which", return_value=None
-            ), patch.object(
-                devtools.subprocess,
-                "run",
-                side_effect=AssertionError("host tool install must not execute a command"),
-            ), redirect_stdout(io.StringIO()) as output:
+            with (
+                self.subTest(target=target),
+                patch.object(devtools.shutil, "which", return_value=None),
+                patch.object(
+                    devtools.subprocess,
+                    "run",
+                    side_effect=AssertionError(
+                        "host tool install must not execute a command"
+                    ),
+                ),
+                redirect_stdout(io.StringIO()) as output,
+            ):
                 self.assertEqual(1, devtools.install_tools([target]))
                 self.assertIn("manage it manually", output.getvalue())
 
@@ -346,7 +646,9 @@ class DevtoolsPlaywrightCliTest(unittest.TestCase):
             self.assertEqual(1, devtools.hooks_install())
         self.assertIn("unable to run pre-commit", output.getvalue())
 
-    def test_doctor_treats_optional_absence_as_warning_without_running_package(self) -> None:
+    def test_doctor_treats_optional_absence_as_warning_without_running_package(
+        self,
+    ) -> None:
         commands: list[list[str]] = []
 
         def run(command, **_kwargs):
@@ -408,11 +710,15 @@ class DevtoolsPlaywrightCliTest(unittest.TestCase):
             }
             for name, data in devtools.TOOLS.items()
         }
-        with patch.object(devtools, "list_status", return_value=status), patch.object(
-            devtools,
-            "playwright_cli_status",
-            return_value={"ready": True},
-        ), redirect_stdout(io.StringIO()) as output:
+        with (
+            patch.object(devtools, "list_status", return_value=status),
+            patch.object(
+                devtools,
+                "playwright_cli_status",
+                return_value={"ready": True},
+            ),
+            redirect_stdout(io.StringIO()) as output,
+        ):
             self.assertEqual(1, devtools.print_doctor(json_output=True))
         report = json.loads(output.getvalue())
         self.assertEqual("FAIL", report["result"])
