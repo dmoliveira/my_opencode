@@ -181,7 +181,12 @@ def audit_has_value_for_reason_code(
     return False
 
 
-def isolated_probe_env(home_dir: Path, audit_path: Path) -> dict[str, str]:
+def isolated_probe_env(
+    home_dir: Path,
+    audit_path: Path,
+    *,
+    gateway_config_path: Path | None = None,
+) -> dict[str, str]:
     env = {
         key: value
         for key in (
@@ -215,6 +220,8 @@ def isolated_probe_env(home_dir: Path, audit_path: Path) -> dict[str, str]:
             "MY_OPENCODE_GATEWAY_EVENT_AUDIT": "1",
         }
     )
+    if gateway_config_path is not None:
+        env["MY_OPENCODE_GATEWAY_CONFIG_PATH"] = str(gateway_config_path.resolve())
     runtime_session_id = os.environ.get("OPENCODE_SESSION_ID", "").strip()
     if runtime_session_id:
         env["OPENCODE_SESSION_ID"] = runtime_session_id
@@ -245,9 +252,11 @@ def collect_direct_result(
         + ";\n",
         encoding="utf-8",
     )
+    gateway_config_path: Path | None = None
     if loader_only:
+        gateway_config_path = project_dir / ".opencode" / "gateway-core.config.json"
         write_json(
-            project_dir / ".opencode" / "gateway-core.config.json",
+            gateway_config_path,
             {"hooks": {"enabled": False}},
         )
 
@@ -258,7 +267,11 @@ def collect_direct_result(
         run_result = run_command(
             ["opencode", "debug", "config", "--print-logs", "--log-level", "INFO"],
             cwd=project_dir,
-            env=isolated_probe_env(home_dir, audit_path),
+            env=isolated_probe_env(
+                home_dir,
+                audit_path,
+                gateway_config_path=gateway_config_path,
+            ),
             timeout=run_timeout,
         )
     except subprocess.TimeoutExpired as error:
@@ -276,10 +289,25 @@ def collect_direct_result(
     hooks_disabled = audit_has_value_for_reason_code(
         audit_log, "gateway_runtime_bootstrap", "hooks_enabled", False
     )
+    loader_config_loaded = (
+        not loader_only
+        or (
+            gateway_config_path is not None
+            and audit_has_value_for_reason_code(
+                audit_log, "gateway_runtime_bootstrap", "sidecar_loaded", True
+            )
+            and audit_has_value_for_reason_code(
+                audit_log,
+                "gateway_runtime_bootstrap",
+                "sidecar_path",
+                str(gateway_config_path.resolve()),
+            )
+        )
+    )
     passed = (
         run_result.returncode == 0
         and bootstrap_seen
-        and (not loader_only or hooks_disabled)
+        and (not loader_only or (loader_config_loaded and hooks_disabled))
     )
     return {
         "mode": "direct",
@@ -303,6 +331,8 @@ def collect_direct_result(
             if passed
             else "debug_config_nonzero_exit"
             if run_result.returncode != 0
+            else "runtime_bootstrap_config_not_loaded"
+            if loader_only and bootstrap_seen and not loader_config_loaded
             else "runtime_bootstrap_hooks_not_disabled"
             if loader_only and bootstrap_seen
             else "runtime_bootstrap_missing"

@@ -24,6 +24,7 @@ class GatewayPluginRuntimeSmokeTest(unittest.TestCase):
         def fake_run(command, *, cwd, env, timeout):
             sidecar = Path(cwd) / ".opencode" / "gateway-core.config.json"
             self.assertFalse(sidecar.exists())
+            self.assertNotIn("MY_OPENCODE_GATEWAY_CONFIG_PATH", env)
             audit_path = Path(env["MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH"])
             audit_path.write_text(
                 json.dumps(
@@ -51,11 +52,16 @@ class GatewayPluginRuntimeSmokeTest(unittest.TestCase):
         def fake_run(command, *, cwd, env, timeout):
             sidecar = Path(cwd) / ".opencode" / "gateway-core.config.json"
             self.assertEqual({"hooks": {"enabled": False}}, json.loads(sidecar.read_text()))
+            self.assertEqual(
+                str(sidecar.resolve()), env["MY_OPENCODE_GATEWAY_CONFIG_PATH"]
+            )
             audit_path = Path(env["MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH"])
             audit_path.write_text(
                 json.dumps(
                     {
                         "reason_code": "gateway_runtime_bootstrap",
+                        "sidecar_loaded": True,
+                        "sidecar_path": str(sidecar.resolve()),
                         "hooks_enabled": True,
                     }
                 )
@@ -72,6 +78,35 @@ class GatewayPluginRuntimeSmokeTest(unittest.TestCase):
             self.assertEqual("FAIL", result["result"])
             self.assertEqual(
                 "runtime_bootstrap_hooks_not_disabled", result["reason"]
+            )
+
+    def test_direct_loader_only_probe_requires_explicit_sidecar_load(self) -> None:
+        module = importlib.import_module("gateway_local_plugin_runtime_smoke")
+
+        def fake_run(command, *, cwd, env, timeout):
+            audit_path = Path(env["MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH"])
+            audit_path.write_text(
+                json.dumps(
+                    {
+                        "reason_code": "gateway_runtime_bootstrap",
+                        "sidecar_loaded": False,
+                        "sidecar_path": env["MY_OPENCODE_GATEWAY_CONFIG_PATH"],
+                        "hooks_enabled": False,
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp) / "direct-loader-only"
+            with patch.object(module, "run_command", side_effect=fake_run):
+                result = module.collect_direct_result(work_dir, 10, loader_only=True)
+
+            self.assertEqual("FAIL", result["result"])
+            self.assertEqual(
+                "runtime_bootstrap_config_not_loaded", result["reason"]
             )
 
     def test_tuple_probe_retains_only_sanitized_evidence_and_cleans_files(self) -> None:
@@ -121,16 +156,24 @@ class GatewayPluginRuntimeSmokeTest(unittest.TestCase):
                     {"hooks": {"enabled": False}},
                     json.loads(sidecar.read_text(encoding="utf-8")),
                 )
+                self.assertEqual(
+                    str(sidecar.resolve()), env["MY_OPENCODE_GATEWAY_CONFIG_PATH"]
+                )
             audit_path = Path(env["MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH"])
             self.assertEqual(0o700, stat.S_IMODE(audit_path.parent.stat().st_mode))
-            audit_path.write_text(
-                json.dumps(
+            event = {
+                "reason_code": "gateway_runtime_bootstrap",
+                "hooks_enabled": False,
+            }
+            if direct_shim.exists():
+                event.update(
                     {
-                        "reason_code": "gateway_runtime_bootstrap",
-                        "hooks_enabled": False,
+                        "sidecar_loaded": True,
+                        "sidecar_path": env["MY_OPENCODE_GATEWAY_CONFIG_PATH"],
                     }
                 )
-                + "\n",
+            audit_path.write_text(
+                json.dumps(event) + "\n",
                 encoding="utf-8",
             )
             return subprocess.CompletedProcess(command, 0, sentinel, "")
