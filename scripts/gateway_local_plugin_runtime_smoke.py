@@ -23,6 +23,8 @@ PLUGIN_DIR = REPO_ROOT / "plugin" / "gateway-core"
 WRAPPER = REPO_ROOT / "scripts" / "opencode_session.sh"
 RUNTIME_ROOT = REPO_ROOT / ".opencode" / "runtime-plugin-smoke"
 DEFAULT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS = 180
+CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS = 160
+CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS = 180
 
 
 def ensure_private_directory(path: Path) -> None:
@@ -65,7 +67,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--aggregate-timeout-seconds",
         type=int,
-        default=100,
+        default=CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS,
         help="Shared deadline for contract-mode probes.",
     )
     return parser.parse_args()

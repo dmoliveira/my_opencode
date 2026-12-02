@@ -334,7 +334,7 @@ if [ "$SKIP_SELF_CHECK" = false ]; then
 	log_info ""
 	log_info "Running self-check ($SELF_CHECK_PROFILE profile)..."
 	if [ "$SELF_CHECK_PROFILE" = "full" ]; then
-		python3 "$INSTALL_DIR/scripts/doctor_command.py" run --json --profile full
+		python3 "$INSTALL_DIR/scripts/doctor_command.py" run --json --profile full --gateway-contract-smoke
 	else
 		python3 "$INSTALL_DIR/scripts/doctor_command.py" run --json --profile core >/dev/null
 		python3 "$INSTALL_DIR/scripts/gateway_command.py" status --json >/dev/null

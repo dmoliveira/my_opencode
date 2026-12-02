@@ -546,7 +546,8 @@ CHECKS = [
 
 def usage() -> int:
     print(
-        "usage: /doctor status | /doctor help | /doctor run [--json] [--profile <core|full>] | "
+        "usage: /doctor status | /doctor help | /doctor run [--json] [--profile <core|full>] "
+        "[--gateway-contract-smoke] | "
         "/doctor sqlite [status [--redact]] [--json] | "
         "/doctor reason-codes [--diff <path>] [--write <path>] [--json]"
     )
@@ -555,7 +556,8 @@ def usage() -> int:
 
 def print_help() -> int:
     print(
-        "usage: /doctor status | /doctor help | /doctor run [--json] [--profile <core|full>] | "
+        "usage: /doctor status | /doctor help | /doctor run [--json] [--profile <core|full>] "
+        "[--gateway-contract-smoke] | "
         "/doctor sqlite [status [--redact]] [--json] | "
         "/doctor reason-codes [--diff <path>] [--write <path>] [--json]"
     )
@@ -875,15 +877,32 @@ def summarize(items: list[dict]) -> dict:
     }
 
 
-def profile_entries(profile: str) -> list[dict]:
+def profile_entries(
+    profile: str, *, gateway_contract_smoke: bool = False
+) -> list[dict]:
     selected = str(profile or "full").strip().lower()
     if selected == "full":
-        return CHECKS
-    names = DOCTOR_PROFILES.get(selected)
-    if not isinstance(names, list):
-        raise ValueError(f"unknown doctor profile: {profile}")
-    selected_names = {str(name) for name in names}
-    return [entry for entry in CHECKS if str(entry.get("name")) in selected_names]
+        entries = CHECKS
+    else:
+        names = DOCTOR_PROFILES.get(selected)
+        if not isinstance(names, list):
+            raise ValueError(f"unknown doctor profile: {profile}")
+        selected_names = {str(name) for name in names}
+        entries = [
+            entry for entry in CHECKS if str(entry.get("name")) in selected_names
+        ]
+
+    if not gateway_contract_smoke:
+        return entries
+    return [
+        {
+            **entry,
+            "command": [*entry["command"], "--deep"],
+        }
+        if entry.get("name") == "gateway"
+        else entry
+        for entry in entries
+    ]
 
 
 def print_human(summary: dict) -> int:
@@ -913,11 +932,16 @@ def print_human(summary: dict) -> int:
 def command_run(argv: list[str]) -> int:
     json_output = "--json" in argv
     profile = "full"
+    gateway_contract_smoke = False
     filtered: list[str] = []
     idx = 0
     while idx < len(argv):
         token = argv[idx]
         if token == "--json":
+            idx += 1
+            continue
+        if token == "--gateway-contract-smoke":
+            gateway_contract_smoke = True
             idx += 1
             continue
         if token == "--profile":
@@ -932,7 +956,9 @@ def command_run(argv: list[str]) -> int:
         return usage()
 
     try:
-        entries = profile_entries(profile)
+        entries = profile_entries(
+            profile, gateway_contract_smoke=gateway_contract_smoke
+        )
     except ValueError:
         return usage()
 

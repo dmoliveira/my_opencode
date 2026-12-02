@@ -97,6 +97,8 @@ from config_layering import (  # type: ignore
     resolve_write_path,
 )
 from gateway_local_plugin_runtime_smoke import (  # type: ignore
+    CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS,
+    CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS,
     DEFAULT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS,
 )
 from gateway_plugin_bridge import (  # type: ignore
@@ -377,10 +379,16 @@ def _run_local_plugin_runtime_smoke_live(
     env.setdefault("PAGER", "cat")
     env.setdefault("GCM_INTERACTIVE", "never")
     try:
+        contract_mode = mode == "contract"
         run_timeout_seconds = (
-            45
-            if mode == "contract"
+            CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS
+            if contract_mode
             else DEFAULT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS
+        )
+        aggregate_timeout_seconds = (
+            CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS
+            if contract_mode
+            else None
         )
         command = [
             sys.executable,
@@ -392,15 +400,24 @@ def _run_local_plugin_runtime_smoke_live(
             "--run-timeout-seconds",
             str(run_timeout_seconds),
         ]
-        if mode == "contract":
-            command.extend(["--aggregate-timeout-seconds", "100"])
+        if aggregate_timeout_seconds is not None:
+            command.extend(
+                ["--aggregate-timeout-seconds", str(aggregate_timeout_seconds)]
+            )
+        wrapper_timeout_seconds = max(
+            120,
+            run_timeout_seconds + 30,
+            aggregate_timeout_seconds + 30
+            if aggregate_timeout_seconds is not None
+            else 0,
+        )
         completed = subprocess.run(
             command,
             cwd=REPO_ROOT,
             env=env,
             text=True,
             capture_output=True,
-            timeout=max(120, run_timeout_seconds + 30),
+            timeout=wrapper_timeout_seconds,
             check=False,
         )
     except subprocess.TimeoutExpired:

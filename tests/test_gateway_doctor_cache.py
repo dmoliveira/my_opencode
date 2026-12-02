@@ -278,7 +278,17 @@ class GatewayDoctorCacheTest(unittest.TestCase):
         self.assertNotIn(canary, json.dumps(result))
         command = run.call_args.args[0]
         self.assertIn("contract", command)
-        self.assertIn("100", command)
+        run_timeout_index = command.index("--run-timeout-seconds") + 1
+        aggregate_timeout_index = command.index("--aggregate-timeout-seconds") + 1
+        self.assertEqual(
+            str(module.CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS),
+            command[run_timeout_index],
+        )
+        self.assertEqual(
+            str(module.CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS),
+            command[aggregate_timeout_index],
+        )
+        self.assertEqual(210, run.call_args.kwargs["timeout"])
 
     def test_live_direct_has_cold_start_timeout_headroom(self) -> None:
         module = self._module()
