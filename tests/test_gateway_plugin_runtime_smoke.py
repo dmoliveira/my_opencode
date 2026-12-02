@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -52,9 +53,11 @@ class GatewayPluginRuntimeSmokeTest(unittest.TestCase):
     def test_contract_probe_is_sanitized_bounded_and_cleans_outer_root(self) -> None:
         module = importlib.import_module("gateway_local_plugin_runtime_smoke")
         sentinel = "WAVE4_CONTRACT_PRIVATE_SENTINEL"
+        both_probes_started = threading.Barrier(2)
 
         def fake_run(command, *, cwd, env, timeout):
-            self.assertLessEqual(timeout, 45)
+            self.assertEqual(timeout, 45)
+            both_probes_started.wait(timeout=5)
             audit_path = Path(env["MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH"])
             self.assertEqual(0o700, stat.S_IMODE(audit_path.parent.stat().st_mode))
             audit_path.write_text(
@@ -97,7 +100,7 @@ class GatewayPluginRuntimeSmokeTest(unittest.TestCase):
             outer_root = Path(tmp) / "contract-timeout"
             with (
                 patch.object(module.tempfile, "mkdtemp", return_value=str(outer_root)),
-                patch.object(module.time, "monotonic", side_effect=[0.0, 101.0, 101.0]),
+                patch.object(module.time, "monotonic", side_effect=[0.0, 101.0]),
                 patch.object(module, "collect_direct_result") as direct,
                 patch.object(module, "collect_tuple_result") as tuple_probe,
             ):
@@ -111,6 +114,27 @@ class GatewayPluginRuntimeSmokeTest(unittest.TestCase):
             self.assertTrue(
                 all(item["reason"] == "contract_aggregate_timeout" for item in results)
             )
+
+    def test_contract_probes_share_remaining_aggregate_budget(self) -> None:
+        module = importlib.import_module("gateway_local_plugin_runtime_smoke")
+        with tempfile.TemporaryDirectory() as tmp:
+            outer_root = Path(tmp) / "contract-budget"
+            with (
+                patch.object(module.tempfile, "mkdtemp", return_value=str(outer_root)),
+                patch.object(module.time, "monotonic", side_effect=[0.0, 80.0]),
+                patch.object(
+                    module, "collect_direct_result", return_value={"result": "PASS"}
+                ) as direct,
+                patch.object(
+                    module, "collect_tuple_result", return_value={"result": "PASS"}
+                ) as tuple_probe,
+            ):
+                results = module.collect_contract_results(45, 100)
+
+            self.assertFalse(outer_root.exists())
+            self.assertEqual(2, len(results))
+            self.assertEqual(20, direct.call_args.args[1])
+            self.assertEqual(20, tuple_probe.call_args.args[1])
 
     def test_private_probe_directory_rejects_permissive_parent(self) -> None:
         module = importlib.import_module("gateway_local_plugin_runtime_smoke")

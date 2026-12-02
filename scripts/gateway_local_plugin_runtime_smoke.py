@@ -13,6 +13,7 @@ import stat
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ PLUGIN_DIR = REPO_ROOT / "plugin" / "gateway-core"
 WRAPPER = REPO_ROOT / "scripts" / "opencode_session.sh"
 RUNTIME_ROOT = REPO_ROOT / ".opencode" / "runtime-plugin-smoke"
 DEFAULT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS = 180
-CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS = 160
+CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS = 180
 CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS = 180
 
 
@@ -381,35 +382,42 @@ def collect_contract_results(
     started_at = time.monotonic()
     raw_results: list[tuple[str, dict[str, Any]]] = []
     try:
-        for mode in ("direct", "tuple"):
-            remaining = float(aggregate_timeout) - (time.monotonic() - started_at)
-            if remaining < 1:
-                raw_results.append(
-                    (
-                        mode,
-                        {
-                            "result": "FAIL",
-                            "reason": "contract_aggregate_timeout",
-                            "run_exit": 124,
-                        },
-                    )
+        remaining = float(aggregate_timeout) - (time.monotonic() - started_at)
+        if remaining < 1:
+            raw_results = [
+                (
+                    mode,
+                    {
+                        "result": "FAIL",
+                        "reason": "contract_aggregate_timeout",
+                        "run_exit": 124,
+                    },
                 )
-                continue
+                for mode in ("direct", "tuple")
+            ]
+        else:
             timeout = max(1, min(max(1, run_timeout), int(remaining)))
-            work_dir = outer_root / mode
-            try:
-                result = (
-                    collect_direct_result(work_dir, timeout)
-                    if mode == "direct"
-                    else collect_tuple_result(work_dir, timeout)
-                )
-            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-                result = {
-                    "result": "FAIL",
-                    "reason": "contract_probe_exception",
-                    "run_exit": 1,
+
+            def collect_probe(mode: str) -> dict[str, Any]:
+                try:
+                    if mode == "direct":
+                        return collect_direct_result(outer_root / mode, timeout)
+                    return collect_tuple_result(outer_root / mode, timeout)
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                    return {
+                        "result": "FAIL",
+                        "reason": "contract_probe_exception",
+                        "run_exit": 1,
+                    }
+
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = {
+                    mode: executor.submit(collect_probe, mode)
+                    for mode in ("direct", "tuple")
                 }
-            raw_results.append((mode, result))
+                raw_results = [
+                    (mode, futures[mode].result()) for mode in ("direct", "tuple")
+                ]
     finally:
         shutil.rmtree(outer_root, ignore_errors=True)
 

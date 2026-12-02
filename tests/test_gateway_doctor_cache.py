@@ -288,6 +288,12 @@ class GatewayDoctorCacheTest(unittest.TestCase):
             str(module.CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS),
             command[aggregate_timeout_index],
         )
+        self.assertEqual(
+            180, module.CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS
+        )
+        self.assertEqual(
+            180, module.CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS
+        )
         self.assertEqual(210, run.call_args.kwargs["timeout"])
 
     def test_live_direct_has_cold_start_timeout_headroom(self) -> None:
