@@ -13,6 +13,7 @@ import stat
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,9 @@ DEFAULT_CONFIG_HOME = Path.home() / ".config" / "opencode"
 PLUGIN_DIR = REPO_ROOT / "plugin" / "gateway-core"
 WRAPPER = REPO_ROOT / "scripts" / "opencode_session.sh"
 RUNTIME_ROOT = REPO_ROOT / ".opencode" / "runtime-plugin-smoke"
+DEFAULT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS = 180
+CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS = 180
+CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS = 180
 
 
 def ensure_private_directory(path: Path) -> None:
@@ -58,13 +62,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--run-timeout-seconds",
         type=int,
-        default=90,
+        default=DEFAULT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS,
         help="Timeout for the attached run command.",
     )
     parser.add_argument(
         "--aggregate-timeout-seconds",
         type=int,
-        default=100,
+        default=CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS,
         help="Shared deadline for contract-mode probes.",
     )
     return parser.parse_args()
@@ -157,7 +161,32 @@ def audit_has_reason_code(audit_log: str, reason_code: str) -> bool:
     return False
 
 
-def isolated_probe_env(home_dir: Path, audit_path: Path) -> dict[str, str]:
+def audit_has_value_for_reason_code(
+    audit_log: str, reason_code: str, key: str, expected: Any
+) -> bool:
+    for raw_line in audit_log.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(payload, dict)
+            and payload.get("reason_code") == reason_code
+            and payload.get(key) == expected
+        ):
+            return True
+    return False
+
+
+def isolated_probe_env(
+    home_dir: Path,
+    audit_path: Path,
+    *,
+    gateway_config_path: Path | None = None,
+) -> dict[str, str]:
     env = {
         key: value
         for key in (
@@ -191,34 +220,47 @@ def isolated_probe_env(home_dir: Path, audit_path: Path) -> dict[str, str]:
             "MY_OPENCODE_GATEWAY_EVENT_AUDIT": "1",
         }
     )
+    if gateway_config_path is not None:
+        env["MY_OPENCODE_GATEWAY_CONFIG_PATH"] = str(gateway_config_path.resolve())
     runtime_session_id = os.environ.get("OPENCODE_SESSION_ID", "").strip()
     if runtime_session_id:
         env["OPENCODE_SESSION_ID"] = runtime_session_id
     return env
 
 
-def collect_direct_result(work_dir: Path, run_timeout: int) -> dict[str, Any]:
+def collect_direct_result(
+    work_dir: Path, run_timeout: int, *, loader_only: bool = False
+) -> dict[str, Any]:
     ensure_private_directory(work_dir)
     home_dir = work_dir / "home"
     project_dir = work_dir / "project"
     config_dir = home_dir / ".config" / "opencode"
-    plugin_dir = project_dir / ".opencode" / "plugins"
+    project_dir.mkdir(parents=True, mode=0o700)
     config_dir.mkdir(parents=True, exist_ok=True)
-    plugin_dir.mkdir(parents=True, exist_ok=True)
 
-    write_json(
-        config_dir / "opencode.json",
-        {"$schema": "https://opencode.ai/config.json", "plugin": []},
-    )
     dist_entry = (PLUGIN_DIR / "dist" / "index.js").resolve()
     plugin_spec = dist_entry.as_uri()
-    shim_path = plugin_dir / "gateway-core.js"
+    shim_path = project_dir / "gateway-core.js"
     shim_path.write_text(
         "export { default as GatewayCorePlugin } from "
         + json.dumps(plugin_spec)
         + ";\n",
         encoding="utf-8",
     )
+    write_json(
+        config_dir / "opencode.json",
+        {
+            "$schema": "https://opencode.ai/config.json",
+            "plugin": [shim_path.as_uri()],
+        },
+    )
+    gateway_config_path: Path | None = None
+    if loader_only:
+        gateway_config_path = project_dir / "gateway-core.config.json"
+        write_json(
+            gateway_config_path,
+            {"hooks": {"enabled": False}},
+        )
 
     audit_path = work_dir / "gateway-direct-events.jsonl"
     log_path = work_dir / "debug-direct.log"
@@ -227,7 +269,11 @@ def collect_direct_result(work_dir: Path, run_timeout: int) -> dict[str, Any]:
         run_result = run_command(
             ["opencode", "debug", "config", "--print-logs", "--log-level", "INFO"],
             cwd=project_dir,
-            env=isolated_probe_env(home_dir, audit_path),
+            env=isolated_probe_env(
+                home_dir,
+                audit_path,
+                gateway_config_path=gateway_config_path,
+            ),
             timeout=run_timeout,
         )
     except subprocess.TimeoutExpired as error:
@@ -242,7 +288,29 @@ def collect_direct_result(work_dir: Path, run_timeout: int) -> dict[str, Any]:
         else ""
     )
     bootstrap_seen = audit_has_reason_code(audit_log, "gateway_runtime_bootstrap")
-    passed = run_result.returncode == 0 and bootstrap_seen
+    hooks_disabled = audit_has_value_for_reason_code(
+        audit_log, "gateway_runtime_bootstrap", "hooks_enabled", False
+    )
+    loader_config_loaded = (
+        not loader_only
+        or (
+            gateway_config_path is not None
+            and audit_has_value_for_reason_code(
+                audit_log, "gateway_runtime_bootstrap", "sidecar_loaded", True
+            )
+            and audit_has_value_for_reason_code(
+                audit_log,
+                "gateway_runtime_bootstrap",
+                "sidecar_path",
+                str(gateway_config_path.resolve()),
+            )
+        )
+    )
+    passed = (
+        run_result.returncode == 0
+        and bootstrap_seen
+        and (not loader_only or (loader_config_loaded and hooks_disabled))
+    )
     return {
         "mode": "direct",
         "plugin_spec": plugin_spec,
@@ -265,6 +333,10 @@ def collect_direct_result(work_dir: Path, run_timeout: int) -> dict[str, Any]:
             if passed
             else "debug_config_nonzero_exit"
             if run_result.returncode != 0
+            else "runtime_bootstrap_config_not_loaded"
+            if loader_only and bootstrap_seen and not loader_config_loaded
+            else "runtime_bootstrap_hooks_not_disabled"
+            if loader_only and bootstrap_seen
             else "runtime_bootstrap_missing"
         ),
     }
@@ -378,35 +450,44 @@ def collect_contract_results(
     started_at = time.monotonic()
     raw_results: list[tuple[str, dict[str, Any]]] = []
     try:
-        for mode in ("direct", "tuple"):
-            remaining = float(aggregate_timeout) - (time.monotonic() - started_at)
-            if remaining < 1:
-                raw_results.append(
-                    (
-                        mode,
-                        {
-                            "result": "FAIL",
-                            "reason": "contract_aggregate_timeout",
-                            "run_exit": 124,
-                        },
-                    )
+        remaining = float(aggregate_timeout) - (time.monotonic() - started_at)
+        if remaining < 1:
+            raw_results = [
+                (
+                    mode,
+                    {
+                        "result": "FAIL",
+                        "reason": "contract_aggregate_timeout",
+                        "run_exit": 124,
+                    },
                 )
-                continue
+                for mode in ("direct", "tuple")
+            ]
+        else:
             timeout = max(1, min(max(1, run_timeout), int(remaining)))
-            work_dir = outer_root / mode
-            try:
-                result = (
-                    collect_direct_result(work_dir, timeout)
-                    if mode == "direct"
-                    else collect_tuple_result(work_dir, timeout)
-                )
-            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-                result = {
-                    "result": "FAIL",
-                    "reason": "contract_probe_exception",
-                    "run_exit": 1,
+
+            def collect_probe(mode: str) -> dict[str, Any]:
+                try:
+                    if mode == "direct":
+                        return collect_direct_result(
+                            outer_root / mode, timeout, loader_only=True
+                        )
+                    return collect_tuple_result(outer_root / mode, timeout)
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                    return {
+                        "result": "FAIL",
+                        "reason": "contract_probe_exception",
+                        "run_exit": 1,
+                    }
+
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = {
+                    mode: executor.submit(collect_probe, mode)
+                    for mode in ("direct", "tuple")
                 }
-            raw_results.append((mode, result))
+                raw_results = [
+                    (mode, futures[mode].result()) for mode in ("direct", "tuple")
+                ]
     finally:
         shutil.rmtree(outer_root, ignore_errors=True)
 

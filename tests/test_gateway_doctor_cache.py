@@ -278,7 +278,40 @@ class GatewayDoctorCacheTest(unittest.TestCase):
         self.assertNotIn(canary, json.dumps(result))
         command = run.call_args.args[0]
         self.assertIn("contract", command)
-        self.assertIn("100", command)
+        run_timeout_index = command.index("--run-timeout-seconds") + 1
+        aggregate_timeout_index = command.index("--aggregate-timeout-seconds") + 1
+        self.assertEqual(
+            str(module.CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS),
+            command[run_timeout_index],
+        )
+        self.assertEqual(
+            str(module.CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS),
+            command[aggregate_timeout_index],
+        )
+        self.assertEqual(
+            180, module.CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS
+        )
+        self.assertEqual(
+            180, module.CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS
+        )
+        self.assertEqual(210, run.call_args.kwargs["timeout"])
+
+    def test_live_direct_has_cold_start_timeout_headroom(self) -> None:
+        module = self._module()
+        completed = subprocess.CompletedProcess(
+            ["gateway-smoke"],
+            0,
+            json.dumps({"results": self._live_pass()["results"]}),
+            "",
+        )
+        with patch.object(module.subprocess, "run", return_value=completed) as run:
+            result = module._run_local_plugin_runtime_smoke_live(mode="direct")
+
+        self.assertEqual("PASS", result["result"])
+        command = run.call_args.args[0]
+        timeout_index = command.index("--run-timeout-seconds") + 1
+        self.assertEqual("180", command[timeout_index])
+        self.assertEqual(210, run.call_args.kwargs["timeout"])
 
     def test_cli_forwards_deep_and_rejects_deep_fresh(self) -> None:
         module = self._module()

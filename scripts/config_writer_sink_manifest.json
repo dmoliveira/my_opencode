@@ -1129,7 +1129,7 @@
     "file": "gateway_local_plugin_runtime_smoke.py",
     "function": "collect_direct_result",
     "kind": "path.mkdir",
-    "destination": "plugin_dir",
+    "destination": "project_dir",
     "count": 1,
     "classification": "isolated_fixture_exemption"
   },

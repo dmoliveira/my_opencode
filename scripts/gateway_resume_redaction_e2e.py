@@ -30,6 +30,7 @@ EXPECTED_OPENCODE_VERSION = "1.18.18"
 LEGACY_MAX_CHARS = 2_097_152
 LARGE_HISTORY_CHARS = 2_120_000
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
+DEFAULT_TIMEOUT_SECONDS = 900
 
 BOOTSTRAP_CONTROL = "RESUME_E2E_BOOTSTRAP_CONTROL"
 HISTORY_CONTROL = "RESUME_E2E_HISTORY_CONTROL"
@@ -144,7 +145,12 @@ def parse_args() -> argparse.Namespace:
             os.environ.get("OPENCODE_BIN") or shutil.which("opencode") or "opencode"
         ),
     )
-    parser.add_argument("--timeout-seconds", type=int, default=180)
+    parser.add_argument(
+        "--timeout-seconds",
+        type=int,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        help="Total wall-clock budget across the isolated CLI commands (default: 900).",
+    )
     parser.add_argument("--json", action="store_true")
     return parser.parse_args()
 
@@ -161,6 +167,14 @@ def remaining_seconds(deadline: float) -> float:
     if remaining <= 0:
         raise HarnessFailure("deadline_exceeded")
     return remaining
+
+
+def child_command_label(command: list[str]) -> str:
+    executable = Path(command[0]).name if command else "unknown"
+    operation = (
+        command[1] if len(command) > 1 and not command[1].startswith("-") else ""
+    )
+    return f"{executable} {operation}".strip()
 
 
 def run_child(
@@ -186,7 +200,9 @@ def run_child(
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         terminate_process(process)
-        raise HarnessFailure("command_timeout") from None
+        raise HarnessFailure(
+            f"command_timeout:{child_command_label(command)}"
+        ) from None
     except BaseException:
         terminate_process(process)
         raise
