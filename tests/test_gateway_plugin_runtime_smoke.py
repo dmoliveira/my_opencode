@@ -18,6 +18,62 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 
 class GatewayPluginRuntimeSmokeTest(unittest.TestCase):
+    def test_direct_probe_keeps_default_hook_configuration(self) -> None:
+        module = importlib.import_module("gateway_local_plugin_runtime_smoke")
+
+        def fake_run(command, *, cwd, env, timeout):
+            sidecar = Path(cwd) / ".opencode" / "gateway-core.config.json"
+            self.assertFalse(sidecar.exists())
+            audit_path = Path(env["MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH"])
+            audit_path.write_text(
+                json.dumps(
+                    {
+                        "reason_code": "gateway_runtime_bootstrap",
+                        "hooks_enabled": True,
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp) / "direct-default"
+            with patch.object(module, "run_command", side_effect=fake_run):
+                result = module.collect_direct_result(work_dir, 10)
+
+            self.assertEqual("PASS", result["result"])
+            self.assertEqual("runtime_bootstrap_seen", result["reason"])
+
+    def test_direct_loader_only_probe_requires_disabled_hooks_bootstrap(self) -> None:
+        module = importlib.import_module("gateway_local_plugin_runtime_smoke")
+
+        def fake_run(command, *, cwd, env, timeout):
+            sidecar = Path(cwd) / ".opencode" / "gateway-core.config.json"
+            self.assertEqual({"hooks": {"enabled": False}}, json.loads(sidecar.read_text()))
+            audit_path = Path(env["MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH"])
+            audit_path.write_text(
+                json.dumps(
+                    {
+                        "reason_code": "gateway_runtime_bootstrap",
+                        "hooks_enabled": True,
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp) / "direct-loader-only"
+            with patch.object(module, "run_command", side_effect=fake_run):
+                result = module.collect_direct_result(work_dir, 10, loader_only=True)
+
+            self.assertEqual("FAIL", result["result"])
+            self.assertEqual(
+                "runtime_bootstrap_hooks_not_disabled", result["reason"]
+            )
+
     def test_tuple_probe_retains_only_sanitized_evidence_and_cleans_files(self) -> None:
         module = importlib.import_module("gateway_local_plugin_runtime_smoke")
         sentinel = "WAVE3_PRIVATE_PLUGIN_OPTION"
@@ -58,6 +114,13 @@ class GatewayPluginRuntimeSmokeTest(unittest.TestCase):
         def fake_run(command, *, cwd, env, timeout):
             self.assertEqual(timeout, 45)
             both_probes_started.wait(timeout=5)
+            direct_shim = Path(cwd) / ".opencode" / "plugins" / "gateway-core.js"
+            if direct_shim.exists():
+                sidecar = Path(cwd) / ".opencode" / "gateway-core.config.json"
+                self.assertEqual(
+                    {"hooks": {"enabled": False}},
+                    json.loads(sidecar.read_text(encoding="utf-8")),
+                )
             audit_path = Path(env["MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH"])
             self.assertEqual(0o700, stat.S_IMODE(audit_path.parent.stat().st_mode))
             audit_path.write_text(

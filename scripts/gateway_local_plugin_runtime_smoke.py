@@ -161,6 +161,26 @@ def audit_has_reason_code(audit_log: str, reason_code: str) -> bool:
     return False
 
 
+def audit_has_value_for_reason_code(
+    audit_log: str, reason_code: str, key: str, expected: Any
+) -> bool:
+    for raw_line in audit_log.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(payload, dict)
+            and payload.get("reason_code") == reason_code
+            and payload.get(key) == expected
+        ):
+            return True
+    return False
+
+
 def isolated_probe_env(home_dir: Path, audit_path: Path) -> dict[str, str]:
     env = {
         key: value
@@ -201,7 +221,9 @@ def isolated_probe_env(home_dir: Path, audit_path: Path) -> dict[str, str]:
     return env
 
 
-def collect_direct_result(work_dir: Path, run_timeout: int) -> dict[str, Any]:
+def collect_direct_result(
+    work_dir: Path, run_timeout: int, *, loader_only: bool = False
+) -> dict[str, Any]:
     ensure_private_directory(work_dir)
     home_dir = work_dir / "home"
     project_dir = work_dir / "project"
@@ -223,6 +245,11 @@ def collect_direct_result(work_dir: Path, run_timeout: int) -> dict[str, Any]:
         + ";\n",
         encoding="utf-8",
     )
+    if loader_only:
+        write_json(
+            project_dir / ".opencode" / "gateway-core.config.json",
+            {"hooks": {"enabled": False}},
+        )
 
     audit_path = work_dir / "gateway-direct-events.jsonl"
     log_path = work_dir / "debug-direct.log"
@@ -246,7 +273,14 @@ def collect_direct_result(work_dir: Path, run_timeout: int) -> dict[str, Any]:
         else ""
     )
     bootstrap_seen = audit_has_reason_code(audit_log, "gateway_runtime_bootstrap")
-    passed = run_result.returncode == 0 and bootstrap_seen
+    hooks_disabled = audit_has_value_for_reason_code(
+        audit_log, "gateway_runtime_bootstrap", "hooks_enabled", False
+    )
+    passed = (
+        run_result.returncode == 0
+        and bootstrap_seen
+        and (not loader_only or hooks_disabled)
+    )
     return {
         "mode": "direct",
         "plugin_spec": plugin_spec,
@@ -269,6 +303,8 @@ def collect_direct_result(work_dir: Path, run_timeout: int) -> dict[str, Any]:
             if passed
             else "debug_config_nonzero_exit"
             if run_result.returncode != 0
+            else "runtime_bootstrap_hooks_not_disabled"
+            if loader_only and bootstrap_seen
             else "runtime_bootstrap_missing"
         ),
     }
@@ -401,7 +437,9 @@ def collect_contract_results(
             def collect_probe(mode: str) -> dict[str, Any]:
                 try:
                     if mode == "direct":
-                        return collect_direct_result(outer_root / mode, timeout)
+                        return collect_direct_result(
+                            outer_root / mode, timeout, loader_only=True
+                        )
                     return collect_tuple_result(outer_root / mode, timeout)
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                     return {
