@@ -1,6 +1,21 @@
 # OpenCode V2 migration inventory
 
-Status: in progress. This inventory identifies surfaces to investigate; it is not evidence of compatibility.
+Status: in progress. This inventory records known gaps and version-scoped evidence; it is not a compatibility
+certification.
+
+## Review checkpoint (2026-12-02; repository baseline `f7a6ebc8`)
+
+The installed CLI and shared service report OpenCode `2.4.3`. That confirms the runtime version only; this repository has
+not been qualified on `2.4.3`. CI currently pins gateway V2 probes to `2.2.5` and `2.2.6`, and the experimental V2
+sidebar to `2.2.6` and `2.3.2`. Treat every probe result below as specific to its stated version, not as evidence for
+`2.4.3` or for full repository compatibility.
+
+The current upstream [V1-to-V2 migration guide](https://opencode.ai/v2/docs/migrate-v1) and
+[plugin migration guide](https://opencode.ai/v2/docs/build/plugins/migrate-v1) identify plugins, server APIs/clients,
+and terminal-client configuration as migration surfaces. Supported legacy config is normalized without requiring a
+format conversion, but normalization does not port V1 plugin implementations. V2 local plugin paths must name
+directories. The initial `tui.json` migration only carries supported global settings into `cli.json`; project-local TUI
+settings are not migrated.
 
 The [isolated dependency-profile qualification](../../specs/opencode-v2-dependency-profile.md)
 tests owned dispatch and generation fencing with synthetic child runtimes only.
@@ -10,37 +25,37 @@ It neither ports the backend guard nor grants parent-session authority.
 
 | Surface | Evidence | Required work |
 | --- | --- | --- |
-| Gateway loader | `opencode.json` configures `plugin/gateway-core/dist/index.js`, a V1 function export. OpenCode 2.2.5 reports no loaded plugins. | Implement and load a V2 plugin directory; verify activation before claiming protection. |
-| Gateway hooks | `plugin/gateway-core/src/index.ts` dispatches V1 tool, command, chat, transform and event hooks. | Map each hook to V2 semantics, explicitly document missing equivalents, test ordering and failure handling. |
-| Gateway client | `plugin/gateway-core/src/index.ts` and hooks including `session-recovery`, `continuation`, `preemptive-compaction`, and `todo-continuation-enforcer` use V1 session client methods and message shapes. | Port clients and verify session identity, cancellation, and message conversion. |
-| Security | The inactive gateway contains shell and tool guards, output secret filtering and provider-boundary redaction. | Test all relevant request kinds and transports against a controlled provider, including resume and compaction; do not claim protection based only on plugin loading. |
-| Sidebar | `plugin/gateway-sidebar/src/index.tsx` supports 1.18.18 and 1.18.33 using the V1 TUI API. | Port slots, state, events, theme and cleanup to the V2 TUI API; test in a real terminal. |
-| Live tests | `scripts/gateway_execution_status_live_smoke.py` and `scripts/gateway_resume_redaction_e2e.py` pin 1.18.18 and the former calls V1 endpoints. | Keep V1 coverage distinct and add V2 live tests with a controlled local provider. |
+| Gateway loader | `opencode.json` still uses the legacy `plugin` entry and points to the file `plugin/gateway-core/dist/index.js`; `src/index.ts` default-exports the V1 function plugin. V2 can normalize the config key, but its local plugin paths must name directories and V1 implementations do not run. The no-loaded-plugin observation was specifically on 2.2.5, not 2.4.3. | Port to a V2 plugin definition and directory, then verify activation and teardown on each claimed version before claiming protection. |
+| Gateway hooks | `plugin/gateway-core/src/index.ts` dispatches V1 tool, command, chat, transform and event hooks. The V2 migration guide maps these to changed APIs and notes that some V1 hooks have no direct equivalent. | Map each hook to V2 semantics, explicitly document missing equivalents, and test ordering and failure handling. |
+| Gateway client | `plugin/gateway-core/src/index.ts` and hooks including `session-recovery`, `continuation`, `preemptive-compaction`, and `todo-continuation-enforcer` use V1 session-client methods and message shapes. V2 has new server API and client contracts. | Port clients and verify session identity, cancellation, and message conversion. |
+| Security | The V1 gateway contains shell and tool guards, output secret filtering and provider-boundary redaction. It is not active under V2; experimental V2 adapters remain unconfigured and do not establish protection parity. | Test supported request kinds and transports against a controlled provider, including resume and compaction; do not claim protection based on source presence or plugin loading alone. |
+| Sidebar | `plugin/gateway-sidebar/src/index.tsx` supports 1.18.18 and 1.18.33 using the V1 TUI API. The separate V2 sidebar allowlist and CI cover only 2.2.6 and 2.3.2, not 2.4.3. | Complete and qualify the V2 TUI port on each claimed version; keep it distinct from gateway security parity. |
+| Live tests | `scripts/gateway_execution_status_live_smoke.py` and `scripts/gateway_resume_redaction_e2e.py` retain V1 coverage (including V1 endpoints). V2 CI covers gateway probes on 2.2.5/2.2.6 and the sidebar on 2.2.6/2.3.2. | Keep V1 coverage distinct and add V2 live tests with a controlled local provider for every supported version. |
 
 ## Further audit required
 
-- `scripts/session_command.py` and `scripts/runtime_history_snapshot.py` inspect or repair runtime SQLite data. Verify V2 paths and schemas using disposable snapshots; never assume a V1 write is safe against a V2 database.
-- `scripts/tui_config.py`, `tui.json`, and installer/config tooling target V1 terminal settings. V2 uses global `cli.json`; check migration and preserve existing user settings.
+- `scripts/session_command.py` and `scripts/runtime_history_snapshot.py` inspect or repair runtime SQLite data. Existing guards reject detected V2 schemas, but V2-native diagnosis and repair remain unimplemented. Verify paths and schemas using disposable snapshots; never assume a V1 write is safe against a V2 database.
+- `scripts/tui_config.py`, `tui.json`, and installer/config tooling target V1 terminal settings. V2 migrates supported global `tui.json` settings on initial TUI startup only when `cli.json` is absent; project-local TUI settings are not migrated. The repo helper does not manage `cli.json`.
 - Search scripts that invoke OpenCode or construct requests, including live smoke scripts and the LLM decision runtime, against V2 CLI and server contracts.
-- Verify effective agent permissions and tool names, slash commands, model selection, skills and MCP connections in V2. Supported V1 configuration should not be rewritten merely for syntax.
-- Inspect the installed runtime separately: resolve `~/.config/opencode/my_opencode` and preserve any separate runtime state.
+- Verify effective agent permissions and tool names, slash commands, model selection, skills and MCP connections in V2. Supported V1 configuration is normalized in memory; do not rewrite it just for syntax, but check unsupported fields and effective behavior.
+- Inspect the installed runtime separately: resolve `~/.config/opencode/my_opencode` and preserve any separate runtime state. The CLI version probe does not establish the version or plugin state of a separate service.
 
 ## Sequence and gates
 
-1. Make diagnostics explicitly report the missing V2 gateway; do not substitute file presence for live activation.
+1. **Implemented guard:** `scripts/gateway_command.py` reports the V1 gateway as incompatible with V2 in status/doctor, and enable refuses V2 even with `--force`. `tests/test_plugin_config_entries.py` verifies the forced-enable refusal leaves config unchanged. This checks the selected CLI major, not a separate service or live plugin activation.
 2. Port security-sensitive request and tool boundaries, client calls and lifecycle events. Gate on unit tests and a controlled-provider V2 end-to-end test for each supported request transport and kind.
-3. Port remaining gateway behavior and sidebar with feature-specific tests, including cleanup/reload and terminal observation through tmux.
-4. Audit database and config tooling with disposable data; port incompatible operations without destructive access to user data.
-5. Run the full repository checks and V2 live suite, review security and migration behavior, then deliver by PR and synchronize local main and the separate runtime safely.
+3. Port remaining gateway behavior. The V2 sidebar is a separate, unconfigured experiment; extend and test it for every version claimed, including a current-version target, with cleanup/reload and terminal observation through tmux.
+4. Finish auditing database and config tooling with disposable data. Existing V2 refusal guards are fail-closed boundaries, not V2-native support.
+5. Run the full repository checks and V2 live suite on each version intended for support, review security and migration behavior, then deliver by PR and synchronize local main and the separate runtime safely.
 
 ## Progress
 
 The experimental V2 execution sidebar is a separate, unconfigured TUI plugin
 under `plugin/gateway-sidebar-v2`. It reads the existing private, bounded status
 format for the displayed session's location. Its unit tests and isolated tmux
-smoke cover status updates and plugin unload/reload on OpenCode 2.2.6. It does
-not establish gateway security parity; leave it unconfigured until the V2
-gateway and its activation gates are complete.
+smoke cover status updates and plugin unload/reload on OpenCode 2.2.6 and 2.3.2.
+Neither target is 2.4.3. It does not establish gateway security parity; leave it
+unconfigured until the V2 gateway and its activation gates are complete.
 
 The separate, unconfigured `plugin/gateway-core/src/v2/execution-status.ts`
 adapter translates V2 tool and session events into the existing bounded status
@@ -48,8 +63,9 @@ ledger. It checks each session's actual location against its own plugin
 location and records generic milestones rather than tool output. Deletion and
 move cleanup are best-effort for sessions observed during that plugin lifetime;
 old entries remain bounded. A private-server smoke exercises a real V2 shell,
-session deletion and, on 2.2.6, the rendered sidebar. This adapter is not a V2
-gateway entrypoint and does not enforce or qualify security policy.
+session deletion and, on 2.2.6, the rendered sidebar. The smoke targets do not
+include 2.4.3. This adapter is not a V2 gateway entrypoint and does not enforce
+or qualify security policy.
 
 ```sh
 npm ci --prefix plugin/gateway-sidebar-v2 --ignore-scripts
@@ -96,7 +112,8 @@ a separate service or prevent executable replacement during a run.
 Retained fixtures may contain synthetic credentials and runtime metadata; inspect
 them before sharing or cleaning them up.
 
-The probe does not support 2.2.7 or 2.3.0. The
+This direct-shell probe accepts only 2.2.5 and 2.2.6, as reflected in its CI
+matrix, so it gives no evidence for current 2.4.3 behavior. The
 [2.2.7 release notes](https://github.com/anomalyco/opencode/releases/tag/v2.2.7)
 say `agent.list` can return before plugins finish loading; do not treat that
 endpoint as an activation barrier on later versions. The
@@ -142,7 +159,7 @@ activation.
 
 These are **not** complete gateway protection or parity. Transport-hook ordering and non-native providers, WebSocket behavior, images and other encodings, large/resumed histories, all four request kinds live, other error paths, command and event lifecycles, and the remaining guards also require validation. The adapters are intentionally not registered in the user's configuration.
 
-The 2.2.5 and 2.2.6 permission smokes also measure synthetic controls. A rejection caught directly from `ctx.permission.assert` in a tool owned by the fixture is the same cause later exposed to its after-hook; a fresh object with that observed prototype still stops the step. Dropping the cause or throwing a generic error from the after-hook instead allows a tool result to reach the model. An independently constructed Effect tagged-error class with the same name also fails the host's decline check on both versions. These observations neither authenticate an arbitrary tool's cause nor authorize the adapter. CI runs the permission, tool-error and shell smokes on each pinned version; the smoke fails if a supported host does not reproduce the controls.
+The 2.2.5 and 2.2.6 permission smokes also measure synthetic controls. A rejection caught directly from `ctx.permission.assert` in a tool owned by the fixture is the same cause later exposed to its after-hook; a fresh object with that observed prototype still stops the step. Dropping the cause or throwing a generic error from the after-hook instead allows a tool result to reach the model. An independently constructed Effect tagged-error class with the same name also fails the host's decline check on both versions. These observations neither authenticate an arbitrary tool's cause nor authorize the adapter. CI runs the permission, tool-error and shell smokes on each pinned version (2.2.5/2.2.6), not on 2.4.3; the smoke fails if a supported host does not reproduce the controls.
 
 The isolated V2 runtime created `session_v2`, `session_message`, and `session_part` tables. The legacy stale-session scanner reports an incompatible schema and refuses repairs when a `session_v2` table or view exists, case-insensitively, even if old V1 tables remain. A scoped repair retains scan errors rather than reporting success, including an incomplete rescan after a committed repair round. Database path resolution honors `OPENCODE_DB` and explicit XDG data directories without falling back to an unrelated existing database; a separately started service may still have different environment variables. V2-native diagnosis and repair remain unimplemented. The standalone installer, local setup scripts, and gateway diagnostics run their executable-version probes in disposable homes; installer and setup refuse V2 or an unidentifiable executable before installation or configuration changes. Gateway enable also refuses incompatible executables even with `--force`. These probes do not establish the version or protection of a separate service. The local development setup refuses conflicting instruction and agent paths rather than replacing them.
 
