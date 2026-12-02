@@ -22,9 +22,17 @@ class GatewayPluginRuntimeSmokeTest(unittest.TestCase):
         module = importlib.import_module("gateway_local_plugin_runtime_smoke")
 
         def fake_run(command, *, cwd, env, timeout):
-            sidecar = Path(cwd) / ".opencode" / "gateway-core.config.json"
-            self.assertFalse(sidecar.exists())
+            project_dir = Path(cwd)
+            self.assertFalse((project_dir / ".opencode").exists())
+            self.assertTrue((project_dir / "gateway-core.js").exists())
             self.assertNotIn("MY_OPENCODE_GATEWAY_CONFIG_PATH", env)
+            config_path = (
+                Path(env["HOME"]) / ".config" / "opencode" / "opencode.json"
+            )
+            self.assertEqual(
+                [(project_dir / "gateway-core.js").as_uri()],
+                json.loads(config_path.read_text(encoding="utf-8"))["plugin"],
+            )
             audit_path = Path(env["MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH"])
             audit_path.write_text(
                 json.dumps(
@@ -50,7 +58,7 @@ class GatewayPluginRuntimeSmokeTest(unittest.TestCase):
         module = importlib.import_module("gateway_local_plugin_runtime_smoke")
 
         def fake_run(command, *, cwd, env, timeout):
-            sidecar = Path(cwd) / ".opencode" / "gateway-core.config.json"
+            sidecar = Path(cwd) / "gateway-core.config.json"
             self.assertEqual({"hooks": {"enabled": False}}, json.loads(sidecar.read_text()))
             self.assertEqual(
                 str(sidecar.resolve()), env["MY_OPENCODE_GATEWAY_CONFIG_PATH"]
@@ -149,9 +157,9 @@ class GatewayPluginRuntimeSmokeTest(unittest.TestCase):
         def fake_run(command, *, cwd, env, timeout):
             self.assertEqual(timeout, 45)
             both_probes_started.wait(timeout=5)
-            direct_shim = Path(cwd) / ".opencode" / "plugins" / "gateway-core.js"
+            direct_shim = Path(cwd) / "gateway-core.js"
             if direct_shim.exists():
-                sidecar = Path(cwd) / ".opencode" / "gateway-core.config.json"
+                sidecar = Path(cwd) / "gateway-core.config.json"
                 self.assertEqual(
                     {"hooks": {"enabled": False}},
                     json.loads(sidecar.read_text(encoding="utf-8")),

@@ -235,26 +235,28 @@ def collect_direct_result(
     home_dir = work_dir / "home"
     project_dir = work_dir / "project"
     config_dir = home_dir / ".config" / "opencode"
-    plugin_dir = project_dir / ".opencode" / "plugins"
+    project_dir.mkdir(parents=True, mode=0o700)
     config_dir.mkdir(parents=True, exist_ok=True)
-    plugin_dir.mkdir(parents=True, exist_ok=True)
 
-    write_json(
-        config_dir / "opencode.json",
-        {"$schema": "https://opencode.ai/config.json", "plugin": []},
-    )
     dist_entry = (PLUGIN_DIR / "dist" / "index.js").resolve()
     plugin_spec = dist_entry.as_uri()
-    shim_path = plugin_dir / "gateway-core.js"
+    shim_path = project_dir / "gateway-core.js"
     shim_path.write_text(
         "export { default as GatewayCorePlugin } from "
         + json.dumps(plugin_spec)
         + ";\n",
         encoding="utf-8",
     )
+    write_json(
+        config_dir / "opencode.json",
+        {
+            "$schema": "https://opencode.ai/config.json",
+            "plugin": [shim_path.as_uri()],
+        },
+    )
     gateway_config_path: Path | None = None
     if loader_only:
-        gateway_config_path = project_dir / ".opencode" / "gateway-core.config.json"
+        gateway_config_path = project_dir / "gateway-core.config.json"
         write_json(
             gateway_config_path,
             {"hooks": {"enabled": False}},
