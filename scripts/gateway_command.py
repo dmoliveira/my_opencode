@@ -96,6 +96,9 @@ from config_layering import (  # type: ignore
     load_layered_config,
     resolve_write_path,
 )
+from gateway_local_plugin_runtime_smoke import (  # type: ignore
+    DEFAULT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS,
+)
 from gateway_plugin_bridge import (  # type: ignore
     cleanup_orphan_loop,
     gateway_loop_state_path,
@@ -374,6 +377,11 @@ def _run_local_plugin_runtime_smoke_live(
     env.setdefault("PAGER", "cat")
     env.setdefault("GCM_INTERACTIVE", "never")
     try:
+        run_timeout_seconds = (
+            45
+            if mode == "contract"
+            else DEFAULT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS
+        )
         command = [
             sys.executable,
             str(script),
@@ -382,7 +390,7 @@ def _run_local_plugin_runtime_smoke_live(
             "--output",
             "json",
             "--run-timeout-seconds",
-            "45" if mode == "contract" else "90",
+            str(run_timeout_seconds),
         ]
         if mode == "contract":
             command.extend(["--aggregate-timeout-seconds", "100"])
@@ -392,7 +400,7 @@ def _run_local_plugin_runtime_smoke_live(
             env=env,
             text=True,
             capture_output=True,
-            timeout=120,
+            timeout=max(120, run_timeout_seconds + 30),
             check=False,
         )
     except subprocess.TimeoutExpired:

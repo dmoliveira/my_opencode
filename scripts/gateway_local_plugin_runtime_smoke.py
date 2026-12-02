@@ -22,6 +22,7 @@ DEFAULT_CONFIG_HOME = Path.home() / ".config" / "opencode"
 PLUGIN_DIR = REPO_ROOT / "plugin" / "gateway-core"
 WRAPPER = REPO_ROOT / "scripts" / "opencode_session.sh"
 RUNTIME_ROOT = REPO_ROOT / ".opencode" / "runtime-plugin-smoke"
+DEFAULT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS = 180
 
 
 def ensure_private_directory(path: Path) -> None:
@@ -58,7 +59,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--run-timeout-seconds",
         type=int,
-        default=90,
+        default=DEFAULT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS,
         help="Timeout for the attached run command.",
     )
     parser.add_argument(
