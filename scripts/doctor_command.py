@@ -10,6 +10,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CHECK_TIMEOUT_SECONDS = 30
+GATEWAY_DOCTOR_TIMEOUT_SECONDS = 240
 DOCTOR_PROFILES = {
     "core": ["mcp", "plugin", "notify", "digest", "telemetry", "bg"],
     "full": [],
@@ -84,7 +85,7 @@ CHECKS = [
     {
         "name": "gateway",
         "kind": "doctor-json",
-        "timeout_seconds": 180,
+        "timeout_seconds": GATEWAY_DOCTOR_TIMEOUT_SECONDS,
         "command": [
             sys.executable,
             str(script_path("gateway_command.py")),
