@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./provider": "./src/provider.ts"
+    "./provider": "./src/provider.ts",
+    "./tui": "./src/tui.tsx"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
