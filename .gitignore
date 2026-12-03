@@ -10,6 +10,8 @@ plugin/gateway-sidebar/node_modules/
 plugin/gateway-sidebar/*.tgz
 plugin/gateway-sidebar-v2/node_modules/
 plugin/gateway-sidebar-v2/*.tgz
+plugin/codememory-dashboard-v2/node_modules/
+plugin/codememory-dashboard-v2/*.tgz
 runtime/
 bg/
 .codememory/*.sqlite3
