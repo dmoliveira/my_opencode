@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 PLUGIN = Path(__file__).resolve().parents[1]
-SUPPORTED_VERSIONS = {"opencode v2.2.6", "opencode v2.3.2"}
+SUPPORTED_VERSIONS = {"opencode v2.2.6", "opencode v2.3.2", "opencode v2.4.3"}
 
 
 def main() -> int:

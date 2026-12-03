@@ -10,7 +10,7 @@ import {
 } from "../../gateway-sidebar/src/state-reader.ts"
 import { watchExecutionStatus } from "./status-watcher.ts"
 
-const SUPPORTED_OPENCODE_VERSIONS: ReadonlySet<string> = new Set(["2.2.6", "2.3.2"])
+const SUPPORTED_OPENCODE_VERSIONS: ReadonlySet<string> = new Set(["2.2.6", "2.3.2", "2.4.3"])
 
 function displayText(value: unknown, fallback: string): string {
   if (typeof value !== "string") return fallback

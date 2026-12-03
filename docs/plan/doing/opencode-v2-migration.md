@@ -21,6 +21,43 @@ The [isolated dependency-profile qualification](../../specs/opencode-v2-dependen
 tests owned dispatch and generation fencing with synthetic child runtimes only.
 It neither ports the backend guard nor grants parent-session authority.
 
+## Review checkpoint (2026-12-03; repository baseline `8f1fa7a3`)
+
+The installed CLI reports OpenCode `2.4.3`; this is runtime identification only.
+Before this qualification slice, CI covered the experimental sidebar on 2.2.6 and
+2.3.2, not 2.4.3. The sidebar can be qualified independently as a non-security
+TUI integration, but it must remain unconfigured and this result cannot unblock
+the V2 gateway.
+
+Upstream `dev` was checked at
+[`b6eedbdcc2cd30f4b528c0ba2e44aab7c246cb12`](https://github.com/anomalyco/opencode/commit/b6eedbdcc2cd30f4b528c0ba2e44aab7c246cb12).
+Its shell handler still calls `Shell.Service.create`; core `Shell.create` runs
+`shell.create.before` hooks and the optional callback before deriving arguments
+and calling the process runner
+([handler](https://github.com/anomalyco/opencode/blob/b6eedbdcc2cd30f4b528c0ba2e44aab7c246cb12/packages/server/src/handlers/shell.ts),
+[core](https://github.com/anomalyco/opencode/blob/b6eedbdcc2cd30f4b528c0ba2e44aab7c246cb12/packages/core/src/shell.ts#L860-L940)).
+This does not provide the host-owned final admission boundary in
+[`opencode-v2-host-admission-boundary.md`](../../specs/opencode-v2-host-admission-boundary.md).
+Upstream issues [#61645](https://github.com/anomalyco/opencode/issues/61645),
+[#57614](https://github.com/anomalyco/opencode/issues/57614), and
+[#62993](https://github.com/anomalyco/opencode/issues/62993) remain open; PR
+[#54842](https://github.com/anomalyco/opencode/pull/54842) remains open and does
+not implement that contract. This GitHub account has read-only access to the
+upstream repository, so the host gate cannot be delivered from this worktree.
+
+### Open-task relevance
+
+| Codememory task | Relationship to this migration | Decision |
+| --- | --- | --- |
+| `task_161` — OpenCode V2 compatibility | Directly tracks the migration; blocked on host-owned shell admission and still has provider, transport, lifecycle, and runtime-data gates. | Keep blocked. Reopen only after the host boundary and remaining qualification gates pass. |
+| `task_181` — background artifact ownership | Adjacent to tasker/background safety, but not a prerequisite for V2 sidebar qualification or shell admission. | Keep separate; preserve its live-data safety hold. |
+| `task_182` — ast-grep teardown | Installer process-containment work, unrelated to the V2 plugin/API migration. | Keep separate. |
+| `task_26` — local-data sanitization/deletion | Overlaps future V2-native database diagnosis and repair. Existing V2 schema detection remains fail-closed; deletion/redaction is not required to qualify the plugin/sidebar. | Keep separate; do not weaken V1 snapshot or data-mutation guards. |
+
+The independent sidebar qualification is tracked by `task_201`. It may add a
+version-specific compatibility result, but does not change `task_161` or permit
+gateway/sidebar activation.
+
 ## Confirmed incompatibilities
 
 | Surface | Evidence | Required work |
@@ -29,8 +66,8 @@ It neither ports the backend guard nor grants parent-session authority.
 | Gateway hooks | `plugin/gateway-core/src/index.ts` dispatches V1 tool, command, chat, transform and event hooks. The V2 migration guide maps these to changed APIs and notes that some V1 hooks have no direct equivalent. | Map each hook to V2 semantics, explicitly document missing equivalents, and test ordering and failure handling. |
 | Gateway client | `plugin/gateway-core/src/index.ts` and hooks including `session-recovery`, `continuation`, `preemptive-compaction`, and `todo-continuation-enforcer` use V1 session-client methods and message shapes. V2 has new server API and client contracts. | Port clients and verify session identity, cancellation, and message conversion. |
 | Security | The V1 gateway contains shell and tool guards, output secret filtering and provider-boundary redaction. It is not active under V2; experimental V2 adapters remain unconfigured and do not establish protection parity. | Test supported request kinds and transports against a controlled provider, including resume and compaction; do not claim protection based on source presence or plugin loading alone. |
-| Sidebar | `plugin/gateway-sidebar/src/index.tsx` supports 1.18.18 and 1.18.33 using the V1 TUI API. The separate V2 sidebar allowlist and CI cover only 2.2.6 and 2.3.2, not 2.4.3. | Complete and qualify the V2 TUI port on each claimed version; keep it distinct from gateway security parity. |
-| Live tests | `scripts/gateway_execution_status_live_smoke.py` and `scripts/gateway_resume_redaction_e2e.py` retain V1 coverage (including V1 endpoints). V2 CI covers gateway probes on 2.2.5/2.2.6 and the sidebar on 2.2.6/2.3.2. | Keep V1 coverage distinct and add V2 live tests with a controlled local provider for every supported version. |
+| Sidebar | `plugin/gateway-sidebar/src/index.tsx` supports 1.18.18 and 1.18.33 using the V1 TUI API. The separate V2 sidebar is version-gated; its qualification matrix includes 2.2.6, 2.3.2, and 2.4.3. | Keep the independently qualified V2 TUI port separate from gateway security parity and unconfigured until activation gates pass. |
+| Live tests | `scripts/gateway_execution_status_live_smoke.py` and `scripts/gateway_resume_redaction_e2e.py` retain V1 coverage (including V1 endpoints). V2 CI covers gateway probes on 2.2.5/2.2.6 and the sidebar on 2.2.6/2.3.2/2.4.3. | Keep V1 coverage distinct and add V2 live tests with a controlled local provider for every supported version. |
 
 ## Further audit required
 
@@ -42,20 +79,25 @@ It neither ports the backend guard nor grants parent-session authority.
 
 ## Sequence and gates
 
-1. **Implemented guard:** `scripts/gateway_command.py` reports the V1 gateway as incompatible with V2 in status/doctor, and enable refuses V2 even with `--force`. `tests/test_plugin_config_entries.py` verifies the forced-enable refusal leaves config unchanged. This checks the selected CLI major, not a separate service or live plugin activation.
-2. Port security-sensitive request and tool boundaries, client calls and lifecycle events. Gate on unit tests and a controlled-provider V2 end-to-end test for each supported request transport and kind.
-3. Port remaining gateway behavior. The V2 sidebar is a separate, unconfigured experiment; extend and test it for every version claimed, including a current-version target, with cleanup/reload and terminal observation through tmux.
-4. Finish auditing database and config tooling with disposable data. Existing V2 refusal guards are fail-closed boundaries, not V2-native support.
-5. Run the full repository checks and V2 live suite on each version intended for support, review security and migration behavior, then deliver by PR and synchronize local main and the separate runtime safely.
+1. **Keep the implemented refusal guard:** `scripts/gateway_command.py` reports the V1 gateway as incompatible with V2 in status/doctor, and enable refuses V2 even with `--force`. `tests/test_plugin_config_entries.py` verifies the forced-enable refusal leaves config unchanged. This checks the selected CLI major, not a separate service or live plugin activation.
+2. **Clear the host gate upstream:** provide and qualify the immutable final shell-admission contract, including direct API calls, startup readiness, disposal/reload, and no-spawn denial evidence. A plugin-only change here cannot satisfy it; keep all V2 security surfaces unconfigured until it passes.
+3. **Advance independent non-security qualification:** test the experimental sidebar on each claimed V2 version, including 2.4.3, with cleanup/reload and terminal observation through tmux. This does not unlock gateway or sidebar activation.
+4. **Port and qualify gateway security behavior after the host gate:** map V2 hooks and clients, then test supported request kinds/transports, errors, interruption, session lifecycle, and provider boundaries against a controlled local provider.
+5. **Finish the separate runtime audit:** qualify V2-native database/config/CLI behavior and tasker invocation using disposable data; retain existing fail-closed guards and keep unrelated artifact-ownership, ast-grep, and local-data-deletion tasks separate.
+6. Run the full repository checks and V2 live suite on each version intended for support, review security and migration behavior, and enable nothing until all applicable gates pass.
 
 ## Progress
 
 The experimental V2 execution sidebar is a separate, unconfigured TUI plugin
 under `plugin/gateway-sidebar-v2`. It reads the existing private, bounded status
 format for the displayed session's location. Its unit tests and isolated tmux
-smoke cover status updates and plugin unload/reload on OpenCode 2.2.6 and 2.3.2.
-Neither target is 2.4.3. It does not establish gateway security parity; leave it
-unconfigured until the V2 gateway and its activation gates are complete.
+smoke cover status updates and plugin unload/reload on OpenCode 2.2.6, 2.3.2,
+and 2.4.3. Private live smokes against separately installed, version-pinned
+`@opencode/cli` packages for all three versions rendered, refreshed, unloaded,
+and reloaded the sidebar without submitting a prompt; CI now pins all three.
+This is sidebar qualification only, not evidence of gateway security parity.
+Leave the sidebar unconfigured until the V2 gateway and its activation gates are
+complete.
 
 The separate, unconfigured `plugin/gateway-core/src/v2/execution-status.ts`
 adapter translates V2 tool and session events into the existing bounded status
