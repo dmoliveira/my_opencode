@@ -89,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        opencode: [2.2.6, 2.3.2]
+        opencode: [2.2.6, 2.3.2, 2.4.3]
     steps:
       - name: Checkout
         uses: actions/checkout@v7

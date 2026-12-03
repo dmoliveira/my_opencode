@@ -32,9 +32,12 @@ test("registers only for the verified V2 host and returns the slot disposer", ()
   context.app.version = "2.3.2"
   expect(plugin.setup(context as never)).toBe(dispose)
   expect(slots).toHaveLength(2)
+  context.app.version = "2.4.3"
+  expect(plugin.setup(context as never)).toBe(dispose)
+  expect(slots).toHaveLength(3)
   context.app.version = "2.2.7"
   expect(plugin.setup(context as never)).toBeUndefined()
-  expect(slots).toHaveLength(2)
+  expect(slots).toHaveLength(3)
   expect(warnings).toHaveLength(1)
 })
 
