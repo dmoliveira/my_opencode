@@ -20,6 +20,7 @@ This repo-local index exists because `AGENTS.md` and related startup docs refere
 
 - `quickstart.md`: startup path and main command-surface overview
 - `execution-status-sidebar.md`: deterministic Goal/Last/Next sidebar setup, semantics, and verification
+- `codememory-tui-dashboard.md`: opt-in V2 Codememory epics and next-task panel setup, use, and privacy
 - `agent-browser.md`: browser-owned blocker workflow for consent, re-auth, scope upgrade, and final visual verification
 - `dependency-security-workflow.md`: audit-bound locked Python setup, supported inputs, fail-closed limits, and activation checks
 - `operator-playbook.md`: operator-facing execution and incident flow

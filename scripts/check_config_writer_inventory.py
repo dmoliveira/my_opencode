@@ -33,6 +33,7 @@ TRANSACTIONAL_WRITERS = {
     "auto_slash_command.py",
     "browser_command.py",
     "budget_command.py",
+    "codememory_tui_config.py",
     "config_command.py",
     "gateway_command.py",
     "hooks_command.py",
@@ -62,6 +63,7 @@ EXPECTED_TRANSACTION_CALLS = Counter(
         ("browser_command.py", "edit_state", "edit_layered_config", "mutate"): 1,
         ("budget_command.py", "command_profile", "edit_layered_config", "mutate"): 1,
         ("budget_command.py", "command_override", "edit_layered_config", "mutate"): 1,
+        ("codememory_tui_config.py", "add_dashboard_plugin", "edit_config_batch", "(ConfigFileParticipant(_absolute_lexical_path(cli_config_path), mutate),)"): 1,
         ("config_command.py", "command_sanitize", "edit_config_batch", "tuple(participants)"): 1,
         ("config_command.py", "command_restore", "edit_config_batch", "tuple(participants)"): 1,
         ("gateway_command.py", "save_gateway_sidecar_only", "edit_layered_config", "lambda _config: None"): 1,
@@ -96,6 +98,7 @@ EXPECTED_PARTICIPANTS = Counter(
     {
         ("config_command.py", "command_sanitize", "file_path"): 1,
         ("config_command.py", "command_restore", "dst"): 1,
+        ("codememory_tui_config.py", "add_dashboard_plugin", "_absolute_lexical_path(cli_config_path)"): 1,
         ("gateway_command.py", "save_gateway_sidecar_only", "path"): 1,
         ("gateway_command.py", "command_watchdog_update", "sidecar_path"): 1,
         ("kvforge_discovery.py", "write_gateway_connection", "gateway_write_path"): 1,
