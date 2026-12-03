@@ -119,3 +119,18 @@ other plugin entries.
   the configured `oc` executable is available and that the selected config
   points to the intended scope/store. Do not treat a blocked recommendation as
   ready.
+
+## Qualification
+
+Run the unit suite and pinned-host no-model smoke:
+
+```sh
+npm --prefix plugin/codememory-dashboard-v2 run typecheck
+npm --prefix plugin/codememory-dashboard-v2 test
+make PYTHON=python3.12 OPENCODE_BIN=opencode codememory-tui-live-smoke
+```
+
+The live smoke requires OpenCode 2.4.3, `oc`, and `tmux`. It creates a disposable
+home, configuration, and SQLite graph; it submits no prompt and asserts that no
+model request occurs. Unsupported-host rejection is covered by
+`test/tui.test.ts`.
