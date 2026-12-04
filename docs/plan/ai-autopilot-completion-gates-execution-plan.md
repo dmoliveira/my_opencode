@@ -1,7 +1,13 @@
 # AI Autopilot Completion Gates Execution Plan
 
 Date: 2026-03-12
-Status: `proposed`
+Status: `schema-landed`
+
+2026-12-04: the shared gate fields live in `scripts/completion_gates.py` and
+`plugin/gateway-core/src/hooks/shared/completion-gates.ts`, locked by
+`tests/fixtures/completion_gates_parity.json`. `allow_bypass` is stored and does
+not skip blockers. Passing an explicit `snapshot` skips the disk read. The
+done-proof hook still uses the validation ledger rather than this snapshot.
 Parent plan: `docs/plan/ai-native-autopilot-orchestration-plan.md`
 Scope: first execution slice for E3 completion-gate unification plus a thin E1 ownership foundation
 

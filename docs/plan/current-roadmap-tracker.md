@@ -2,6 +2,21 @@
 
 Tracks the active `my_opencode` improvement wave so any AI can recover context quickly.
 
+## Current control plane (2026-12-04)
+
+The sections below this one through "Doing Now" are historical. Do not treat
+them as the live queue. GitHub is the delivery tracker. Codememory `oc` is the
+execution tracker.
+
+| Item | Status | Where |
+| --- | --- | --- |
+| OpenCode 2.4.3 gateway port | blocked | `docs/plan/doing/opencode-v2-migration.md`. Hook inventory: `docs/specs/opencode-v2-hook-equivalence.md`. Host shell admission is still missing. |
+| Local data deletion and redaction | blocked | `docs/plan/blocked/local-data-lifecycle.md` |
+| Completion-gate schema | doing | Python `scripts/completion_gates.py` and TypeScript `plugin/gateway-core/src/hooks/shared/completion-gates.ts` share one fixture. `allow_bypass` does not skip blockers. |
+| Hook catalog growth | closed | Do not add hooks. `llmDecisionRuntime` stays disabled. Measure `hookDispatchLatency` before cutting advisory hooks. |
+| Duplicate CI suppression | closed | `docs/ci-duplicate-run-audit-2026-08-06.md`. `main` now requires the `python-minimum` and `validate` checks. |
+| Grok adapter | doing | `docs/grok-harness.md` |
+
 ## Working Rules
 
 - Keep the primary repo on `main`.
@@ -157,7 +172,9 @@ Remaining:
 - broaden write-capable parallelism beyond the tiny `implement` allowlist only when stronger lane-level lease identity and ownership guarantees exist
 - deepen E4 from readiness diagnostics into higher-touch issue/PR/release/hotfix workflow automation without introducing overlapping command surfaces
 
-## Doing Now
+## Historical doing list (frozen 2026-03)
+
+Do not pick these rows up as current work.
 
 | Item | Status | Notes |
 |---|---|---|
