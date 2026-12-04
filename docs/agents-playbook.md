@@ -20,6 +20,9 @@ Goal: keep execution fast, safe, and low-friction while preserving the current d
 | `reviewer` | subagent | Risk/correctness/maintainability review | No | Before declaring done |
 | `release-scribe` | subagent | PR/changelog/release notes drafting | No | Final communication and release prep |
 | `experience-designer` | subagent | Browser-first UX/UI audit, design artifact planning, and image-workflow guidance | No | UX refinement, responsive review, accessibility polish, prompt-ready image/design handoff |
+| `strategic-planner` | subagent | Sequencing and milestone planning | No | Large work whose order is still unclear |
+| `ambiguity-analyst` | subagent | Assumptions and unknowns | No | Incomplete acceptance criteria or scope |
+| `plan-critic` | subagent | Feasibility and testability critique | No | A concrete plan that still needs a risk pass |
 
 ---
 

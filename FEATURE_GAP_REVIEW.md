@@ -1,5 +1,11 @@
 # Feature Review and Gap Notes
 
+Historical record from 2026-02-14. It is not the current gap list. Hooks,
+autopilot, and the command families called missing below now exist. The live
+gaps are the OpenCode 2.4.3 gateway port in
+`docs/plan/doing/opencode-v2-migration.md` and the blocked local-data lifecycle
+in `docs/plan/blocked/local-data-lifecycle.md`.
+
 Date: 2026-02-14
 
 ## What we validated

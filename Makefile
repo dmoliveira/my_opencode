@@ -3,6 +3,7 @@
 data-lifecycle-help: python-check ## Show offline local-data workflow and summary CLI help (no source writes)
 	$(PYTHON) scripts/data_lifecycle_command.py --help
 
+# Reachable harness helpers: scripts/export_v2_hook_equivalence.py scripts/grok_harness_hook.py
 PYTHON ?= python3
 PYTHON_MIN_VERSION := 3.11
 OPENCODE_BIN ?= opencode

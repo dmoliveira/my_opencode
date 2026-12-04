@@ -377,10 +377,12 @@ def evaluate_completion_gates(
     completed_task_ids: list[str] | None = None,
     current_owner: str = "",
     completion_text: str = "",
+    snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     normalized = normalize_completion_gates(gates)
     diagnostics: list[str] = []
-    snapshot = load_validation_snapshot(directory, diagnostics=diagnostics)
+    if snapshot is None:
+        snapshot = load_validation_snapshot(directory, diagnostics=diagnostics)
     required_validation = list(normalized.get("required_validation") or [])
     required_markers = list(normalized.get("required_markers") or [])
     required_task_ids = list(normalized.get("required_task_ids") or [])

@@ -1,5 +1,10 @@
 # Parity Scoreboard
 
+Historical scoreboard from 2026-03-10. The E1–E6 rows below are not a claim of
+OpenCode 2.4.3 compatibility. The current migration inventory is
+`docs/plan/doing/opencode-v2-migration.md`, and the hook map is
+`docs/specs/opencode-v2-hook-equivalence.md`.
+
 Date: 2026-03-10
 Baseline: local `oh-my-opencode` reference checkout when available, otherwise the upstream public project name `oh-my-opencode`
 

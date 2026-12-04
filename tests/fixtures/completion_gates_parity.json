@@ -1,0 +1,95 @@
+{
+  "normalize": [
+    {
+      "name": "empty",
+      "raw": null,
+      "fallback_markers": [],
+      "expect": {
+        "required_validation": [],
+        "required_markers": [],
+        "required_task_ids": [],
+        "required_owner": "",
+        "allow_bypass": false,
+        "evidence_mode": "hybrid"
+      }
+    },
+    {
+      "name": "mixed",
+      "raw": {
+        "required_validation": "lint, test, lint",
+        "required_markers": ["Unit Tests"],
+        "required_task_ids": ["Task_A", "task_a"],
+        "required_owner": " orchestrator ",
+        "allow_bypass": true,
+        "evidence_mode": "nope"
+      },
+      "fallback_markers": ["Build"],
+      "expect": {
+        "required_validation": ["lint", "test"],
+        "required_markers": ["unit tests", "build", "lint", "test"],
+        "required_task_ids": ["Task_A"],
+        "required_owner": "orchestrator",
+        "allow_bypass": true,
+        "evidence_mode": "hybrid"
+      }
+    }
+  ],
+  "evaluate": [
+    {
+      "name": "ledger satisfies validation marker",
+      "gates": {
+        "required_validation": ["test"],
+        "required_markers": ["test"],
+        "evidence_mode": "hybrid"
+      },
+      "snapshot": {"test": true},
+      "completed_task_ids": [],
+      "current_owner": "",
+      "completion_text": "",
+      "expect_result": "PASS",
+      "expect_blockers": []
+    },
+    {
+      "name": "text fallback does not clear missing validation",
+      "gates": {
+        "required_validation": ["lint"],
+        "required_markers": ["lint"],
+        "evidence_mode": "hybrid"
+      },
+      "snapshot": {},
+      "completed_task_ids": [],
+      "current_owner": "",
+      "completion_text": "lint ok",
+      "expect_result": "FAIL",
+      "expect_blockers": ["validation:lint"]
+    },
+    {
+      "name": "task and owner blockers",
+      "gates": {
+        "required_task_ids": ["task_9"],
+        "required_owner": "alice",
+        "evidence_mode": "ledger_only"
+      },
+      "snapshot": {},
+      "completed_task_ids": [],
+      "current_owner": "bob",
+      "completion_text": "",
+      "expect_result": "FAIL",
+      "expect_blockers": ["task:task_9", "owner:alice"]
+    },
+    {
+      "name": "bypass flag does not skip blockers",
+      "gates": {
+        "required_validation": ["custom"],
+        "allow_bypass": true,
+        "evidence_mode": "ledger_only"
+      },
+      "snapshot": {},
+      "completed_task_ids": [],
+      "current_owner": "",
+      "completion_text": "custom",
+      "expect_result": "FAIL",
+      "expect_blockers": ["validation:custom"]
+    }
+  ]
+}

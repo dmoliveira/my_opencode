@@ -35,6 +35,8 @@ This repo-local index exists because `AGENTS.md` and related startup docs refere
 - `plan/opencode-reliability-review-runbook.md`: reusable reliability/E2E review campaign runbook
 - `specs/e8-plan-handoff-continuity-mapping.md`: continuity and handoff semantics
 - `specs/opencode-v2-owner-admission-proposal.md`: non-operational owner-bound execution requirements
+- `specs/opencode-v2-hook-equivalence.md`: V1 gateway hook to V2 API inventory; hooks stay inactive on 2.4.3
+- `grok-harness.md`: Grok adapter for `AGENTS.md`, Codememory, and metadata-only Langfuse traces
 - `specs/opencode-v2-auxiliary-redaction-probe.md`: bounded synthetic measurement of four V2 request kinds
 - `specs/background-artifact-authority.md`: design-only no-clobber and provenance requirements for background state
 - `plugin-gateway-plan.md`: gateway/plugin architecture and follow-up planning

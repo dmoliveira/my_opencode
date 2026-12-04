@@ -1,7 +1,13 @@
 # LLM Decision Hooks Plan
 
+Status update 2026-12-04: the semantic slices named below landed, and
+`llmDecisionRuntime` stays `enabled: false` with empty `hookModes`. Do not
+promote a hook to an LLM decision without a shadow run that beats the
+deterministic check on a recoverable decision. This file is no longer the
+active queue.
+
 Date: 2026-03-11
-Status: `in_progress`
+Status: `closed-disabled`
 Branch: `fix/semantic-inventory-cleanup`
 Worktree: `/Users/cauhirsch/Codes/Projects/my_opencode-wt-semantic-inventory-cleanup`
 
