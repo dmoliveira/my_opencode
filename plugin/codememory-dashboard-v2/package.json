@@ -1,0 +1,24 @@
+{
+  "name": "@my_opencode/codememory-dashboard-v2",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./provider": "./src/provider.ts",
+    "./tui": "./src/tui.tsx"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test test",
+    "test:live": "python3 test/live_smoke.py"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.4.3",
+    "@opencode/theme": "2.4.3",
+    "@opentui/core": "0.9.7",
+    "@opentui/solid": "0.9.7",
+    "@types/node": "24.12.2",
+    "solid-js": "1.9.20",
+    "typescript": "5.8.2"
+  }
+}
