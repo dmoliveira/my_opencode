@@ -165,6 +165,28 @@ class CodememoryTuiConfigTests(unittest.TestCase):
         loaded = json.loads(self.cli_config.read_text(encoding="utf-8"))
         self.assertEqual(len(loaded["plugins"]), 1)
 
+    def test_apply_recognizes_an_existing_string_plugin_path(self) -> None:
+        original = json.dumps({"plugins": [str(self.plugin.resolve())]})
+        self.cli_config.write_text(original, encoding="utf-8")
+
+        result = add_dashboard_plugin(self.cli_config, self.plugin, {})
+
+        self.assertFalse(result.changed)
+        self.assertEqual(self.cli_config.read_text(encoding="utf-8"), original)
+
+    def test_apply_refuses_options_for_an_existing_string_plugin_path(self) -> None:
+        original = json.dumps({"plugins": [str(self.plugin.resolve())]})
+        self.cli_config.write_text(original, encoding="utf-8")
+
+        with self.assertRaisesRegex(ConfigTransactionError, "different options"):
+            add_dashboard_plugin(
+                self.cli_config,
+                self.plugin,
+                {"scope": "dmoliveira/my_opencode"},
+            )
+
+        self.assertEqual(self.cli_config.read_text(encoding="utf-8"), original)
+
     def test_apply_refuses_to_overwrite_existing_dashboard_options(self) -> None:
         original = json.dumps(
             {

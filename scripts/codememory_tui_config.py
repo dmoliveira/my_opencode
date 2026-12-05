@@ -77,9 +77,12 @@ def build_plugin_options(
 
 
 def _same_plugin_package(entry: Any, plugin_path: Path) -> bool:
-    if not isinstance(entry, dict):
+    if isinstance(entry, str):
+        package = entry
+    elif isinstance(entry, dict):
+        package = entry.get("package")
+    else:
         return False
-    package = entry.get("package")
     if not isinstance(package, str) or not package:
         return False
     candidate = Path(package).expanduser()
@@ -119,7 +122,7 @@ def add_dashboard_plugin(
         for entry in plugins:
             if not _same_plugin_package(entry, resolved_plugin_path):
                 continue
-            existing_options = entry.get("options", {})
+            existing_options = entry.get("options", {}) if isinstance(entry, dict) else {}
             if existing_options != options:
                 raise ConfigTransactionError(
                     "codememory_tui_options_conflict",

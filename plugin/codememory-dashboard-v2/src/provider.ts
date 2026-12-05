@@ -342,7 +342,7 @@ function parseEpicResponses(
   const seen = new Set<string>()
   for (const { status, output } of responses) {
     for (const epic of parseEpicList(output, scope, status)) {
-      if (seen.has(epic.id)) return fail("invalid-response")
+      if (seen.has(epic.id)) continue
       seen.add(epic.id)
       epics.push(epic)
     }

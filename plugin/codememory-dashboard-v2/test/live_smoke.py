@@ -538,7 +538,7 @@ def _run_smoke(opencode_binary: str, oc_binary: str, tmux_binary: str) -> None:
                 "ocPath": str(wrapper),
                 "configPath": str(codememory_config),
                 "scope": SCOPE,
-                "refreshSeconds": 30,
+                "refreshSeconds": 15,
             },
         }
         unrelated_plugin = {
@@ -764,7 +764,97 @@ def _run_smoke(opencode_binary: str, oc_binary: str, tmux_binary: str) -> None:
                 pid for pid, command in zip(pids, commands, strict=True) if command[:1] == ["next"]
             )
             if not _pid_is_running(next_pid):
+                raise RuntimeError("timed-out recommendation query ended before panel close")
+
+            _send_keys(tmux_binary, socket_path, tmux_target, env, "C-p")
+            _send_keys(
+                tmux_binary,
+                socket_path,
+                tmux_target,
+                env,
+                "-l",
+                "Close Codememory dashboard",
+            )
+            close_started = time.monotonic()
+            _send_keys(tmux_binary, socket_path, tmux_target, env, "Enter")
+            _wait_screen(
+                tmux_binary,
+                socket_path,
+                tmux_target,
+                env,
+                "Active epics",
+                present=False,
+            )
+            for pid in pids:
+                _wait_pid_stopped(pid)
+            if time.monotonic() - close_started >= 2:
+                raise RuntimeError("closing the panel did not cancel the query promptly")
+
+            closed_count = len(_read_wrapper_log(wrapper_log))
+            time.sleep(15.5)
+            if len(_read_wrapper_log(wrapper_log)) != closed_count:
+                raise RuntimeError("closed panel continued querying after its refresh interval")
+
+            if cli_config.read_bytes() != cli_config_before:
+                raise RuntimeError("closing the panel changed its isolated cli.json configuration")
+            if open_code_config.read_bytes() != open_code_config_before:
+                raise RuntimeError("closing the panel changed its OpenCode config sentinel")
+            if codememory_config.read_bytes() != codememory_config_before:
+                raise RuntimeError("closing the panel changed its Codememory config sentinel")
+            if _database_snapshot(database) != database_before:
+                raise RuntimeError("closing the panel changed the isolated Codememory SQLite store")
+
+            _set_mode(mode_path, "normal")
+            _send_keys(tmux_binary, socket_path, tmux_target, env, "C-p")
+            _wait_screen(
+                tmux_binary,
+                socket_path,
+                tmux_target,
+                env,
+                "Open Codememory dashboard",
+            )
+            _send_keys(
+                tmux_binary,
+                socket_path,
+                tmux_target,
+                env,
+                "-l",
+                "Open Codememory dashboard",
+            )
+            _send_keys(tmux_binary, socket_path, tmux_target, env, "Enter")
+            reopened_screen = _wait_screen(
+                tmux_binary,
+                socket_path,
+                tmux_target,
+                env,
+                "Dashboard smoke epic",
+            )
+            if task_id not in reopened_screen or epic_id not in reopened_screen:
+                raise RuntimeError("Codememory panel did not reload fixture data after closing")
+
+            previous = len(_read_wrapper_log(wrapper_log))
+            _set_mode(mode_path, "timeout")
+            _send_keys(tmux_binary, socket_path, tmux_target, env, "r")
+            in_flight = _wait_for_mode_calls(wrapper_log, "timeout", previous, 5)
+            commands = [
+                record["args"][2:]
+                if len(record["args"]) >= 3 and record["args"][0] == "--config"
+                else record["args"]
+                for record in in_flight
+            ]
+            if sum(command[:2] == ["list", "epic"] for command in commands) != 4:
+                raise RuntimeError("in-flight dashboard refresh did not issue four bounded epic reads")
+            if sum(command[:1] == ["next"] for command in commands) != 1:
+                raise RuntimeError("in-flight dashboard refresh did not issue one next-task read")
+            pids = [record.get("pid") for record in in_flight]
+            if any(not isinstance(pid, int) for pid in pids) or len(set(pids)) != 5:
+                raise TypeError("fake oc did not record five distinct query processes")
+            next_pid = next(
+                pid for pid, command in zip(pids, commands, strict=True) if command[:1] == ["next"]
+            )
+            if not _pid_is_running(next_pid):
                 raise RuntimeError("timed-out recommendation query ended before plugin unload")
+
             _write_config(
                 cli_config,
                 {
@@ -851,6 +941,8 @@ def _run_smoke(opencode_binary: str, oc_binary: str, tmux_binary: str) -> None:
                         "empty_queue": True,
                         "malformed_output": True,
                         "timeout": True,
+                        "panel_close_aborted_inflight_read": True,
+                        "panel_close_stopped_polling": True,
                         "unload_aborted_inflight_read": True,
                         "store_bytes_unchanged": True,
                         "config_sentinels_unchanged": True,

@@ -123,7 +123,8 @@ user settings and entries:
   error indicator; without a prior snapshot, show a concise actionable error.
 - Panel actions may open, refresh, or close the view only. Do not add task or
   epic creation, claiming, editing, lifecycle transitions, or other graph
-  writes.
+  writes. Provide a palette close action while the panel is active; closing
+  must cancel its refresh timer and any in-flight child processes.
 
 ## Qualification
 

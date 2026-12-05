@@ -94,9 +94,10 @@ These are safety bounds, not user settings.
 
 After applying the entry, restart OpenCode. Open a session and use `/codememory`
 or `/cm`; the command is also available in the command palette. Press `r` to
-refresh. The panel shows active epics, the recommended next task, and whether a
-task is ready. An empty list or no-ready-task result is valid data, not a setup
-failure. Refresh errors retain the last successful data as stale.
+refresh, or choose **Close Codememory dashboard** from the palette while the
+panel is open. The panel shows active epics, the recommended next task, and
+whether a task is ready. An empty list or no-ready-task result is valid data,
+not a setup failure. Refresh errors retain the last successful data as stale.
 
 To disable the panel, remove only the `codememory-dashboard-v2` object from the
 global `cli.json` `plugins` array and restart OpenCode. Do not remove or replace

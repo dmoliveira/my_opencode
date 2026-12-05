@@ -198,6 +198,27 @@ test("normalizes bounded read-only epic and next-task responses", async () => {
   }
 })
 
+test("deduplicates epics returned by multiple status queries", async () => {
+  const root = createRoot()
+  const responses = standardResponses("org/repo")
+  responses.epics!.doing = listResponse("org/repo", [
+    { id: "epic_1", display: "Epic after a status change", kind: "feature" },
+    { id: "epic_2", display: "Current epic", kind: "improvement" },
+  ])
+  const fake = fakeOc(root, responses)
+
+  const snapshot = await readDashboardSnapshot({
+    cwd: root,
+    ocPath: fake.executable,
+    scope: "org/repo",
+  })
+
+  expect(snapshot.epics).toEqual([
+    { id: "epic_1", title: "New epic with whitespace", status: "not-started", kind: "feature" },
+    { id: "epic_2", title: "Current epic", status: "doing", kind: "improvement" },
+  ])
+})
+
 test("discovers scope from current context before issuing scoped reads", async () => {
   const root = createRoot()
   const configPath = join(root, "codememory.sqlite.yaml")

@@ -13,6 +13,7 @@ import {
 const SUPPORTED_OPENCODE_VERSIONS: ReadonlySet<string> = new Set(["2.4.3"])
 const PANEL_NAME = "my_opencode.codememory-dashboard"
 const OPEN_COMMAND_ID = "my_opencode.codememory-dashboard.open"
+const CLOSE_COMMAND_ID = "my_opencode.codememory-dashboard.close"
 const REFRESH_COMMAND_ID = "my_opencode.codememory-dashboard.refresh"
 const DEFAULT_REFRESH_SECONDS = 30
 const MIN_REFRESH_SECONDS = 15
@@ -229,7 +230,9 @@ function CodememoryPanel(props: { context: Context; panel: PanelInput }) {
       <Show when={errorLabel()}>
         <text fg={props.context.theme.text.feedback.warning.base}>{errorLabel()}</text>
       </Show>
-      <text fg={props.context.theme.text.muted}>Press r to refresh. This panel never changes Codememory.</text>
+      <text fg={props.context.theme.text.muted}>
+        Press r to refresh or use the command palette to close. This panel never changes Codememory.
+      </text>
     </box>
   )
 }
@@ -265,6 +268,15 @@ export default Plugin.define({
               })
             }
           },
+        },
+        {
+          id: CLOSE_COMMAND_ID,
+          title: "Close Codememory dashboard",
+          description: "Close the read-only Codememory dashboard panel.",
+          group: "Codememory",
+          bind: false,
+          palette: true,
+          run: () => context.ui.panel.close(),
         },
       ],
     }))

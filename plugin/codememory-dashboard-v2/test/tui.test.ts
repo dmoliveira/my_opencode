@@ -6,7 +6,9 @@ function createContext(version = "2.4.3", openPanel = true) {
   const slots: unknown[] = []
   const toasts: unknown[] = []
   const openedPanels: string[] = []
+  const closedPanels: string[] = []
   const dispose = () => {}
+  let currentPanel: string | undefined
   const context = {
     app: { version },
     keymap: { layer: (factory: () => unknown) => commands.push(factory()) },
@@ -14,8 +16,14 @@ function createContext(version = "2.4.3", openPanel = true) {
       panel: {
         open: (name: string) => {
           openedPanels.push(name)
+          if (openPanel) currentPanel = name
           return openPanel
         },
+        close: () => {
+          if (currentPanel) closedPanels.push(currentPanel)
+          currentPanel = undefined
+        },
+        current: () => (currentPanel ? { name: currentPanel, sessionID: "ses_test" } : undefined),
       },
       slot: (claim: unknown) => {
         slots.push(claim)
@@ -24,7 +32,7 @@ function createContext(version = "2.4.3", openPanel = true) {
       toast: { show: (toast: unknown) => toasts.push(toast) },
     },
   }
-  return { context, commands, slots, toasts, openedPanels, dispose }
+  return { context, commands, slots, toasts, openedPanels, closedPanels, dispose }
 }
 
 test("registers the session panel and palette/slash command on OpenCode 2.4.3", () => {
@@ -36,7 +44,8 @@ test("registers the session panel and palette/slash command on OpenCode 2.4.3", 
   expect((fixture.slots[0] as { append: string }).append).toBe("session.panel")
   expect(fixture.commands).toHaveLength(1)
 
-  const command = (fixture.commands[0] as { commands: Array<Record<string, unknown>> }).commands[0]!
+  const registered = (fixture.commands[0] as { commands: Array<Record<string, unknown>> }).commands
+  const command = registered[0]!
   expect(command.id).toBe("my_opencode.codememory-dashboard.open")
   expect(command.palette).toBe(true)
   expect(command.slash).toEqual({ name: "codememory", aliases: ["cm"] })
@@ -45,6 +54,12 @@ test("registers the session panel and palette/slash command on OpenCode 2.4.3", 
   ;(command.run as () => void)()
   expect(fixture.openedPanels).toEqual(["my_opencode.codememory-dashboard"])
   expect(fixture.toasts).toHaveLength(0)
+
+  const closeCommand = registered[1]!
+  expect(closeCommand.id).toBe("my_opencode.codememory-dashboard.close")
+  expect(closeCommand.palette).toBe(true)
+  ;(closeCommand.run as () => void)()
+  expect(fixture.closedPanels).toEqual(["my_opencode.codememory-dashboard"])
 })
 
 test("explains when the panel cannot open outside a session", () => {
