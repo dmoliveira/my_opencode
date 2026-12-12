@@ -1,6 +1,9 @@
 # Command Handbook
 
-This handbook contains the full slash-command reference previously embedded in `README.md`.
+This is the **optional V1 command catalog** in `optional/commands.json`.
+Default installs register none of these templates. The slash examples assume
+the corresponding template is configured. For direct use, invoke the matching
+Python script, for example `python3 scripts/mcp_command.py status`.
 
 ## MCP control inside OpenCode 🧠
 
@@ -111,7 +114,7 @@ The `/mcp` helper edits and reports its own resolved legacy configuration; it do
 
 `firecrawl` is retired and disable-only. `/mcp disable firecrawl` changes only `enabled` on an existing custom entry; it does not create a default or print the custom command or URL. Enable requests fail without rewriting the config.
 
-Default posture: Google Drive is enabled in this project; Miro and all other optional managed MCPs start disabled until you enable a targeted profile or individual server.
+All managed MCPs start disabled. Enable a targeted profile or individual server when needed.
 
 Alias shortcuts: `ghgrep` -> `gh_grep`, `exa` -> `exa_search`.
 
@@ -128,7 +131,7 @@ Profiles:
 - `web` -> `playwright`, `exa_search`
 - `all` -> enables all managed MCPs, including Miro
 
-Google Drive is enabled in the project config by default. Use `/mcp disable google-drive` or `/mcp enable google-drive` to change its legacy helper setting, or `/mcp profile minimal` to disable managed legacy entries. Miro is configured as the official hosted remote server at `https://mcp.miro.com/` but remains disabled by default. Use `/mcp enable miro` or `/mcp profile miro` to opt in; the first connection opens Miro OAuth and requires selecting the target team. No token or authorization header is stored in this configuration. See Miro's [MCP connection guide](https://developers.miro.com/docs/connecting-to-miro-mcp.md) for current OAuth, team-access, and enterprise-admin details.
+Use `/mcp enable google-drive` for Google Drive or `/mcp profile minimal` to disable managed legacy entries. Use `/mcp enable miro` or `/mcp profile miro` for Miro at `https://mcp.miro.com/`; the first connection opens Miro OAuth and requires selecting the target team. No token or authorization header is stored in this configuration. See Miro's [MCP connection guide](https://developers.miro.com/docs/connecting-to-miro-mcp.md).
 
 ## Plugin control inside OpenCode 🎛️
 
@@ -622,11 +625,11 @@ Notes:
 - `/gateway enable` adds the direct built `gateway-core/dist/index.js` file entry to your config plugin list. It migrates older directory entries and preserves the first matching tuple's options.
 - `/gateway enable` runs a safety preflight (built dist + required hook capabilities) and leaves the existing plugin configuration unchanged when preflight fails.
 - `/gateway enable --force` can bypass missing build or hook checks, but cannot bypass an unverified OpenCode version or the V1 gateway's incompatibility with OpenCode V2.
-- `install.sh` requires an identifiable OpenCode V1 executable and enables the direct plugin entry after building gateway-core; it refuses V2 before changing files. OpenCode `1.18.18` loads this entry without a standalone `bun` executable. The V2 migration is still in progress, and the V1 gateway does not protect V2 sessions.
+- `install.sh` requires an identifiable OpenCode V1 executable and checks the tracked gateway-core build before linking the config; it refuses V2 before changing files. OpenCode `1.18.18` loads this entry without a standalone `bun` executable. The V1 gateway does not protect V2 sessions.
 - Automatic memory recovery and new protection agents are disabled until process roles and stable identities can be verified. Existing watchers using this version run diagnostics only; separately installed code is unchanged.
 - `/gateway status` and `/gateway doctor` run orphan cleanup before reporting runtime loop state.
 - `/gateway watchdog status` shows the effective long-turn watchdog thresholds and any sidecar overrides.
-- `/gateway watchdog doctor` flags disabled pulse injection, overly aggressive thresholds, and missing cooldown protection with quick fix commands.
+- Progress pulses are off by default. `/gateway watchdog doctor` flags overly aggressive thresholds and missing cooldown protection.
 - `/gateway watchdog set --warning-threshold-seconds <n> --tool-call-threshold <n> [--reminder-cooldown-seconds <n>]` writes long-turn watchdog overrides to `gateway-core.config.json` without editing the main OpenCode config.
 - `/gateway watchdog enable` and `/gateway watchdog disable` toggle runtime progress pulse injection from the same sidecar config.
 - `/gateway status --json` includes `mistake_ledger` and a bounded `hook_dispatch_latency` summary. The latency summary reads only valid aggregate records from the active audit file, omits audit timestamps, and never echoes arbitrary audit fields.

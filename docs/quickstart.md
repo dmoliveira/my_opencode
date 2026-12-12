@@ -1,43 +1,151 @@
 # Quickstart
 
-## Install and verify
+## Default workflow
 
-1. Run the installer script from the repository root.
-2. Open OpenCode and run a basic health check.
-3. Confirm plugin and gateway status.
+Use the built-in `build` agent. No bootstrap prompt, routing step, memory
+session, network service or post-session job is required. The project's
+`AGENTS.md` is discovered automatically. Work on a task branch in a linked
+worktree; keep the primary checkout on `main` for inspection and sync.
 
-Startup instructions are loaded from `~/.config/opencode/my_opencode/AGENTS.md` and `~/.config/opencode/my_opencode/instructions/shell_strategy.md`. If you use `./scripts/setup_local_dev_symlinks.sh`, the repo `AGENTS.md` points at the sibling checkout `../agents_md/AGENTS.md` when present and falls back to `../agents.md/AGENTS.md` for older layouts, which keeps your main operating contract centralized for all new sessions without reinstalling OpenCode.
+## Native V2 profile
 
-## Canonical first-run commands [h:79a9eb20]
- [h:b29cb517]
-Google Drive MCP starts enabled for project access; Miro and other optional managed MCPs start disabled. Use `/mcp enable miro` or `/mcp profile miro` to opt into Miro; its first connection uses browser-based OAuth and team selection, with no token configured. Use `/mcp profile minimal` to disable all managed MCPs, or enable a focused profile when you need extra context. [h:5ec50bf5]
+`make lean-v2-config` renders `profiles/lean-v2.json` with the provider,
+model and MCP catalog from the repository. It preserves environment references
+and disables all seven MCP servers. The V1 installer and setup scripts refuse V2.
+The [migration inventory](plan/doing/opencode-v2-migration.md) covers the V1
+worktree, dependency and redaction guards that native permissions do not provide.
 
-These commands affect the helper's legacy config only; they do not verify live server state or every OpenCode configuration layer. The helper refuses an observed native or ambiguous `mcp.servers` layout. See [MCP control](command-handbook.md) for details.
- [h:90502280]
-Required first-run checks: [h:bf437ec9]
- [h:92b53b41]
-```text [h:be7b1450]
-/plugin status [h:014e2cdb]
-/mcp status [h:5435d065]
-/notify status [h:2890edfb]
-/gateway concise status --json [h:8674ea32]
-``` [h:1c9a971a]
- [h:7f7f70d2]
-Optional capability checks when you need them: [h:371d5a53]
- [h:69822f88]
-```text [h:4d0a35db]
-/browser ensure --json [h:eed56897]
-/image doctor --json [h:d70ff749]
-/autoflow status --json [h:b4a6e840]
-/gateway status [h:ba871087]
-/agent-pool doctor --json [h:478f2820]
-/tmux doctor --json [h:ae3cceae]
-``` [h:0a584b58]
- [h:47685be0]
-For browser UX work, choose a backend only after confirming it is safe for the state you must preserve:
-- Use a unique `-s=<session>` value and close only that session when the flow ends.
-- Consider integrated MCP network, storage, assertion, or vision tools only after independently checking their state effects.
-- See `docs/playwright-ux-scenarios.md` for both paths. Do not install external CLI skill bundles.
+For a **new** standard global setup, from the repository root:
+
+```sh
+mkdir -p "$HOME/.config/opencode"
+mkdir -p "$HOME/.local/bin"
+install -m 755 scripts/lean_review.py "$HOME/.local/bin/opencode-review"
+cp -n instructions/shell_strategy.md "$HOME/.config/opencode/lean-shell.md"
+make lean-v2-config > "$HOME/.config/opencode/lean-v2.json"
+ln -s lean-v2.json "$HOME/.config/opencode/opencode.json"
+opencode debug agents --standalone
+```
+
+For an existing installation, back up the original config and link targets
+first. Render to a fresh file and merge local settings before changing the
+active link. Do not redirect output through an existing `opencode.json`
+symlink: it may point into a separate checkout. Review the external-directory
+exception for `~/Codes/Projects/**`. OpenCode reloads config changes live;
+use `/reload` to refresh explicitly. Check from a neutral directory as well
+as your project, since project settings layer over the global profile.
+
+The profile uses the built-in agents, one short instruction file and a
+220-line / 12,000-byte tool output limit. Its four shortcuts are opt-in:
+
+- `/review` runs one read-only child. Its preview separates staged, unstaged
+  and non-ignored untracked files. `/review security` focuses that review.
+  `/review staged` isolates the index. `/review branch` compares committed
+  changes against the merge base with local `origin/HEAD`, `origin/main`,
+  `main`, `origin/master` or `master` in that order, without fetching.
+  `/review commit <sha>` shows one commit (first parent for merges);
+  `/review since <sha>` compares that commit to `HEAD`. Use 7–64 hex digits.
+  The helper reads the selector from the child request via the local V2 API
+  so no revision is interpolated into a shell command. If the service is
+  unavailable, run `~/.local/bin/opencode-review commit <sha>` directly.
+  Previews cap paths, lines and bytes, omit common credential filenames and
+  skip untracked symlinks and binary files. File/directory replacements can
+  omit an overlapping path to avoid expanding a directory into excluded files.
+  Check any reported coverage gaps.
+- `/handoff` summarizes the conversation without tools. For an explicitly
+  tracked task, `/handoff oc dmoliveira/my_opencode task_123` requests one
+  [bounded pickup](codememory-workflow.md) in the current session.
+- `/pickup task_123`, `/pickup next` or `/pickup current` requests one read
+  from the configured Codememory scope. No new session or tracking writes.
+- `/check` requests targeted validation in the current session. `/check plan`
+  previews the selection. Use `make check-changed` or
+  `python3 scripts/check_changed.py --plan` directly without a model.
+
+Use `make context` to see the measured model and variant, live subagent
+defaults, and compare commands, reviewer permissions and installed helper
+against this checkout. It uses the current
+`OPENCODE_SESSION_ID` for the last measured window, distance to the service's
+compaction trigger, the three largest estimated context categories, and the
+estimated instruction and skill catalog cost. The system estimate already
+includes guidance; tool schema estimates are separate from the guidance
+budget. Cache read share is reads divided
+by input plus cache reads and writes. Missing or empty cache counts do not
+imply a zero hit rate. Before the first measured step, including after a
+compaction, the report labels any available estimate and omits headroom.
+`CONTEXT_BUDGET=3200` sets the default guidance threshold; exceeding it returns
+nonzero. Other warnings are informational.
+
+### Side questions
+
+In an open terminal session use [the native `/btw`](https://opencode.ai/docs/cli/tui/#side-questions):
+
+```text
+/btw Which of those tests exercises the fallback?
+```
+
+It uses the current model and context for one answer, without tools. Press
+**C** in the dialog to copy it. The question and answer stay out of subsequent
+prompts. This serves the quick-question use of Codex `/side`. For follow-ups,
+`/fork` starts another conversation from a selected message. Use `/new` for a
+clean context. These are TUI actions, separate from the four prompt templates.
+
+For long sessions, OpenCode normally prepares a summary in the background.
+This avoids a pause but retains work done while the summary was pending.
+If reducing repeated input takes priority over latency, V2 supports
+`"compaction": { "background": false }` in a project config. See the
+[local comparison](lean-harness.md#long-sessions) and
+[compaction settings](https://opencode.ai/docs/compaction/).
+
+### Subagent models
+
+For a read-only code search, explicitly ask to use `explore`. The profile
+sets `agents.explore.model` to `openai/gpt-6.1-terra#medium` based on the
+[matched lookup benchmark](lean-harness.md#model-routing). Check availability
+in `/models` before installing. To inherit the parent model instead, remove
+the `explore` override from the configuration that sets it.
+
+`general` and the hidden `/review` agent [inherit the parent's model](https://opencode.ai/docs/agents/#model).
+The title model is independent. `/check`, `/handoff`, `/pickup` and `/btw`
+use the current session model. No extra routing request runs on each prompt.
+Use `opencode stats --days 7 --models --cost` for overall usage.
+
+## V1 installation
+
+Run `./install.sh --non-interactive` with Git, Python 3.11+ and
+a verified OpenCode V1 binary. The installer checks the tracked gateway build
+and links `~/.config/opencode/opencode.json`. Add `--full-self-check` to check
+the optional agent definitions, command catalog and configuration writers.
+Neither check starts tasks or edits session state.
+The installer refuses unrelated config files and links. If `my_opencode` is
+already a symlink to a development checkout, update that checkout directly.
+
+For local V1 development, use `./scripts/setup_local_dev_symlinks.sh` instead.
+It links the main checkout, configuration and shared project instructions
+from `../agents_md/AGENTS.md` (or `../agents.md/AGENTS.md`).
+The version probes use disposable homes and test the executable on `PATH`,
+not a separate running service.
+
+## Upgrading and optional features
+
+Check `~/.config/opencode/my_opencode` and `~/.config/opencode/opencode.json`
+for links to a different checkout. Old global agent copies and links under
+`~/.config/opencode/agent/` and the V1 sidebar entry in `tui.json` remain
+user-managed. Remove only entries you recognize from an earlier install.
+
+The [handbook](command-handbook.md) documents the optional V1 command catalog.
+For direct use, run the corresponding script instead of installing templates:
+
+```sh
+python3 scripts/mcp_command.py status
+python3 scripts/mcp_command.py enable google-drive
+python3 scripts/mcp_command.py profile minimal
+```
+
+All managed MCPs start disabled. The helper targets the legacy config and
+refuses native `mcp.servers` layouts. For V2 use `opencode mcp list` and the
+native MCP controls.
+
+## Safety holds for optional tools
 
 **Playwright CLI safety hold:** Do not run live `/devtools install playwright-cli`
 or retry it. Preserve the existing Playwright CLI cache, npm config files, and
@@ -56,25 +164,9 @@ remain unaccessed, and disregard that recommendation. Auto-slash can also route
 an unspecified devtools install request to `install all`; do not execute it while
 the hold applies. See `docs/command-handbook.md`.
 
-Exploratory examples after startup is healthy: [h:9e27aaf8]
- [h:e0a80255]
-```text [h:f71fe560]
-/ox [h:a4484e02]
-/ox-ux --repo top-uni [h:997ec94a]
-/ox-design --goal "explore a design direction for this app" [h:7360f925]
-``` [h:df2941d1]
- [h:f9e58fe7]
 Run `/digest run --reason manual` only after excluding other digest and index
 writers for the entire operation. Leave automatic digest-on-exit disabled until
 concurrency is controlled.
-
-Optional next step when you want lightweight repo or docs context:
-
-```text
-/mcp profile research
-```
-
-Run `/session handoff --json` after you have at least one indexed digest. If you need to reopen work in a different linked worktree, use `/session handoff --launch-cwd <worktree-path> --fork --json` to get a ready-to-run launch command.
 
 **Background safety hold:** Do not run live `/bg` mutations or use `/bg read`
 or `/bg status <id>` on untrusted job records. Stored paths can cause file
@@ -88,89 +180,15 @@ Health refreshes and some swarm operations can also read background records;
 avoid them when those records are untrusted. See
 `docs/command-handbook.md` before using these flows.
 
-For automation-friendly help output, prefer command-specific help from this repo (for example `python3 scripts/session_command.py help`) because the upstream `opencode --help` banner formatting is not controlled here.
+## V1 gateway settings
 
-For low-token command execution defaults, use `docs/silent-first-command-defaults.md` to prefer JSON, quiet, or short forms before expanding to verbose logs.
+The gateway reads `~/.config/opencode/my_opencode/gateway-core.config.json`,
+then `.opencode/gateway-core.config.json` in the project, then plugin options.
+`MY_OPENCODE_GATEWAY_CONFIG_PATH` replaces the two file layers. Objects merge
+and arrays replace earlier values.
 
-Gateway runtime behavior uses layered sidecars: `~/.config/opencode/my_opencode/gateway-core.config.json` is the global base, the active project `.opencode/gateway-core.config.json` overrides it, and explicit plugin options apply last. Set `MY_OPENCODE_GATEWAY_CONFIG_PATH` only when one replacement sidecar should bypass the automatic global/project layers. Arrays replace the lower layer; nested objects merge. A malformed layer clears itself and lower-precedence sidecar state; a later valid project override can rebuild the effective config.
-
-That same sidecar file also carries the operator-facing default concise-mode setting (`conciseMode.enabled` + `conciseMode.defaultMode`) consumed by `/gateway concise ...` and the gateway system-context hook.
-
-OpenCode `1.18.18` also loads the local execution-status sidebar through `tui.json`. After installation and restart, its right panel shows the native session title plus deterministic `Last` and `Next` milestones. See `docs/execution-status-sidebar.md` for configuration, privacy bounds, and the no-model live smoke.
-
-## Common productivity flows
-
-Before you start a task, create a dedicated git worktree branch from the current root branch. Keep the main project folder on `main`, never `git checkout` or `git switch` that folder onto a task branch, and treat the primary project folder on protected branches (`main`, `master`) as edit-blocked by default. Bash usage in that primary protected worktree is limited to inspection, validation, safe sync/recovery/cleanup commands, and narrowly scoped bootstrap-safe repo wiring such as `date`, `git fetch`, `git fetch --all --prune --quiet`, `git pull --rebase`, `git pull --rebase --autostash`, `git pull --rebase origin main`, `git merge --no-edit <branch>`, `git merge --ff-only <branch>`, `git remote -v|get-url|add|set-url`, `git push -u origin main`, `git worktree add ...`, `git worktree remove ...`, `git branch -d ...`, `git stash push|list|show`, `gh auth status`, `gh pr view|checks`, `gh repo view|create|edit`, `gh api user`, exact non-interactive npm bootstrap forms (`npm install --yes`, `npm ci --yes` with only `--no-audit|--no-fund|--silent|--ignore-scripts`, and `npm init -y`), and `oc current|next|queue|add task|add session|resume|done|end-session` (including scoped/format arguments). Run those already-allowed commands directly from protected `main`; the maintenance helper is only for blocked maintenance bash that needs reroute guidance. Linked worktrees are the place to do normal task mutations, and they stay editable as long as the linked worktree itself is on a non-protected task branch.
-
-```text
-/workflow template init ship --json
-/delivery start --issue issue-900 --role coder --workflow <workflow.json> --execute --json
-/delivery status --json
-/ship doctor --json
-/init-deep --max-depth 2 --json
-/autopilot go --goal "finish current objective" --json
-/autoflow start <plan.md> --json
-/continuation-stop --reason "manual checkpoint" --json
-```
-
-Use this split to stay consistent:
-
-- `/delivery` for normal issue-to-close work
-- `/ship` to preflight PR/release readiness before opening or updating a release PR
-- `/ship create-pr --issue <id>` when you want the PR template to inherit the latest canonical `/delivery` handoff context for that issue
-- `/ship create-pr --issue <id>` also pulls in current `/release-train draft` context so the PR body starts from the latest release narrative
-- `/workflow` when you need direct workflow validation or resume controls
-- `/autopilot` for open-ended autonomous execution
-- `/autoflow` for plan markdown execution
-- `/ox-*` when you want a reusable prompt expansion such as UX audit, review/improve, ship, start, wrap, debug, or safe refactor
-
-## OX prompt-pack shortcuts
-
-Use the `ox` namespace when you want stable reusable prompt meaning with a short prefix:
-
-```text
-/ox
-/ox doctor
-/ox ecosystem
-/browser ensure --json
-/ox-ux --repo top-uni
-/ox-design --focus wireframes,icons,palette
-/image prompt --kind wireframe --subject "settings page" --goal "simpler hierarchy" --json
-/ox-review "review this code end to end and improve it"
-/ox-review "review the latest work, polish it, and fix inconsistencies"
-/ox-ship --goal "prepare this branch for PR"
-```
-
-Reference guide: `docs/ox-command-pack.md`
-
-Natural-language shortcut path:
-
-```text
-/auto-slash preview --prompt "(playwright) analyze the website and polish the UX" --json
-/auto-slash preview --prompt "review this code and improve end to end" --json
-/auto-slash preview --prompt "review the latest work, polish it, and fix inconsistencies" --json
-```
-
-Continuation loop controls:
-
-```text
-/autopilot go --goal "continue active objective" --max-cycles 10 --json
-/resume smart --json
-/continuation-stop --reason "manual checkpoint" --json
-```
-
-## References
-
-- Full command catalog: `docs/command-handbook.md`
-- Reliability/E2E review runbook: `docs/plan/opencode-reliability-review-runbook.md`
-- Silent-first command defaults: `docs/silent-first-command-defaults.md`
-- OX prompt-pack contracts: `docs/ox-command-pack.md`
-- Operator runbook: `docs/operator-playbook.md`
-- Worktree-first execution: `docs/parallel-wt-playbook.md`
-- Deeper architecture notes: `docs/readme-deep-notes.md`
-
-Optional external delivery-policy references: search your local clone first when available, then use these public links when you need a canonical shareable reference.
-
-- `https://github.com/dmoliveira/agents.md/blob/main/AGENTS.md`
-- `https://github.com/dmoliveira/agents.md/blob/main/docs/index.md`
-- `https://github.com/dmoliveira/agents.md/blob/main/docs/validation-policy.md`
+Omit `hooks.order` to use the guard set. Enable an individual hook with its
+settings block, e.g. `{"executionStatus":{"enabled":true}}` for the
+[optional sidebar](execution-status-sidebar.md). A custom order replaces the
+default selection, including guards. An explicit empty order selects the
+legacy full pipeline.

@@ -51,6 +51,7 @@ const allowedCommands = [
   "oc next --scope dmoliveira/my_opencode --limit 5",
   "oc queue --scope dmoliveira/my_opencode --limit 10",
   "oc current --format json",
+  "oc pickup --scope dmoliveira/my_opencode --task task_171 --limit-bytes 2400",
   "oc resume --task task_171",
   'oc done task_171 --note "completed"',
   'oc end-session --outcome done session_62 --achievements "cleanup complete"',
@@ -99,6 +100,8 @@ const blockedCommands = [
   `sqlite3 -readonly "/tmp/runtime.db" "SELECT 1
 .shell touch /tmp/pwn"`,
   "oc current > /tmp/out || true",
+  "oc pickup --scope test --task task_171 > /tmp/out",
+  "oc pickup --scope test --task $(id)",
   "git fetch --upload-pack=/tmp/evil origin",
   "oc end-session --outcome done session_62 --achievements validated; touch /tmp/pwn",
   "oc end-session --outcome done session_62 --achievements validated & touch /tmp/pwn",
@@ -115,7 +118,7 @@ const blockedCommands = [
 ]
 
 test("protected shell policy allows the complete guard command inventory", () => {
-  assert.equal(allowedCommands.length, 71)
+  assert.equal(allowedCommands.length, 72)
   assert.equal(new Set(allowedCommands).size, allowedCommands.length)
   for (const command of allowedCommands) {
     assert.equal(isAllowedProtectedShellCommand(command), true, `expected allowed: ${command}`)
@@ -123,7 +126,7 @@ test("protected shell policy allows the complete guard command inventory", () =>
 })
 
 test("protected shell policy blocks the complete guard command inventory", () => {
-  assert.equal(blockedCommands.length, 33)
+  assert.equal(blockedCommands.length, 35)
   assert.equal(new Set(blockedCommands).size, blockedCommands.length)
   for (const command of blockedCommands) {
     assert.equal(isAllowedProtectedShellCommand(command), false, `expected blocked: ${command}`)

@@ -89,6 +89,7 @@ export function createDocsDriftGuardHook(options: {
   return {
     id: "docs-drift-guard",
     priority: 430,
+    events: ["tool.execute.before", "session.deleted"],
     async event(type: string, payload: unknown): Promise<void> {
       if (!options.enabled) {
         return

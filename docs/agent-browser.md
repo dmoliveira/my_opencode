@@ -35,5 +35,5 @@ Capture:
 ## Related references
 
 - `docs/iterative-testing-workflow.md`
-- `.opencode/skills/playwright-web-ux/SKILL.md`
+- `optional/skills/playwright-web-ux/SKILL.md`
 - `docs/command-handbook.md`

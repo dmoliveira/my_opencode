@@ -36,6 +36,7 @@ export function createDangerousCommandGuardHook(options) {
     return {
         id: "dangerous-command-guard",
         priority: 390,
+        events: ["tool.execute.before"],
         async event(type, payload) {
             if (!options.enabled || type !== "tool.execute.before") {
                 return;

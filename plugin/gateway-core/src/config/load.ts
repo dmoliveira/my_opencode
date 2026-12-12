@@ -18,7 +18,28 @@ import {
   type GatewayConfig,
 } from "./schema.js";
 
+import { isCriticalGatewayHookId } from "../hooks/shared/hook-failure.js";
+
 const KNOWN_GATEWAY_HOOK_IDS = new Set(DEFAULT_GATEWAY_HOOK_ORDER);
+// The manifest lists every supported extension, not a default workload.
+// Retain the fail-closed guards and their dependencies even as new hooks land.
+const BASE_HOOKS = new Set([
+  "tool-output-truncator",
+  "provider-model-budget-enforcer",
+  "delegation-concurrency-guard",
+  "validation-evidence-ledger",
+  "parallel-writer-conflict-guard",
+]);
+
+function defaultHookOrder(source: Record<string, unknown>): string[] {
+  return DEFAULT_GATEWAY_HOOK_ORDER.filter((id) => {
+    if (isCriticalGatewayHookId(id) || BASE_HOOKS.has(id)) return true;
+    // Only explicit sidecar/plugin settings opt in. The per-hook tuning
+    // defaults below are also used by custom orders and aren't opt-ins.
+    const section = id.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+    return recordValue(source[section]).enabled === true;
+  });
+}
 const LLM_DECISION_HOOK_IDS = new Set(GATEWAY_LLM_DECISION_HOOK_IDS);
 const LLM_DECISION_MODES = new Set<string>(GATEWAY_LLM_DECISION_MODES);
 const MAX_REDACTION_TOKEN_BYTES = 256;
@@ -894,7 +915,9 @@ export function loadGatewayConfig(raw: unknown): GatewayConfig {
       ? semanticOutputSummarizerSource.enabled
       : DEFAULT_GATEWAY_CONFIG.semanticOutputSummarizer.enabled;
   const hookOrder = semanticSummarizerHookOrder(
-    exactHookIdentityList(hooksSource.order, "hooks.order"),
+    hooksSource.order === undefined
+      ? defaultHookOrder(source)
+      : exactHookIdentityList(hooksSource.order, "hooks.order"),
     semanticOutputSummarizerEnabled,
   );
   const disabledHooks = exactHookIdentityList(

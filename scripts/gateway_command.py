@@ -28,7 +28,7 @@ RECOVERY_DISABLED_MESSAGE = (
     "are not verified. No recovery target was signaled."
 )
 DEFAULT_LONG_TURN_WATCHDOG = {
-    "enabled": True,
+    "enabled": False,
     "warningThresholdMs": 60000,
     "toolCallWarningThreshold": 12,
     "reminderCooldownMs": 60000,
@@ -1351,20 +1351,13 @@ def command_continuation_report(as_json: bool, *, minutes: int, limit: int) -> i
     return 0
 
 
-def resolve_gateway_sidecar_path(cwd: Path) -> Path:
+def gateway_sidecar_paths(cwd: Path) -> list[Path]:
     raw = os.environ.get("MY_OPENCODE_GATEWAY_CONFIG_PATH", "").strip()
     if raw:
-        return Path(raw).expanduser()
+        return [Path(raw).expanduser()]
+    home = Path.home() / ".config" / "opencode" / "my_opencode" / "gateway-core.config.json"
     local = cwd / ".opencode" / "gateway-core.config.json"
-    if local.exists():
-        return local
-    return (
-        Path.home()
-        / ".config"
-        / "opencode"
-        / "my_opencode"
-        / "gateway-core.config.json"
-    )
+    return [home, local] if local.exists() else [home]
 
 
 def deep_merge_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -1376,47 +1369,6 @@ def deep_merge_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str
         else:
             merged[key] = value
     return merged
-
-
-def load_gateway_sidecar_config(
-    cwd: Path, root_config: dict[str, Any]
-) -> dict[str, Any]:
-    sidecar_path = resolve_gateway_sidecar_path(cwd)
-    sidecar: dict[str, Any] = {}
-    try:
-        if sidecar_path.exists():
-            parsed = json.loads(sidecar_path.read_text(encoding="utf-8"))
-            if isinstance(parsed, dict):
-                sidecar = parsed
-    except (OSError, json.JSONDecodeError):
-        sidecar = {}
-    return deep_merge_dicts(root_config, sidecar)
-
-
-def load_gateway_sidecar_only(cwd: Path) -> tuple[dict[str, Any], Path]:
-    sidecar_path = resolve_gateway_sidecar_path(cwd)
-    sidecar: dict[str, Any] = {}
-    try:
-        if sidecar_path.exists():
-            parsed = json.loads(sidecar_path.read_text(encoding="utf-8"))
-            if isinstance(parsed, dict):
-                sidecar = parsed
-    except (OSError, json.JSONDecodeError):
-        sidecar = {}
-    return sidecar, sidecar_path
-
-
-def save_gateway_sidecar_only(path: Path, config: dict[str, Any]) -> None:
-    replacement = copy.deepcopy(config)
-
-    def replace(current: dict[str, Any]) -> None:
-        current.clear()
-        current.update(replacement)
-
-    edit_layered_config(
-        lambda _config: None,
-        direct_participants=(ConfigFileParticipant(path, replace),),
-    )
 
 
 def parse_positive_int_flag(raw: str) -> int | None:
@@ -1435,23 +1387,53 @@ def parse_non_negative_int_flag(raw: str) -> int | None:
     return value if value >= 0 else None
 
 
-def long_turn_watchdog_section(config: dict[str, Any]) -> dict[str, Any]:
-    gateway_config = load_gateway_sidecar_config(Path.cwd(), config)
-    raw = gateway_config.get("longTurnWatchdog")
+def watchdog_settings() -> tuple[dict[str, Any], dict[str, Any], Path]:
+    """Report effective selection and the editable layer, not hook tuning alone."""
+    paths = gateway_sidecar_paths(Path.cwd())
+    config: dict[str, Any] = {}
+    sidecar: dict[str, Any] = {}
+    for path in paths:
+        try:
+            parsed = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            parsed = None
+        sidecar = parsed if isinstance(parsed, dict) else {}
+        config = deep_merge_dicts(config, sidecar) if isinstance(parsed, dict) else {}
+
+    root, _ = load_config()
+    plugins = root.get("plugin")
+    for entry in plugins if isinstance(plugins, list) else []:
+        if isinstance(entry, list) and plugin_enabled({"plugin": [entry]}, Path.home()):
+            config = deep_merge_dicts(config, entry[1])
+            break
+
+    raw = config.get("longTurnWatchdog")
+    section = raw if isinstance(raw, dict) else {}
     merged = dict(DEFAULT_LONG_TURN_WATCHDOG)
-    if isinstance(raw, dict):
-        merged.update(raw)
-    return merged
+    merged.update(section)
+    hooks = config.get("hooks")
+    hooks = hooks if isinstance(hooks, dict) else {}
+    order = hooks.get("order")
+    hook = "long-turn-watchdog"
+    selected = section.get("enabled") is True
+    if isinstance(order, list):
+        selected = not order or hook in order
+    disabled = hooks.get("disabled", [])
+    merged["enabled"] = (
+        selected
+        and hooks.get("enabled") is not False
+        and section.get("enabled") is not False
+        and isinstance(disabled, list)
+        and hook not in disabled
+    )
+    overrides = sidecar.get("longTurnWatchdog")
+    return merged, overrides if isinstance(overrides, dict) else {}, paths[-1]
 
 
 def command_watchdog_status(as_json: bool) -> int:
-    root_config, _ = load_config()
-    sidecar_config, sidecar_path = load_gateway_sidecar_only(Path.cwd())
-    merged = long_turn_watchdog_section(root_config)
-    sidecar_section = sidecar_config.get("longTurnWatchdog")
-    sidecar_watchdog = (
-        dict(sidecar_section) if isinstance(sidecar_section, dict) else {}
-    )
+    merged, sidecar_watchdog, sidecar_path = watchdog_settings()
     payload = {
         "result": "PASS",
         "config": str(sidecar_path),
@@ -1479,9 +1461,7 @@ def command_watchdog_status(as_json: bool) -> int:
 
 
 def command_watchdog_doctor(as_json: bool) -> int:
-    root_config, _ = load_config()
-    sidecar_config, sidecar_path = load_gateway_sidecar_only(Path.cwd())
-    watchdog = long_turn_watchdog_section(root_config)
+    watchdog, sidecar_section, sidecar_path = watchdog_settings()
     warnings: list[str] = []
     problems: list[str] = []
     quick_fixes: list[str] = []
@@ -1491,11 +1471,6 @@ def command_watchdog_doctor(as_json: bool) -> int:
     tool_call_threshold = int(watchdog.get("toolCallWarningThreshold") or 0)
     reminder_cooldown_ms = int(watchdog.get("reminderCooldownMs") or 0)
 
-    if not enabled:
-        warnings.append(
-            "runtime progress pulse is disabled; long tool-only turns can look silent to the user"
-        )
-        quick_fixes.append("/gateway watchdog enable")
     if warning_threshold_ms <= 0:
         problems.append("warning threshold must be a positive number of milliseconds")
     elif warning_threshold_ms < 60000:
@@ -1524,7 +1499,6 @@ def command_watchdog_doctor(as_json: bool) -> int:
             f"/gateway watchdog set --tool-call-threshold {DEFAULT_LONG_TURN_WATCHDOG['toolCallWarningThreshold']}"
         )
 
-    sidecar_section = sidecar_config.get("longTurnWatchdog")
     payload = {
         "result": "PASS" if not problems else "FAIL",
         "config": str(sidecar_path),
@@ -1535,9 +1509,7 @@ def command_watchdog_doctor(as_json: bool) -> int:
             "reminderCooldownMs": reminder_cooldown_ms,
         },
         "defaults": DEFAULT_LONG_TURN_WATCHDOG,
-        "sidecar_overrides": dict(sidecar_section)
-        if isinstance(sidecar_section, dict)
-        else {},
+        "sidecar_overrides": sidecar_section,
         "problems": problems,
         "warnings": warnings,
         "quick_fixes": quick_fixes,
@@ -1572,7 +1544,7 @@ def command_watchdog_update(
     tool_call_threshold: int | None = None,
     reminder_cooldown_ms: int | None = None,
 ) -> int:
-    sidecar_path = resolve_gateway_sidecar_path(Path.cwd())
+    sidecar_path = gateway_sidecar_paths(Path.cwd())[-1]
 
     def mutate(sidecar_config: dict[str, Any]) -> None:
         current_any = sidecar_config.get("longTurnWatchdog")
@@ -1593,11 +1565,7 @@ def command_watchdog_update(
     )
     sidecar_path = result.files[-1].path
 
-    root_config, _ = load_config()
-    merged = long_turn_watchdog_section(root_config)
-    sidecar_config, _ = load_gateway_sidecar_only(Path.cwd())
-    current_any = sidecar_config.get("longTurnWatchdog")
-    current = dict(current_any) if isinstance(current_any, dict) else {}
+    merged, current, _ = watchdog_settings()
     payload = {
         "result": "PASS",
         "config": str(sidecar_path),

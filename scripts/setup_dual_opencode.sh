@@ -15,6 +15,11 @@ if [[ ! -d "$MY_OPENCODE_REPO" ]]; then
   exit 1
 fi
 
+if [[ -e "$OPENCODE_CONFIG_DIR/lean-shell.md" || -L "$OPENCODE_CONFIG_DIR/lean-shell.md" ]] &&
+  [[ ! -L "$OPENCODE_CONFIG_DIR/lean-shell.md" || ! "$OPENCODE_CONFIG_DIR/lean-shell.md" -ef "$OPENCODE_CONFIG_DIR/my_opencode/instructions/shell_strategy.md" ]]; then
+  printf 'error: refusing to replace existing lean-shell.md\n' >&2
+  exit 1
+fi
 mkdir -p "$OPENCODE_CONFIG_DIR"
 
 # Move runtime state under the same namespace lock used by config writers.
@@ -26,6 +31,11 @@ python3 "$SCRIPT_DIR/config_layering.py" provision-move \
 python3 "$SCRIPT_DIR/config_layering.py" provision-link \
   --link "$OPENCODE_CONFIG_DIR/my_opencode" \
   --target "$MY_OPENCODE_REPO"
+if [[ -f "$MY_OPENCODE_REPO/instructions/shell_strategy.md" ]]; then
+  python3 "$SCRIPT_DIR/config_layering.py" provision-link \
+    --link "$OPENCODE_CONFIG_DIR/lean-shell.md" \
+    --target "$OPENCODE_CONFIG_DIR/my_opencode/instructions/shell_strategy.md"
+fi
 
 # Ensure default config is the repo opencode.json.
 python3 "$SCRIPT_DIR/config_layering.py" provision-link \

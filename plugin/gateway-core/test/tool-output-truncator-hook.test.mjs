@@ -31,6 +31,30 @@ test("tool-output-truncator hook truncates configured tool output", async () => 
     })
 
     assert.equal(output.output.split("\n").length, 20)
+    assert.match(output.output, /^line-1\n/)
+    assert.match(output.output, /output omitted/)
+    assert.match(output.output, /line-25$/)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("shell previews retain the failure and redact before cutting a token", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "gateway-safe-preview-"))
+  try {
+    const plugin = GatewayCorePlugin({
+      directory,
+      config: {
+        hooks: { order: ["tool-output-truncator", "secret-leak-guard"] },
+        toolOutputTruncator: { maxChars: 220, maxLines: 20, tools: ["bash"] },
+        secretLeakGuard: { enabled: true, patterns: ["probe-[a-z]{60}"] },
+      },
+    })
+    const output = { output: "start " + ".".repeat(80) + "probe-" + "x".repeat(60) + ".".repeat(400) + "FAIL: expected 12" }
+    await plugin["tool.execute.after"]({ tool: "bash", sessionID: "shell" }, output)
+    assert.ok(output.output.length <= 220)
+    assert.doesNotMatch(output.output, /probe-/)
+    assert.match(output.output, /FAIL: expected 12$/)
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

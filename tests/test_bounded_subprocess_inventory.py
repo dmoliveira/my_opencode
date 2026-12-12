@@ -43,16 +43,9 @@ DIRECT_CALL_DISPOSITIONS: dict[DirectCallKey, DirectCallDisposition] = {
         "existing active-repository probe already has an explicit timeout",
         1,
     ),
-    DirectCallKey("changes_command.py", "_run_git", "git", False): DirectCallDisposition(
-        "excluded_long_read",
-        "user-requested full diff generation can be legitimately long",
-        1,
-    ),
-    DirectCallKey(
-        "pr_review_analyzer.py", "analyze_git_range", "git", False
-    ): DirectCallDisposition(
-        "excluded_long_read",
-        "user-requested full review diff is outside guard/probe metadata scope",
+    DirectCallKey("git_diff_paths.py", "git_diff", "git", True): DirectCallDisposition(
+        "already_bounded",
+        "filename-only ranges time out after 15 seconds and full review patches after 60",
         1,
     ),
     DirectCallKey("release_train_engine.py", "run_git", "git", False): DirectCallDisposition(

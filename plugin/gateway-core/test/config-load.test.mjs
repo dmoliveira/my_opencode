@@ -6,12 +6,26 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { CRITICAL_GATEWAY_HOOK_IDS } from "../dist/hooks/shared/hook-failure.js"
 
 import {
   loadGatewayConfig,
   loadGatewayConfigSource,
   loadGatewayConfigSourceWithMeta,
 } from "../dist/config/load.js"
+
+test("default selection retains critical guards without opting into automation", () => {
+  const base = loadGatewayConfig({}).hooks.order
+  for (const id of CRITICAL_GATEWAY_HOOK_IDS) assert.ok(base.includes(id), id)
+  assert.ok(base.length <= 25)
+  for (const id of ["autopilot-loop", "continuation", "session-recovery",
+    "todo-continuation-enforcer", "agent-discoverability-injector", "execution-status"]) {
+    assert.ok(!base.includes(id), id)
+  }
+  const optIn = loadGatewayConfig({ executionStatus: { enabled: true } }).hooks.order
+  assert.deepEqual(optIn.filter(id => !base.includes(id)), ["execution-status"])
+  for (const id of base) assert.ok(optIn.includes(id), id)
+})
 
 test("loadGatewayConfig keeps defaults for new safety guard knobs", () => {
   const config = loadGatewayConfig({})

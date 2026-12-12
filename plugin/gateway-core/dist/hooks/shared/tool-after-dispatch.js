@@ -5,11 +5,15 @@ export async function dispatchToolAfterHooks(selectedHooks, payload, dispatch = 
     const cancellationInput = { ...payload.input };
     const receiver = selectedHooks.find((hook) => hook.id === "dependency-risk-guard");
     const ledger = selectedHooks.find((hook) => hook.id === "validation-evidence-ledger");
+    // Keep native receipts first. Redact before summarizing or cutting through a token.
+    const redactor = selectedHooks.find((hook) => hook.id === "secret-leak-guard");
     const ordered = [
         receiver,
         ledger,
+        redactor,
         ...selectedHooks.filter((hook) => hook.id !== "dependency-risk-guard" &&
-            hook.id !== "validation-evidence-ledger"),
+            hook.id !== "validation-evidence-ledger" &&
+            hook.id !== "secret-leak-guard"),
     ].filter((hook) => hook !== undefined);
     for (const hook of ordered) {
         const result = await dispatch({

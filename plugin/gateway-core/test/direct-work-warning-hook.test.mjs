@@ -178,10 +178,17 @@ test("direct-work-warning skips configured documentation paths", async () => {
   assert.equal(multieditPayload.output.message, undefined);
 });
 
-test("direct-work-warning is active in default gateway hook order", async () => {
+test("ordinary edits stay quiet unless direct-work warnings are requested", async () => {
   const directory = mkdtempSync(join(tmpdir(), "gateway-direct-work-warning-"));
   try {
-    const plugin = GatewayCorePlugin({ directory, config: {} });
+    const base = GatewayCorePlugin({ directory });
+    const quiet = { args: { filePath: "src/default.ts" } };
+    await base["tool.execute.before"](
+      { tool: "edit", sessionID: "ses_direct" },
+      quiet,
+    );
+    assert.equal(quiet.message, undefined);
+    const plugin = GatewayCorePlugin({ directory, config: { directWorkWarning: { enabled: true } } });
     const output = { args: { filePath: "src/default.ts" } };
 
     await plugin["tool.execute.before"](

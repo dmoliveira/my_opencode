@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Select iteration checks locally, without fetching or installing dependencies."""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+from typing import NamedTuple
+
+ROOT = Path(__file__).resolve().parents[1]
+PYTHON = sys.executable
+PLUGINS = {"gateway-core", "gateway-sidebar", "gateway-sidebar-v2", "codememory-dashboard-v2"}
+
+
+class Changes(NamedTuple):
+    base: str
+    paths: set[str]
+    whitespace_checks: list[list[str]]
+
+
+def changed_files(base: str | None) -> Changes:
+    def git(*args: str) -> bytes:
+        return subprocess.check_output(
+            ["git", "--no-pager", "--no-optional-locks", *args], cwd=ROOT, timeout=15,
+            stdin=subprocess.DEVNULL,
+            env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
+        )
+
+    if not base:
+        candidates = ("refs/remotes/origin/main", "refs/heads/main")
+        refs = git("for-each-ref", "--format=%(refname)", *candidates).splitlines()
+        revision = next((ref for ref in candidates if ref.encode() in refs), "HEAD")
+    elif base == "HEAD":
+        revision = "HEAD"
+    else:
+        revision = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
+
+    # A staged reversal can erase a committed change in an ancestor-to-index
+    # diff. Keep each boundary separate, including for whitespace checks.
+    paths = set()
+    checks = []
+    diff = ("diff", "--no-ext-diff", "--no-textconv", "--no-renames")
+    check = ["git", "--no-pager", *diff, "--check"]
+    if revision == "HEAD":
+        ancestor = git("rev-parse", "--verify", "HEAD").decode().strip()
+    else:
+        ancestor = git("merge-base", "HEAD", revision).decode().strip()
+        committed = git(*diff, "--name-only", "-z", ancestor, "HEAD", "--")
+        if committed:
+            paths.update(os.fsdecode(p) for p in committed.split(b"\0") if p)
+            checks.append([*check, ancestor, "HEAD", "--"])
+
+    status = git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--")
+    staged = unstaged = False
+    for row in status.split(b"\0"):
+        if not row:
+            continue
+        paths.add(os.fsdecode(row[3:]))
+        if row[:2] != b"??":
+            staged |= row[:1] != b" "
+            unstaged |= row[1:2] != b" "
+    if staged:
+        checks.append([*check, "--cached", "--"])
+    if unstaged:
+        checks.append([*check, "--"])
+    return Changes(ancestor, paths, checks)
+
+
+def checks(paths: set[str]) -> list[list[str]]:
+    full = False
+    docs: set[str] = set()
+    tests: set[str] = set()
+    sources: set[str] = set()
+    packages: set[str] = set()
+    for path in paths:
+        file = Path(path)
+        if path.startswith("plugin/") and file.parts[1] in PLUGINS:
+            packages.add(file.parts[1])
+            if file.suffix not in {".py", ".sh"}:
+                continue
+        if path in {"README.md", "CHANGELOG.md"} or (path.startswith("docs/") and path.endswith(".md")):
+            docs.update(("active_doc_script_ref_check", "command_doc_check", "readme_layout_check"))
+            if path.startswith("docs/plan/"):
+                docs.update(("plan_hygiene_check", "wave_linkage_check", "release_note_validation_check"))
+        elif file.parent == Path("tests") and file.match("test_*.py") and (ROOT / file).is_file():
+            tests.add(path)
+        elif file.parent == Path("scripts") and file.suffix == ".py" and (ROOT / file).is_file():
+            test = f"tests/test_{file.stem}.py"
+            if (ROOT / test).is_file() and not any(
+                word in file.stem for word in ("config", "security", "install", "gateway", "runtime", "safety")
+            ):
+                sources.add(path)
+                tests.add(test)
+            else:
+                full = True
+        else:
+            full = True
+
+    plan: list[list[str]] = []
+    # Fail fast on package errors and rebuild the gateway before Python smoke
+    # tests load its distribution. The V1 sidebar test already runs tsc.
+    for package in sorted(packages):
+        npm = ["npm", "--prefix", f"plugin/{package}"]
+        if package != "gateway-sidebar":
+            plan.append([*npm, "run", "lint" if package == "gateway-core" else "typecheck"])
+        plan.append([*npm, "test"])
+    if full:
+        plan.append(["make", "validate", f"PYTHON={PYTHON}"])
+    else:
+        for check in sorted(docs):
+            plan.append([PYTHON, f"scripts/{check}.py"])
+        if sources:
+            plan.append([PYTHON, "-m", "py_compile", *sorted(sources)])
+        if tests:
+            plan.append([PYTHON, "scripts/isolated_unittest.py", *sorted(tests)])
+    if paths & {"opencode.json", "profiles/lean-v2.json", "optional/commands.json", "install.sh", "scripts/selftest.py"}:
+        plan.append(["make", "selftest", f"PYTHON={PYTHON}"])
+    return plan
+
+
+def run(command: list[str]) -> int:
+    # Keep successes quiet. Retain the first diagnostic and failure summary of large logs.
+    with tempfile.TemporaryFile() as log:
+        status = subprocess.run(
+            command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+            env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
+        ).returncode
+        if status:
+            size = log.tell()
+            log.seek(0)
+            if size > 11000:
+                print(log.read(2000).decode(errors="replace"), "\n… rerun the command above for the full log …")
+                log.seek(-9000, os.SEEK_END)
+            print(log.read().decode(errors="replace"), end="")
+        return status
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", default=os.environ.get("CHECK_BASE"))
+    parser.add_argument("--plan", action="store_true", help="show checks without running them")
+    args = parser.parse_args()
+    try:
+        base, paths, whitespace_checks = changed_files(args.base)
+        print(f"{len(paths)} changed files since {base[:10]}")
+        if not paths:
+            return 0
+        for command in [*whitespace_checks, *checks(paths)]:
+            print("+", shlex.join(command), flush=True)
+            if not args.plan and run(command):
+                return 1
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"check-changed: {exc}", file=sys.stderr)
+        return 1
+    if not args.plan:
+        print("check-changed: PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

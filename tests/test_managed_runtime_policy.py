@@ -11,9 +11,38 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from playwright_defaults import PLAYWRIGHT_MCP_COMMAND
+from render_lean_v2 import render
 
 
 class ManagedRuntimePolicyTest(unittest.TestCase):
+    def test_native_profile_preserves_catalog_without_enabling_integrations(self) -> None:
+        source = self._config()
+        profile = render()
+        self.assertEqual(set(source["provider"]), set(profile["providers"]))
+        for name, provider in source["provider"].items():
+            native = profile["providers"][name]
+            self.assertEqual(set(provider["models"]), set(native["models"]))
+            options = provider.get("options", {})
+            self.assertEqual(options.get("headers"), native.get("headers"))
+            self.assertEqual(options.get("apiKey"), native.get("settings", {}).get("apiKey"))
+            self.assertEqual(options.get("baseURL"), native.get("settings", {}).get("baseURL"))
+        self.assertEqual(set(profile["mcp"]["servers"]), set(source["mcp"]))
+        self.assertTrue(all(s["disabled"] for s in profile["mcp"]["servers"].values()))
+        self.assertFalse(profile.get("plugins"))
+        self.assertEqual(profile["agents"]["title"]["model"], source["small_model"])
+        self.assertEqual(set(profile["commands"]), {"review", "handoff", "check", "pickup"})
+        self.assertTrue(all("!`" not in c["template"] for c in profile["commands"].values()))
+        self.assertEqual([k for k, v in profile["commands"].items() if v["subagent"]], ["review"])
+        self.assertTrue(profile["agents"]["reviewer"]["hidden"])
+        for rule in profile["agents"]["reviewer"]["permissions"]:
+            if rule["effect"] == "allow":
+                self.assertIn(rule["action"], {"read", "shell"})
+                if rule["action"] == "shell":
+                    self.assertIn(rule["resource"], {
+                        "~/.local/bin/opencode-review" + suffix
+                        for suffix in ("", " staged", " branch", " selected")
+                    })
+
     def _config(self) -> dict:
         return json.loads((REPO_ROOT / "opencode.json").read_text(encoding="utf-8"))
 
@@ -37,7 +66,7 @@ class ManagedRuntimePolicyTest(unittest.TestCase):
         google_drive = mcp["google-drive"]
         self.assertEqual("remote", google_drive["type"])
         self.assertEqual("https://drivemcp.googleapis.com/mcp/v1", google_drive["url"])
-        self.assertIs(google_drive["enabled"], True)
+        self.assertIs(google_drive["enabled"], False)
 
         playwright = mcp["playwright"]
         self.assertEqual("local", playwright["type"])
@@ -52,17 +81,12 @@ class ManagedRuntimePolicyTest(unittest.TestCase):
             self._config()["plugin"],
         )
 
-    def test_gateway_sidecar_disables_selected_optional_hooks(self) -> None:
-        config = json.loads(
-            (REPO_ROOT / "gateway-core.config.json").read_text(encoding="utf-8")
-        )
-        for section in (
-            "directoryReadmeInjector",
-            "keywordDetector",
-            "thinkMode",
-        ):
-            with self.subTest(section=section):
-                self.assertIs(config[section]["enabled"], False)
+    def test_no_automatic_specialist_or_command_pack_discovery(self) -> None:
+        config = self._config()
+        for key in ("agent", "agents", "command", "commands", "skills", "plugins"):
+            self.assertFalse(config.get(key), key)
+        for folder in ("agents", "commands", "plugins", "skills"):
+            self.assertFalse(any((REPO_ROOT / ".opencode" / folder).rglob("*.*")), folder)
 
 
 if __name__ == "__main__":

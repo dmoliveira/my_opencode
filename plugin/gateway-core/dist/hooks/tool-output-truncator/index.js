@@ -1,17 +1,22 @@
 import { writeGatewayEventAudit } from "../../audit/event-audit.js";
 import { inspectToolAfterOutputText, writeToolAfterOutputText } from "../shared/tool-after-output.js";
 // Truncates text by max lines and max chars.
-function truncateText(text, maxChars, maxLines) {
-    const lines = text.split(/\r?\n/);
-    const truncatedLines = lines.slice(0, maxLines);
-    let byLines = truncatedLines.join("\n");
+function truncateText(text, maxChars, maxLines, keepTail) {
+    const charTruncated = text.length > maxChars;
+    const lines = text.slice(0, maxChars).split(/\r?\n/, maxLines + 1);
     const lineTruncated = lines.length > maxLines;
-    const charTruncated = byLines.length > maxChars;
-    if (charTruncated) {
-        byLines = byLines.slice(0, maxChars);
+    if (keepTail && (charTruncated || lineTruncated)) {
+        // Shell failures usually end with the actionable diagnostic or test summary.
+        const marker = "\n… output omitted …\n";
+        const headLines = Math.floor((maxLines - 1) / 2);
+        const headChars = Math.floor((maxChars - marker.length) / 2);
+        const head = lines.slice(0, headLines).join("\n").slice(0, headChars);
+        const tail = text.slice(-(maxChars - marker.length - head.length))
+            .split(/\r?\n/).slice(-(maxLines - headLines - 1)).join("\n");
+        return { text: head + marker + tail, lineTruncated, charTruncated };
     }
     return {
-        text: byLines,
+        text: lines.slice(0, maxLines).join("\n"),
         lineTruncated,
         charTruncated,
     };
@@ -60,7 +65,7 @@ export function createToolOutputTruncatorHook(options) {
                 });
                 return;
             }
-            const truncated = truncateText(raw, maxChars, maxLines);
+            const truncated = truncateText(raw, maxChars, maxLines, /^(bash|shell)$/i.test(tool));
             if (!truncated.lineTruncated && !truncated.charTruncated) {
                 return;
             }

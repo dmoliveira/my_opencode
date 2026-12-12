@@ -1,32 +1,19 @@
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeGatewayEventAudit } from "../../audit/event-audit.js";
 import { isAllowedProtectedShellCommand } from "../protected-shell-policy.js";
-import { effectiveToolDirectory } from "../shared/effective-tool-directory.js";
+import { effectiveToolDirectory, isPrimaryWorktree } from "../shared/effective-tool-directory.js";
 // Resolves current git branch for workflow branch protection.
 function currentBranch(directory) {
     try {
-        return execSync("git branch --show-current", { cwd: directory, stdio: ["ignore", "pipe", "ignore"] })
+        return execFileSync("git", ["branch", "--show-current"], { cwd: directory, stdio: ["ignore", "pipe", "ignore"] })
             .toString("utf-8")
             .trim();
     }
     catch {
         return "";
-    }
-}
-function gitPath(directory, flag) {
-    return resolve(directory, execSync(`git rev-parse ${flag}`, { cwd: directory, stdio: ["ignore", "pipe", "ignore"] })
-        .toString("utf-8")
-        .trim());
-}
-function isPrimaryWorktree(directory) {
-    try {
-        return gitPath(directory, "--git-dir") === gitPath(directory, "--git-common-dir");
-    }
-    catch {
-        return false;
     }
 }
 const PROTECTED_GIT_MUTATION_PATTERN = /(?:^|&&|\|\||;)\s*(?:env\s+(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)*)?(?:(?:[^\s;&|]*\/)?rtk\s+)?(?:[^\s;&|]*\/)?git\s+(commit|merge|rebase|cherry-pick)\b/i;
@@ -114,21 +101,25 @@ export function createWorkflowConformanceGuardHook(options) {
     return {
         id: "workflow-conformance-guard",
         priority: 400,
+        events: ["tool.execute.before"],
         async event(type, payload) {
             if (!options.enabled || type !== "tool.execute.before") {
                 return;
             }
             const eventPayload = (payload ?? {});
             const tool = String(eventPayload.input?.tool ?? "").toLowerCase();
+            const edit = options.blockEditsOnProtectedBranches && (tool === "write" || tool === "edit" || tool === "apply_patch");
+            if (!edit && tool !== "bash")
+                return;
             const directory = effectiveToolDirectory(eventPayload, options.directory);
-            if (!isPrimaryWorktree(directory)) {
+            if (!isPrimaryWorktree(directory, eventPayload.lookups)) {
                 return;
             }
             const branch = currentBranch(directory);
             if (!branch || !protectedSet.has(branch)) {
                 return;
             }
-            if (options.blockEditsOnProtectedBranches && (tool === "write" || tool === "edit" || tool === "apply_patch")) {
+            if (edit) {
                 const sessionId = String(eventPayload.input?.sessionID ?? eventPayload.input?.sessionId ?? "");
                 writeGatewayEventAudit(directory, {
                     hook: "workflow-conformance-guard",
@@ -137,9 +128,6 @@ export function createWorkflowConformanceGuardHook(options) {
                     session_id: sessionId,
                 });
                 throw new Error(`File edits are blocked on protected branch '${branch}'. Use a worktree feature branch.`);
-            }
-            if (tool !== "bash") {
-                return;
             }
             const command = String(eventPayload.output?.args?.command ?? "").trim();
             if (isExecuteMaintenanceHelperInvocation(command)) {
@@ -171,7 +159,7 @@ export function createWorkflowConformanceGuardHook(options) {
             if (rerouteToMaintenanceHelper(eventPayload, directory, sessionId, "bash_on_protected_branch_rerouted")) {
                 return;
             }
-            throw new Error(`Bash commands on protected branch '${branch}' are limited to inspection, validation, and safe operational commands such as \`git fetch\`, \`git fetch --prune\`, \`git pull --rebase\`, \`git pull --rebase --autostash\`, \`git pull --rebase origin main\`, \`git merge --no-edit <branch>\`, \`git merge --ff-only <branch>\`, \`git worktree add|remove\`, \`git branch -d\`, \`git stash push|list|show\`, and \`oc current|next|queue|resume|done|end-session\`. Preserve local edits with targeted \`git stash push ...\` or \`git pull --rebase --autostash\` before syncing. Use a worktree feature branch for task mutations. ${protectedBranchWorktreeHint(directory)} ${rerouteGuidance(directory, command)}`);
+            throw new Error(`Bash commands on protected branch '${branch}' are limited to inspection, validation, and safe operational commands such as \`git fetch\`, \`git fetch --prune\`, \`git pull --rebase\`, \`git pull --rebase --autostash\`, \`git pull --rebase origin main\`, \`git merge --no-edit <branch>\`, \`git merge --ff-only <branch>\`, \`git worktree add|remove\`, \`git branch -d\`, \`git stash push|list|show\`, and \`oc current|next|queue|pickup|resume|done|end-session\`. Preserve local edits with targeted \`git stash push ...\` or \`git pull --rebase --autostash\` before syncing. Use a worktree feature branch for task mutations. ${protectedBranchWorktreeHint(directory)} ${rerouteGuidance(directory, command)}`);
         },
     };
 }

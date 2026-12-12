@@ -2369,10 +2369,8 @@ def _run_lease_job(job: dict) -> tuple[str, int | None]:
         drain_thread.start()
         process_start = process_start_fingerprint(process.pid)
     except Exception as exc:  # noqa: BLE001 - contain the unpublished gate child
-        try:
-            os.close(read_fd)
-        except OSError:
-            pass
+        # The read end was closed before starting the drain thread. Its
+        # descriptor number can already belong to a different file or kqueue.
         result = _settle_spawned_lease_exception(
             job_id,
             attempt_id,

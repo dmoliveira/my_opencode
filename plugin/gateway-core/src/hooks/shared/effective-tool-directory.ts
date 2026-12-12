@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { dirname, isAbsolute, resolve } from "node:path"
+import type { ToolLookups } from "./tool-lookups.js"
 
 interface ToolArgs {
   workdir?: string
@@ -13,6 +14,7 @@ interface ToolArgs {
 }
 
 interface ToolPayload {
+  lookups?: ToolLookups
   output?: { args?: ToolArgs }
   directory?: string
 }
@@ -57,42 +59,65 @@ function nearestExistingParent(path: string): string {
   return current
 }
 
-function gitTopLevel(directory: string): string {
+// Resolve the root and its guard decision in the same Git process. Shell
+// commands already have a directory and can also run in bare repositories.
+function probeWorktree(
+  directory: string,
+  includeRoot: boolean,
+  lookups?: ToolLookups,
+): { root: string; primary: boolean } | undefined {
+  const args = ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]
+  if (includeRoot) args.push("--show-toplevel")
   try {
-    return execFileSync("git", ["rev-parse", "--show-toplevel"], {
+    const paths = execFileSync("git", args, {
       cwd: directory,
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],
-    }).trim()
+    }).replace(/\r?\n$/, "").split(/\r?\n/)
+    if (paths.length !== (includeRoot ? 3 : 2)) return { root: directory, primary: true }
+    const primary = paths[0] === paths[1]
+    const root = paths[2] ?? directory
+    if (lookups) (lookups.primary ??= new Map()).set(root, primary)
+    return { root, primary }
   } catch {
-    return ""
+    return undefined
   }
 }
 
-function resolveTargetDirectory(baseDirectory: string, targetPath: string): string {
+export function isPrimaryWorktree(directory: string, lookups?: ToolLookups): boolean {
+  return lookups?.primary?.get(directory) ?? probeWorktree(directory, false, lookups)?.primary ?? false
+}
+
+function resolveTargetDirectory(baseDirectory: string, targetPath: string, lookups?: ToolLookups): string {
   const absoluteTarget = isAbsolute(targetPath) ? targetPath : resolve(baseDirectory, targetPath)
-  const existingParent = nearestExistingParent(dirname(absoluteTarget))
-  return gitTopLevel(existingParent) || existingParent || baseDirectory
+  const parent = dirname(absoluteTarget)
+  const cached = lookups?.roots?.get(parent)
+  if (cached) return cached
+  const existingParent = nearestExistingParent(parent)
+  const root = probeWorktree(existingParent, true, lookups)?.root
+  if (root && lookups) (lookups.roots ??= new Map()).set(parent, root)
+  return root || existingParent || baseDirectory
 }
 
 export function effectiveToolDirectory(payload: ToolPayload, fallbackDirectory: string): string {
   const payloadDirectory = typeof payload.directory === "string" && payload.directory.trim() ? payload.directory : ""
-  const baseDirectory = payloadDirectory || fallbackDirectory
   const args = payload.output?.args
   const explicitWorkdir = String(args?.workdir ?? args?.cwd ?? "").trim()
-  if (explicitWorkdir) {
-    return isAbsolute(explicitWorkdir) ? explicitWorkdir : resolve(baseDirectory, explicitWorkdir)
-  }
+  const sessionDirectory = payloadDirectory || fallbackDirectory
+  const baseDirectory = explicitWorkdir ? resolve(sessionDirectory, explicitWorkdir) : sessionDirectory
   const targetFile = targetFileArg(args)
   if (targetFile) {
-    return resolveTargetDirectory(baseDirectory, targetFile)
+    return resolveTargetDirectory(baseDirectory, targetFile, payload.lookups)
   }
   const patchTargets = patchTargetPaths(args)
   if (patchTargets.length > 0) {
-    const directories = [...new Set(patchTargets.map((target) => resolveTargetDirectory(baseDirectory, target)))]
+    const directories = [...new Set(patchTargets.map((target) => resolveTargetDirectory(baseDirectory, target, payload.lookups)))]
     if (directories.length === 1) {
       return directories[0]
     }
+    // A mixed patch must not hide a primary checkout behind a linked session.
+    const primary = directories.find((directory) => isPrimaryWorktree(directory, payload.lookups))
+    if (primary) return primary
   }
   return baseDirectory
 }

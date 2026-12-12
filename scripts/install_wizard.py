@@ -349,8 +349,8 @@ def main(argv: list[str]) -> int:
 
     mcp_profile = args.mcp_profile or choose(
         "MCP profile",
-        ["google-drive", "miro", "minimal", "research", "context7", "ghgrep"],
-        prev_profiles.get("mcp", "google-drive"),
+        ["minimal", "google-drive", "miro", "research", "context7", "ghgrep"],
+        prev_profiles.get("mcp", "minimal"),
         args.non_interactive,
     )
     policy_profile = args.policy_profile or choose(

@@ -23,7 +23,6 @@ from shared_memory_runtime import (  # type: ignore
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CODEMEMORY_DEFAULT_CONFIG = REPO_ROOT / ".codememory" / "config.sqlite.yaml"
 DEFAULT_SCOPE = "dmoliveira/my_opencode"
 CHILD_TIMEOUT_SECONDS = 60.0
 MAX_CHILD_OUTPUT_BYTES = 64 * 1024
@@ -74,45 +73,58 @@ def _severity(warnings: list[str], problems: list[str]) -> str:
     return "PASS"
 
 
-def _config_path() -> Path:
+def _config_path() -> Path | None:
     configured = os.environ.get("CODEMEMORY_CONFIG_PATH", "").strip()
-    return Path(configured).expanduser() if configured else CODEMEMORY_DEFAULT_CONFIG
+    return Path(configured).expanduser().absolute() if configured else None
 
 
-def _config_value(config_path: Path, key: str, default: str) -> str:
+def _safe_path(value: Any) -> str | None:
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 4096
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+    ):
+        return None
     try:
-        lines = config_path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return default
-    prefix = f"{key}:"
-    for line in lines:
-        stripped = line.strip()
-        if not stripped.startswith(prefix):
-            continue
-        value = stripped[len(prefix) :].strip().strip("'\"")
-        if value:
-            return value
-    return default
+        value.encode("utf-8")
+        path = Path(value)
+        return str(path) if path.is_absolute() else None
+    except (ValueError, OSError, UnicodeError):
+        return None
 
 
-def _codememory_scope(config_path: Path) -> str:
-    return os.environ.get(
-        "CODEMEMORY_SCOPE",
-        _config_value(config_path, "scope_key", DEFAULT_SCOPE),
-    ).strip() or DEFAULT_SCOPE
-
-
-def _codememory_db_path(config_path: Path) -> Path:
-    raw_path = _config_value(config_path, "path", ".codememory/codememory.sqlite3")
-    path = Path(raw_path).expanduser()
-    if path.is_absolute():
-        return path
-    config_root = (
-        config_path.parent.parent
-        if config_path.parent.name == ".codememory"
-        else config_path.parent
-    )
-    return config_root / path
+def codememory_config() -> dict[str, Any]:
+    """Let oc resolve worktrees and overrides once. Never return raw config or errors."""
+    unavailable = {"state": "unavailable", "backend": None, "path": None}
+    try:
+        executable = shutil.which(os.environ.get("MY_OPENCODE_CODEMEMORY_BIN", "oc"))
+        if not executable:
+            return unavailable
+        config = _config_path()
+        command = [executable]
+        if config is not None:
+            command.extend(["--config", str(config)])
+        raw = _run_bounded_command([*command, "config", "--format", "json"], cwd=REPO_ROOT)
+        payload, failure = _decode_json_output(raw)
+        if raw.get("exit_code") != 0 or failure or not payload or payload.get("type") != "config":
+            return unavailable
+        database = payload.get("database")
+        if not isinstance(database, dict) or database.get("backend") not in ("sqlite", "postgres"):
+            return unavailable
+        backend = database["backend"]
+        path = _safe_path(database.get("path")) if backend == "sqlite" else None
+        if backend == "sqlite" and not path:
+            return unavailable
+        defaults = payload.get("defaults")
+        scope = defaults.get("scope_key") if isinstance(defaults, dict) else None
+        return {
+            "state": "resolved", "backend": backend, "path": path,
+            "scope": scope if isinstance(scope, str) else None,
+            "config_path": _safe_path(payload.get("config_path")),
+        }
+    except (OSError, RuntimeError, ValueError, TypeError):
+        return unavailable
 
 
 def _terminate_process(process: subprocess.Popen[bytes]) -> None:
@@ -647,16 +659,22 @@ def _shared_memory_store() -> dict[str, Any]:
     return report
 
 
-def _codememory_store() -> dict[str, Any]:
-    config_path = _config_path()
-    scope = _codememory_scope(config_path)
-    db_path = _codememory_db_path(config_path)
+def _codememory_store(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    config = codememory_config() if config is None else config
+    if config["state"] != "resolved" or config["backend"] != "sqlite":
+        return {
+            "result": "WARN", "path": None, "problems": [], "quick_fixes": [],
+            "warnings": ["Codememory SQLite configuration is unavailable or non-SQLite"],
+        }
+    config_path = config.get("config_path")
+    scope = os.environ.get("CODEMEMORY_SCOPE", "").strip() or config.get("scope") or DEFAULT_SCOPE
+    db_path = Path(config["path"])
     command_name = os.environ.get("MY_OPENCODE_CODEMEMORY_BIN", "oc")
     executable = shutil.which(command_name)
     base = {
         "path": str(db_path),
         "quick_fixes": [],
-        "diagnostics": {"config_path": str(config_path), "scope": scope},
+        "diagnostics": {"config_path": config_path, "scope": scope},
     }
     plan_fix = f"oc plan doctor --scope {scope} --format json"
     if not db_path.exists():
@@ -665,7 +683,7 @@ def _codememory_store() -> dict[str, Any]:
             "result": "WARN",
             "warnings": ["Codememory database does not exist yet"],
             "problems": [],
-            "quick_fixes": ["oc db migrate"],
+            "quick_fixes": ["oc config --doctor"],
         }
     if executable is None:
         return {
@@ -676,8 +694,8 @@ def _codememory_store() -> dict[str, Any]:
             "quick_fixes": [plan_fix],
         }
     command = [executable]
-    if config_path.exists():
-        command.extend(["--config", str(config_path)])
+    if config_path:
+        command.extend(["--config", config_path])
     command.extend(["plan", "doctor", "--scope", scope, "--format", "json"])
     raw = _run_bounded_command(command, cwd=REPO_ROOT)
     if raw.get("kind") == "missing_command":
@@ -752,13 +770,13 @@ def _codememory_store() -> dict[str, Any]:
     }
 
 
-def build_report() -> dict[str, Any]:
+def build_report(*, owner_config: dict[str, Any] | None = None) -> dict[str, Any]:
     runtime_history, session_sidecars = _session_reports()
     stores = {
         "runtime_history": runtime_history,
         "session_sidecars": session_sidecars,
         "shared_memory": _shared_memory_store(),
-        "codememory": _codememory_store(),
+        "codememory": _codememory_store(owner_config),
     }
     warnings: list[str] = []
     problems: list[str] = []

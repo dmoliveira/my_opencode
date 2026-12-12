@@ -372,6 +372,7 @@ export function createNoninteractiveShellGuardHook(options: {
   return {
     id: "noninteractive-shell-guard",
     priority: 385,
+    events: ["tool.execute.before"],
     async event(type: string, payload: unknown): Promise<void> {
       if (!options.enabled || type !== "tool.execute.before") {
         return

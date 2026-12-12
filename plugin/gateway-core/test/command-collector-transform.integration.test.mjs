@@ -1,10 +1,43 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 
 import GatewayCorePlugin from "../dist/index.js"
+
+const config = { hooks: { order: ["autopilot-loop", "context-injector"] } }
+
+test("default gateway leaves prompts alone, redacts output and never continues idle sessions", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "gateway-direct-"))
+  const sessionID = "session-quiet"
+  const calls = []
+  const client = { session: {
+    async messages() { calls.push("messages"); return { data: [] } },
+    async promptAsync() { calls.push("prompt") },
+  } }
+  try {
+    const plugin = GatewayCorePlugin({ directory, client })
+    const text = "<auto-slash-command>/doctor</auto-slash-command>"
+    const parts = [{ type: "text", text }]
+    await plugin["chat.message"]({ sessionID }, { parts })
+    await plugin["command.execute.before"]({ command: "autopilot-go", arguments: "--goal test", sessionID }, { parts })
+    const output = { messages: [{ info: { role: "user", id: "m", sessionID }, parts }] }
+    await plugin["experimental.chat.messages.transform"]({ sessionID }, output)
+    assert.deepEqual(output.messages[0].parts, [{ type: "text", text }])
+    const system = { system: ["base"] }
+    await plugin["experimental.chat.system.transform"]({ sessionID }, system)
+    assert.deepEqual(system.system, ["base"])
+    const result = { output: "example ghp_012345678901234567890123456789" }
+    await plugin["tool.execute.after"]({ tool: "read", sessionID }, result)
+    assert.doesNotMatch(result.output, /ghp_/)
+    await plugin.event({ event: { type: "session.idle", properties: { sessionID } } })
+    assert.deepEqual(calls, [])
+    assert.equal(existsSync(join(directory, ".opencode")), false)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
 
 function assertTailText(parts, expected) {
   assert.match(String(parts.at(-1)?.text), new RegExp(`${expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))
@@ -13,7 +46,7 @@ function assertTailText(parts, expected) {
 test("integration: tool command registers collector context then transform injects synthetic part", async () => {
   const directory = mkdtempSync(join(tmpdir(), "gateway-integration-flow-"))
   try {
-    const plugin = GatewayCorePlugin({ directory })
+    const plugin = GatewayCorePlugin({ directory, config })
     const sessionID = "session-integration-tool"
 
     await plugin["tool.execute.before"](
@@ -43,7 +76,7 @@ test("integration: tool command registers collector context then transform injec
 test("integration: command.execute.before path registers collector context then transform injects", async () => {
   const directory = mkdtempSync(join(tmpdir(), "gateway-integration-flow-"))
   try {
-    const plugin = GatewayCorePlugin({ directory })
+    const plugin = GatewayCorePlugin({ directory, config })
     const sessionID = "session-integration-command"
 
     await plugin["command.execute.before"](
@@ -72,7 +105,7 @@ test("integration: command.execute.before path registers collector context then 
 test("integration: non-start command does not register collector context for transform", async () => {
   const directory = mkdtempSync(join(tmpdir(), "gateway-integration-flow-"))
   try {
-    const plugin = GatewayCorePlugin({ directory })
+    const plugin = GatewayCorePlugin({ directory, config })
     const sessionID = "session-integration-negative"
 
     await plugin["tool.execute.before"](
@@ -96,7 +129,7 @@ test("integration: non-start command does not register collector context for tra
 test("integration: transform consumes collector context only once", async () => {
   const directory = mkdtempSync(join(tmpdir(), "gateway-integration-flow-"))
   try {
-    const plugin = GatewayCorePlugin({ directory })
+    const plugin = GatewayCorePlugin({ directory, config })
     const sessionID = "session-integration-consume"
 
     await plugin["command.execute.before"](

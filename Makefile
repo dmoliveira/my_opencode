@@ -19,18 +19,33 @@ codememory-tui-config: ## Preview optional dashboard setup (TUI_CONFIG_ARGS may 
 codememory-tui-live-smoke: ## Qualify the Codememory dashboard on OpenCode 2.4.3 in isolated stores
 	$(PYTHON) plugin/codememory-dashboard-v2/test/live_smoke.py --opencode-bin "$(OPENCODE_BIN)"
 
-PYTHON_TARGETS := data-lifecycle-help codememory-tui-config codememory-tui-live-smoke validate build-agents build-agents-check build-agents-prune release-index-update docs-automation-summary-update docs-automation-check pages-readiness-check release-note-validation-check release-note-quality-check plan-hygiene-check wave-linkage-check wave-handoff-summary wave-completion-update quality-fast quality-strict quality-off quality-status tasker-production-live-smoke rolling-decomposition-live gateway-status gateway-enable gateway-disable gateway-doctor gateway-secret-redaction-smoke gateway-v2-dependency-probe gateway-v2-dependency-profile-probe gateway-v2-auxiliary-redaction-probe gateway-v2-native-settlement-probe gateway-v2-claim-lifecycle-probe gateway-v2-execution-status-live-smoke gateway-v2-slice-smoke gateway-resume-redaction-e2e gateway-resume-redaction-e2e-prebuilt gateway-execution-status-live-smoke gateway-turn-watch gateway-turn-watch-webhook harness-wave2-task4-smoke notify-icons-generate notify-icons-select reservation-status task-lease-status selftest doctor doctor-json sqlite-doctor sqlite-doctor-json devtools-status hooks-install install-test install-test-full release-check release
+PYTHON_TARGETS := check-changed lean-v2-config integration-check context benchmark data-lifecycle-help codememory-tui-config codememory-tui-live-smoke validate build-agents build-agents-check build-agents-prune release-index-update docs-automation-summary-update docs-automation-check pages-readiness-check release-note-validation-check release-note-quality-check plan-hygiene-check wave-linkage-check wave-handoff-summary wave-completion-update quality-fast quality-strict quality-off quality-status tasker-production-live-smoke rolling-decomposition-live gateway-status gateway-enable gateway-disable gateway-doctor gateway-secret-redaction-smoke gateway-v2-dependency-probe gateway-v2-dependency-profile-probe gateway-v2-auxiliary-redaction-probe gateway-v2-native-settlement-probe gateway-v2-claim-lifecycle-probe gateway-v2-execution-status-live-smoke gateway-v2-slice-smoke gateway-resume-redaction-e2e gateway-resume-redaction-e2e-prebuilt gateway-execution-status-live-smoke gateway-turn-watch gateway-turn-watch-webhook harness-wave2-task4-smoke notify-icons-generate notify-icons-select reservation-status task-lease-status selftest doctor doctor-json sqlite-doctor sqlite-doctor-json devtools-status hooks-install install-test install-test-full release-check release
 
 $(PYTHON_TARGETS): python-check
 
 python-check: ## Verify Python $(PYTHON_MIN_VERSION)+ runtime
-	@$(PYTHON) -c 'import sys; required=(3, 11); current=sys.version_info[:2]; version=sys.version.split()[0]; print(f"python: {sys.executable} {version}"); sys.stderr.write(f"Error: Python {required[0]}.{required[1]}+ is required; selected {sys.executable} {version}. Fix PATH or run make PYTHON=/path/to/python3.11+ <target>.\n" if current < required else ""); raise SystemExit(2 if current < required else 0)'
+	@$(PYTHON) -c 'import sys; required=(3, 11); current=sys.version_info[:2]; version=sys.version.split()[0]; print(f"python: {sys.executable} {version}"); sys.stderr.write(f"Error: Python {required[0]}.{required[1]}+ is required; selected {sys.executable} {version}. Fix PATH or run make PYTHON=/path/to/python3.11+ <target>.\n" if current < required else ""); raise SystemExit(2 if current < required else 0)' $(if $(filter python-check,$(MAKECMDGOALS)),,>/dev/null)
+
+.PHONY: check-changed lean-v2-config integration-check context benchmark
+check-changed: ## Run checks for the local diff, including untracked files (CHECK_BASE=ref)
+	@$(PYTHON) scripts/check_changed.py
+
+lean-v2-config: ## Print the native V2 profile as JSON without expanding environment variables
+	@$(PYTHON) scripts/render_lean_v2.py
+
+integration-check: ## Check optional Codememory and shared links without opening stores
+	@$(PYTHON) -B scripts/check_integrations.py
+
+context: ## Inspect V2 guidance, session usage and drift without model calls
+	@$(PYTHON) -B scripts/lean_context.py
+
+benchmark: ## Compare startup and one-read workflows on disposable SQLite (OC_BASELINE=path)
+	@$(PYTHON) -B tests/benchmark_codememory.py
 
 validate: ## Validate scripts and JSON config
 	$(PYTHON) -m py_compile scripts/*.py
 	$(PYTHON) scripts/isolated_unittest.py discover -s tests -p 'test_*.py'
 	$(PYTHON) -m json.tool opencode.json >/dev/null
-	$(PYTHON) -m json.tool tui.json >/dev/null
 	$(PYTHON) scripts/hygiene_drift_check.py
 	$(PYTHON) scripts/command_doc_check.py
 	$(PYTHON) scripts/readme_layout_check.py
@@ -227,7 +242,7 @@ install-test: ## Run V2 refusal and legacy installer smoke tests in temp HOME
 	  export PATH="$$TMP_HOME/test-bin:$$PATH"; \
 	  echo "Legacy installer configuration test: using a V1 version fixture, not a live V1 runtime"; \
 	fi; \
-	SOURCE_REPO="$(PWD)"; \
+	SOURCE_REPO="$(CURDIR)"; \
 	SOURCE_SNAPSHOT="$$TMP_HOME/install-source"; \
 	git clone --no-hardlinks "$$SOURCE_REPO" "$$SOURCE_SNAPSHOT" >/dev/null; \
 	git diff --binary HEAD > "$$TMP_HOME/install-source.patch"; \
@@ -240,7 +255,7 @@ install-test: ## Run V2 refusal and legacy installer smoke tests in temp HOME
 	printf '%s\n' '{"theme":"preserved","plugin":[["npm:existing-plugin",{}]]}' > "$$TMP_HOME/.config/opencode/tui.json"; \
 	HOME="$$TMP_HOME" REPO_URL="$$SOURCE_SNAPSHOT" REPO_REF="$$SOURCE_REF" ./install.sh --self-check-profile core; \
 	cd "$$TMP_HOME/.config/opencode/my_opencode"; \
-	HOME="$$TMP_HOME" $(PYTHON) -c 'import json; from pathlib import Path; root = Path.home() / ".config" / "opencode"; tui = json.loads((root / "tui.json").read_text()); config = json.loads((root / "opencode.json").read_text()); assert tui["theme"] == "preserved"; assert ["npm:existing-plugin", {}] in tui["plugin"]; assert any(isinstance(item, list) and item[0].endswith("/plugin/gateway-sidebar") for item in tui["plugin"]); assert config["plugin"] == ["file://{env:HOME}/.config/opencode/my_opencode/plugin/gateway-core/dist/index.js"]'; \
+	HOME="$$TMP_HOME" $(PYTHON) -c 'import json; from pathlib import Path; root = Path.home() / ".config" / "opencode"; tui = json.loads((root / "tui.json").read_text()); config = json.loads((root / "opencode.json").read_text()); assert tui == {"theme":"preserved","plugin":[["npm:existing-plugin",{}]]}; assert not (root / "agent").exists(); assert config["plugin"] == ["file://{env:HOME}/.config/opencode/my_opencode/plugin/gateway-core/dist/index.js"]'; \
 	HOME="$$TMP_HOME" $(PYTHON) "$$TMP_HOME/.config/opencode/my_opencode/scripts/mcp_command.py" status; \
 	HOME="$$TMP_HOME" $(PYTHON) "$$TMP_HOME/.config/opencode/my_opencode/scripts/plugin_command.py" profile lean; \
 	HOME="$$TMP_HOME" $(PYTHON) "$$TMP_HOME/.config/opencode/my_opencode/scripts/plugin_command.py" doctor --json; \
@@ -315,7 +330,7 @@ install-test-full: ## Run the full installer self-check in disposable HOME
 	trap 'rm -rf "$$TMP_HOME"' EXIT HUP INT TERM; \
 	unset "$${!MY_OPENCODE_@}" "$${!OPENCODE_@}"; \
 	export XDG_CONFIG_HOME="$$TMP_HOME/.config" XDG_DATA_HOME="$$TMP_HOME/.local/share" XDG_CACHE_HOME="$$TMP_HOME/.cache" XDG_STATE_HOME="$$TMP_HOME/.local/state"; \
-	SOURCE_REPO="$(PWD)"; \
+	SOURCE_REPO="$(CURDIR)"; \
 	SOURCE_SNAPSHOT="$$TMP_HOME/install-source"; \
 	git clone --no-hardlinks "$$SOURCE_REPO" "$$SOURCE_SNAPSHOT" >/dev/null; \
 	git diff --binary HEAD > "$$TMP_HOME/install-source.patch"; \

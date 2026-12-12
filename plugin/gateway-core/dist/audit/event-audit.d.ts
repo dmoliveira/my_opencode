@@ -22,6 +22,7 @@ export declare function gatewayEventAuditExportStatsForTest(): GatewayEventAudit
 export declare function flushGatewayEventAuditExportsForTest(): Promise<void>;
 export declare function resetGatewayEventAuditStateForTest(): void;
 export declare function gatewayEventAuditEnabled(): boolean;
+export declare function hasGatewayAuditSink(directory: string): boolean;
 export declare function gatewayEventAuditPath(directory: string): string;
 /** Queues an all-or-none local-only aggregate audit batch without OTLP export. */
 export declare function enqueueGatewayLocalAggregateAudit(directory: string, entries: readonly Record<string, unknown>[], complete: (success: boolean) => void): boolean;

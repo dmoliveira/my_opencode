@@ -215,11 +215,7 @@ class SetupV2SafetyTest(unittest.TestCase):
                 (fixture.config / "opencode.json").resolve(),
                 (fixture.repo / "opencode.json").resolve(),
             )
-            self.assertEqual(
-                (fixture.config / "agent" / "reviewer.md").resolve(),
-                (fixture.repo / "agent" / "reviewer.md").resolve(),
-            )
-            self.assertFalse(os.path.lexists(fixture.config / "agent" / ".hidden.md"))
+            self.assertFalse((fixture.config / "agent").exists())
             before = snapshot(fixture.root)
             second = fixture.run(self.scripts[0])
             self.assertEqual(second.returncode, 0, second.stderr)
@@ -264,7 +260,7 @@ class SetupV2SafetyTest(unittest.TestCase):
                 (fixture.home / ".zshrc").read_text(encoding="utf-8"),
             )
 
-    def test_conflicting_instruction_and_agent_paths_refuse_before_writes(self) -> None:
+    def test_instruction_conflicts_refuse_and_unmanaged_agents_are_untouched(self) -> None:
         for role in ("instructions", "agent"):
             for kind in ("file", "directory", "symlink", "dangling"):
                 with (
@@ -295,6 +291,14 @@ class SetupV2SafetyTest(unittest.TestCase):
                         conflict.symlink_to(fixture.root / "missing")
                     before = snapshot(fixture.root)
                     result = fixture.run(self.scripts[0])
+                    if role == "agent":
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        after = snapshot(fixture.root)
+                        self.assertEqual(
+                            {k: v for k, v in before.items() if "agent/" in k},
+                            {k: v for k, v in after.items() if "agent/" in k},
+                        )
+                        continue
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("refusing to replace existing path", result.stderr)
                     self.assertEqual(snapshot(fixture.root), before)
@@ -316,7 +320,7 @@ class SetupV2SafetyTest(unittest.TestCase):
                 patch("setup_safety.os.symlink", side_effect=racing_symlink),
                 self.assertRaisesRegex(ValueError, "refusing to replace"),
             ):
-                instruction_links(repo, root / "config", str(source), create=True)
+                instruction_links(repo, str(source), create=True)
             self.assertFalse(destination.is_symlink())
             self.assertEqual(
                 destination.read_text(encoding="utf-8"), "concurrent user data\n"

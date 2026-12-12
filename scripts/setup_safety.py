@@ -132,32 +132,16 @@ def _check_link(link: Path, target: str) -> None:
         raise ValueError(f"refusing to replace existing path: {link}")
 
 
-def instruction_links(
-    repo: Path, config_dir: Path, agents_target: str, *, create: bool
-) -> None:
-    links = [(repo / "AGENTS.md", agents_target)]
-    agent_dir = repo / "agent"
-    if agent_dir.is_dir():
-        links.extend(
-            (config_dir / "agent" / path.name, str(path))
-            for path in sorted(agent_dir.glob("*.md"))
-            if not path.name.startswith(".") and path.exists()
-        )
-
-    for link, target in links:
-        _check_link(link, target)
-    if not create:
+def instruction_links(repo: Path, target: str, *, create: bool) -> None:
+    link = repo / "AGENTS.md"
+    _check_link(link, target)
+    if not create or _link_matches(link, target):
         return
-
-    for link, target in links:
-        if _link_matches(link, target):
-            continue
-        try:
-            # os.symlink fails if anything already occupies the destination.
-            os.symlink(target, link)
-        except FileExistsError:
-            if not _link_matches(link, target):
-                raise ValueError(f"refusing to replace existing path: {link}") from None
+    try:
+        os.symlink(target, link)
+    except FileExistsError:
+        if not _link_matches(link, target):
+            raise ValueError(f"refusing to replace existing path: {link}") from None
 
 
 def main() -> int:
@@ -166,7 +150,6 @@ def main() -> int:
     subparsers.add_parser("runtime")
     links = subparsers.add_parser("links")
     links.add_argument("--repo", type=Path, required=True)
-    links.add_argument("--config-dir", type=Path, required=True)
     links.add_argument("--agents-target", required=True)
     links.add_argument("--create", action="store_true")
     args = parser.parse_args()
@@ -174,9 +157,7 @@ def main() -> int:
         if args.command == "runtime":
             require_v1_runtime()
         else:
-            instruction_links(
-                args.repo, args.config_dir, args.agents_target, create=args.create
-            )
+            instruction_links(args.repo, args.agents_target, create=args.create)
     except (OSError, ValueError) as error:
         print(f"error: {error}; setup cannot proceed", file=sys.stderr)
         return 1

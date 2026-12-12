@@ -1,6 +1,6 @@
 ---
 name: codememory-task-session-flow
-description: Use when Codememory task creation, session attach, durable memory capture, resume, or closeout flow is needed for meaningful work.
+description: Use only for explicitly requested Codememory tracking, recovery or closeout.
 ---
 
 ## Goal
@@ -18,14 +18,15 @@ Keep meaningful work attached to the right Codememory task and session so anothe
 - the task is only about runtime SQLite inspection
 
 ## First Steps
-- `oc current`
-- `oc next --scope dmoliveira/my_opencode --limit 5`
-- Create or attach the right `task`.
-- Create one active `session` for the active worktree.
+Choose one read for this repository:
+- Known task: `oc pickup --task <task_id>` (add `--scope dmoliveira/my_opencode` for the V1 Tasker guard).
+- Find work: `oc next --limit 3` includes a queue preview.
+- Unsure about the worktree binding: `oc current`.
+- Expand only missing detail with `oc resume --scope dmoliveira/my_opencode --task <task_id> --limit 5`.
 
 ## Working Rules
 - Use one active session per active worktree path.
-- Attach meaningful work to a task before implementation continues.
+- Reuse the active session or attach once with `oc add session "<title>" --worktree . --task <task_id> --actor opencode`. New tasks move to `doing` automatically.
 - Record only durable blockers, decisions, conventions, and handoff context.
 - Update task state when scope or outcome changes materially.
 - Close the task and session when the slice outcome is known.

@@ -11,7 +11,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
-OPENCODE_CONFIG = REPO_ROOT / "opencode.json"
+OPENCODE_CONFIG = REPO_ROOT / "optional" / "commands.json"
 ROOT_FILES = [
     REPO_ROOT / "install.sh",
     REPO_ROOT / "Makefile",

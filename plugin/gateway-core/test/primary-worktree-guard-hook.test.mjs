@@ -6,6 +6,36 @@ import { join, relative } from "node:path"
 import test from "node:test"
 
 import GatewayCorePlugin from "../dist/index.js"
+import { effectiveToolDirectory, isPrimaryWorktree } from "../dist/hooks/shared/effective-tool-directory.js"
+import { readReservationState } from "../dist/hooks/shared/tool-lookups.js"
+
+test("guard observations stay scoped to one dispatch and one target", () => {
+  const directory = mkdtempSync(join(tmpdir(), "gateway-per-tool-"))
+  try {
+    execSync("git init -b main", { cwd: directory })
+    writeFileSync(join(directory, "file.txt"), "one")
+    commitAll(directory, "initial")
+    execSync("git worktree add -q -b feature linked", { cwd: directory })
+    const lookups = {}
+    const output = { args: { filePath: "linked/file.txt" } }
+    const identify = () => isPrimaryWorktree(effectiveToolDirectory({ output, lookups }, directory), lookups)
+    assert.equal(identify(), false)
+    output.args.filePath = "file.txt"
+    assert.equal(identify(), true)
+    output.args = {
+      workdir: "linked",
+      patchText: "*** Begin Patch\n*** Add File: a.txt\n+a\n*** Add File: ../b.txt\n+b\n*** End Patch",
+    }
+    assert.equal(identify(), true)
+
+    writeFileSync(join(directory, "state.json"), '{"active":true}')
+    assert.equal(readReservationState(directory, "state.json", lookups).active, true)
+    writeFileSync(join(directory, "state.json"), '{"active":false}')
+    assert.equal(readReservationState(directory, "state.json", {}).active, false)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
 
 function commitAll(directory, message) {
   execSync("git add .", { cwd: directory, stdio: ["ignore", "pipe", "pipe"] })

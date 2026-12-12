@@ -104,6 +104,8 @@ def isolated_environment(home: Path, audit_path: Path, without_bun: bool) -> dic
             "GIT_PAGER": "cat",
             "PAGER": "cat",
             "GCM_INTERACTIVE": "never",
+            "npm_config_offline": "true",
+            "OPENCODE_DISABLE_DEFAULT_PLUGINS": "1",
             "OPENCODE_DISABLE_MODELS_FETCH": "1",
             "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",
             "MY_OPENCODE_GATEWAY_EVENT_AUDIT": "1",
@@ -124,7 +126,10 @@ def write_isolated_config(home: Path) -> None:
     config = {
         "$schema": "https://opencode.ai/config.json",
         "plugin": [
-            "file://{env:HOME}/.config/opencode/my_opencode/plugin/gateway-core/dist/index.js"
+            [
+                "file://{env:HOME}/.config/opencode/my_opencode/plugin/gateway-core/dist/index.js",
+                {"executionStatus": {"enabled": True}},
+            ]
         ],
     }
     config_path = config_dir / "opencode.json"

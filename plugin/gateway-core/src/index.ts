@@ -11,6 +11,7 @@ import {
 import {
   enqueueGatewayLocalAggregateAudit,
   gatewayEventAuditEnabled,
+  hasGatewayAuditSink,
   writeGatewayEventAudit,
 } from "./audit/event-audit.js";
 import { createAutopilotLoopHook } from "./hooks/autopilot-loop/index.js";
@@ -491,6 +492,17 @@ function configuredHooks(
     });
     return [taskerCommandGateway];
   }
+  const hookPlan = resolveHookConstructionPlan(cfg.hooks.order, cfg.hooks.disabled);
+  const disabledHookIds = new Set(cfg.hooks.disabled);
+  const blockedHookIds = new Set(hookPlan.blocked.map(({ hookId }) => hookId));
+  const shouldCreateHook = (hookId: string): boolean =>
+    cfg.hooks.enabled &&
+    !disabledHookIds.has(hookId) &&
+    !blockedHookIds.has(hookId) &&
+    (hookPlan.selected === null || hookPlan.selected.has(hookId));
+  const sessionRecovery = shouldCreateHook("session-recovery") && cfg.sessionRecovery.enabled;
+  const todoContinuation = shouldCreateHook("todo-continuation-enforcer") &&
+    cfg.todoContinuationEnforcer.enabled;
   writeGatewayEventAudit(directory, {
     hook: "gateway-core",
     stage: "state",
@@ -504,10 +516,10 @@ function configuredHooks(
         `${layer.kind}:${layer.exists ? (layer.loaded ? "loaded" : "invalid") : "missing"}`,
       )
       .join(","),
-    session_recovery_enabled: cfg.sessionRecovery.enabled,
-    session_recovery_auto_resume: cfg.sessionRecovery.autoResume,
-    task_resume_info_enabled: cfg.taskResumeInfo.enabled,
-    todo_continuation_enforcer_enabled: cfg.todoContinuationEnforcer.enabled,
+    session_recovery_enabled: sessionRecovery,
+    session_recovery_auto_resume: sessionRecovery && cfg.sessionRecovery.autoResume,
+    task_resume_info_enabled: shouldCreateHook("task-resume-info") && cfg.taskResumeInfo.enabled,
+    todo_continuation_enforcer_enabled: todoContinuation,
     llm_decision_enabled: cfg.llmDecisionRuntime.enabled,
     llm_decision_mode: cfg.llmDecisionRuntime.mode,
     hooks_enabled: cfg.hooks.enabled,
@@ -525,8 +537,24 @@ function configuredHooks(
   if (!cfg.hooks.enabled) {
     return [taskerCommandGateway];
   }
+  const llmDecisionRuntimeForHook = (hookId: string): LlmDecisionRuntime =>
+    (ctx.createLlmDecisionRuntime ?? createLlmDecisionRuntime)({
+      directory,
+      config: resolveLlmDecisionRuntimeConfigForHook(
+        cfg.llmDecisionRuntime,
+        hookId,
+      ),
+    });
+  for (const blocked of hookPlan.blocked) {
+    writeGatewayEventAudit(directory, {
+      hook: blocked.hookId,
+      stage: "skip",
+      reason_code: "hook_dependency_disabled",
+      dependency_hook: blocked.dependencyId,
+    });
+  }
   if (
-    cfg.todoContinuationEnforcer.enabled &&
+    todoContinuation &&
     (!cfg.llmDecisionRuntime.enabled || cfg.llmDecisionRuntime.mode === "disabled")
   ) {
     writeGatewayEventAudit(directory, {
@@ -539,34 +567,6 @@ function configuredHooks(
       sidecar_error: loadedConfig.meta.sidecarError,
     });
   }
-  const llmDecisionRuntimeForHook = (hookId: string): LlmDecisionRuntime =>
-    (ctx.createLlmDecisionRuntime ?? createLlmDecisionRuntime)({
-      directory,
-      config: resolveLlmDecisionRuntimeConfigForHook(
-        cfg.llmDecisionRuntime,
-        hookId,
-      ),
-    });
-  const hookPlan = resolveHookConstructionPlan(
-    cfg.hooks.order,
-    cfg.hooks.disabled,
-  );
-  const disabledHookIds = new Set(cfg.hooks.disabled);
-  const blockedHookIds = new Set(
-    hookPlan.blocked.map((blocked) => blocked.hookId),
-  );
-  for (const blocked of hookPlan.blocked) {
-    writeGatewayEventAudit(directory, {
-      hook: blocked.hookId,
-      stage: "skip",
-      reason_code: "hook_dependency_disabled",
-      dependency_hook: blocked.dependencyId,
-    });
-  }
-  const shouldCreateHook = (hookId: string): boolean =>
-    !disabledHookIds.has(hookId) &&
-    !blockedHookIds.has(hookId) &&
-    (hookPlan.selected === null || hookPlan.selected.has(hookId));
   const safeHook = <T>(hookId: string, factory: () => T): T | null => {
     if (!shouldCreateHook(hookId)) {
       return null;
@@ -1583,6 +1583,8 @@ export default function GatewayCorePlugin(
       }
     : undefined;
   const hooks = configuredHooks(ctx, runtime, resolveTaskerAgent, resolveTaskerSandbox, resolveTaskerParent, wasTasker, initialResearchPrompt);
+  const autoSlashActive = cfg.autoSlashCommand.enabled &&
+    hooks.some((hook) => hook.id === "auto-slash-command");
   const hookDispatchLatency =
     cfg.hookDispatchLatency.enabled && gatewayEventAuditEnabled()
       ? createHookDispatchLatencyCollector({
@@ -1712,6 +1714,7 @@ export default function GatewayCorePlugin(
         output.args.command.trim().length > 0,
     });
     const selectedHooks = hooksForEvent(hooks, "tool.execute.before");
+    const lookups = {};
     const executedHooks: GatewayHook[] = [];
     try {
       for (const hook of selectedHooks.filter(
@@ -1720,7 +1723,7 @@ export default function GatewayCorePlugin(
         const result = await dispatchHook({
           hook,
           eventType: "tool.execute.before",
-          payload: { input, output, directory },
+          payload: { input, output, directory, lookups },
           directory,
         });
         if (!result.ok) {
@@ -1852,7 +1855,7 @@ export default function GatewayCorePlugin(
       }
     }
 
-    unwrapAutoSlashCommandParts(output.parts);
+    if (autoSlashActive) unwrapAutoSlashCommandParts(output.parts);
   }
 
   // Dispatches command post-execution event to ordered hooks.
@@ -1951,6 +1954,7 @@ export default function GatewayCorePlugin(
         .join("\n");
       rememberTaskerSandbox(input.sessionID, prompt);
     }
+    const selectedHooks = hooksForEvent(hooks, "chat.message");
     writeGatewayEventAudit(directory, {
       hook: "gateway-core",
       stage: "dispatch",
@@ -1959,9 +1963,9 @@ export default function GatewayCorePlugin(
       has_session_id:
         typeof input.sessionID === "string" &&
         input.sessionID.trim().length > 0,
-      hook_count: hooks.length,
+      hook_count: selectedHooks.length,
     });
-    for (const hook of hooks) {
+    for (const hook of selectedHooks) {
       const result = await dispatchHook({
         hook,
         eventType: "chat.message",
@@ -1977,7 +1981,7 @@ export default function GatewayCorePlugin(
       }
     }
 
-    unwrapAutoSlashCommandParts(output?.parts);
+    if (autoSlashActive) unwrapAutoSlashCommandParts(output?.parts);
   }
 
   async function chatParams(
@@ -2042,11 +2046,13 @@ export default function GatewayCorePlugin(
     ) {
       promptCacheStrategy = "unsupported_provider";
     }
-    const actualModel = normalizeModelRef(
-      input.model?.providerID ?? input.provider?.id,
-      input.model?.modelID ?? input.model?.id,
-    );
-    const expected = expectedAgentModel(directory, input.agent);
+    const actualModel = hasGatewayAuditSink(directory)
+      ? normalizeModelRef(
+          input.model?.providerID ?? input.provider?.id,
+          input.model?.modelID ?? input.model?.id,
+        )
+      : "";
+    const expected = actualModel ? expectedAgentModel(directory, input.agent) : null;
     if (actualModel) {
       writeGatewayEventAudit(directory, {
         hook: "gateway-core",
@@ -2127,7 +2133,7 @@ export default function GatewayCorePlugin(
       }
     }
 
-    unwrapAutoSlashCommandMessages(output.messages);
+    if (autoSlashActive) unwrapAutoSlashCommandMessages(output.messages);
     await providerBoundaryFinalizer?.finalizeMessages({ input, output, directory });
   }
 
@@ -2193,7 +2199,7 @@ export default function GatewayCorePlugin(
       }
     }
     await providerBoundaryFinalizer?.finalizeSystem({ input, output, directory });
-    if (Array.isArray(output.system)) {
+    if (Array.isArray(output.system) && hasGatewayAuditSink(directory)) {
       const observation = cacheableSystemPrefixObservation(output.system);
       writeGatewayEventAudit(directory, {
         hook: "gateway-core",
@@ -2213,6 +2219,7 @@ export default function GatewayCorePlugin(
     input: TextCompleteInput,
     output: TextCompleteOutput,
   ): Promise<void> {
+    const selectedHooks = hooksForEvent(hooks, "experimental.text.complete");
     writeGatewayEventAudit(directory, {
       hook: "gateway-core",
       stage: "dispatch",
@@ -2220,9 +2227,9 @@ export default function GatewayCorePlugin(
       event_type: "experimental.text.complete",
       has_session_id:
         typeof input.sessionID === "string" && input.sessionID.trim().length > 0,
-      hook_count: hooks.length,
+      hook_count: selectedHooks.length,
     });
-    for (const hook of hooks) {
+    for (const hook of selectedHooks) {
       const result = await dispatchHook({
         hook,
         eventType: "experimental.text.complete",

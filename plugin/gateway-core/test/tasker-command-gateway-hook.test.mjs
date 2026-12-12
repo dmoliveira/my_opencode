@@ -7,6 +7,13 @@ test("allows discovery and one bounded OC read", async () => {
   for (const command of ["command -v oc", "oc config --doctor", "oc --format json config --doctor", "oc find title --type task --scope sandbox --format json"]) await fixture().execute(command)
   await fixture().execute({}, {}, { tool: "read" })
 })
+test("pickup requires the bound scope, a task and a compact budget", async () => {
+  const command = "oc pickup --scope sandbox --task task_1"
+  await fixture().execute(`${command} --limit-bytes 2400 --format json`)
+  for (const invalid of ["oc pickup --task task_1", "oc pickup --scope other --task task_1",
+    `${command} --limit-bytes 5000`, `${command} --replace`, `${command} --config other`])
+    await assert.rejects(fixture().execute(invalid), /tasker_command_boundary_blocked/)
+})
 test("rejects arbitrary tools, compound syntax, lifecycle and configuration overrides", async () => {
   for (const command of ["echo unsafe", "oc current; echo unsafe", "oc current && oc queue", "oc current | cat", "oc current &echo unsafe", "oc current&echo unsafe", "oc current $(id)", "oc current `id`", "oc --config /tmp/other current", "/tmp/oc current", "oc cancel task_1 --why removal --expected-revision 1 --format json", "oc set task_1 status doing --format json", "oc list task --scope other", "oc find title --type task --scope other"])
     await assert.rejects(fixture().execute(command), /tasker_command_boundary_blocked/)

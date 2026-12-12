@@ -1,6 +1,8 @@
 # Agents Playbook 🧠
 
-This guide explains how the custom agents in this repo work, when to use each one, and how they fit into real OpenCode workflows.
+This guide describes the optional V1 pack in `agent/`. The default install
+uses the built-in agents and does not copy or link any specialists. Examples
+below assume the pack and any referenced commands have been configured.
 
 Goal: keep execution fast, safe, and low-friction while preserving the current default (`build`). ⚡
 
@@ -320,7 +322,8 @@ Use this when planning work needs a real reserved path boundary before implement
 
 - Agent files are stored in this repo under `agent/*.md`.
 - Source-of-truth specs live in `agent/specs/*.json` and generate `agent/*.md` via `scripts/build_agents.py`.
-- Installer copies them to `~/.config/opencode/agent/`.
+- The installer leaves `~/.config/opencode/agent/` alone. Only place reviewed
+  V1 definitions there when you intend to use the pack.
 - `build` remains default via `opencode.json` (`default_agent: build`).
 - `tasker` is an additional visible primary for planning-only Codememory capture.
 
@@ -331,10 +334,9 @@ python3 scripts/build_agents.py --profile balanced
 python3 scripts/build_agents.py --profile balanced --check
 ```
 
-If agents are not visible, run:
+To check a manually installed V1 pack:
 
 ```bash
-REPO_URL="/path/to/my_opencode" REPO_REF="main" ./install.sh
 opencode agent list
 ```
 

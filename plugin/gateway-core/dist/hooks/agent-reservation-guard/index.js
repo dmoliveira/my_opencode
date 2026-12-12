@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { writeGatewayEventAudit } from "../../audit/event-audit.js";
+import { readReservationState } from "../shared/tool-lookups.js";
 // Returns true when environment contains active reservation marker.
 function hasReservation(envKeys) {
     for (const key of envKeys) {
@@ -11,21 +10,12 @@ function hasReservation(envKeys) {
     }
     return false;
 }
-function readReservationState(directory, stateFile) {
-    try {
-        const content = readFileSync(resolve(directory, stateFile), "utf-8");
-        const parsed = JSON.parse(content);
-        return parsed && typeof parsed === "object" ? parsed : {};
-    }
-    catch {
-        return {};
-    }
-}
 // Creates reservation guard for multi-agent file edit coordination.
 export function createAgentReservationGuardHook(options) {
     return {
         id: "agent-reservation-guard",
         priority: 345,
+        events: ["tool.execute.before"],
         async event(type, payload) {
             if (!options.enabled || type !== "tool.execute.before") {
                 return;
@@ -38,10 +28,10 @@ export function createAgentReservationGuardHook(options) {
             const directory = typeof eventPayload.directory === "string" && eventPayload.directory.trim()
                 ? eventPayload.directory
                 : options.directory;
-            const state = readReservationState(directory, options.stateFile);
-            const activeFromState = state.reservationActive === true ||
-                state.active === true;
-            if (hasReservation(options.reservationEnvKeys) || activeFromState) {
+            if (hasReservation(options.reservationEnvKeys))
+                return;
+            const state = readReservationState(directory, options.stateFile, eventPayload.lookups);
+            if (state.reservationActive === true || state.active === true) {
                 return;
             }
             const sessionId = String(eventPayload.input?.sessionID ?? eventPayload.input?.sessionId ?? "");

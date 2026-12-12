@@ -105,6 +105,7 @@ export function createAgentDeniedToolEnforcerHook(options) {
     return {
         id: "agent-denied-tool-enforcer",
         priority: 290,
+        events: ["tool.execute.before"],
         async event(type, payload) {
             if (!options.enabled || type !== "tool.execute.before") {
                 return;

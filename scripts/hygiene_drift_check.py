@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from pathlib import Path
 from bounded_subprocess import BoundedCommandError, run_bounded  # type: ignore
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-OPENCODE_CONFIG = REPO_ROOT / "opencode.json"
+OPENCODE_CONFIG = REPO_ROOT / "optional" / "commands.json"
 GATEWAY_SCHEMA = REPO_ROOT / "plugin/gateway-core/src/config/schema.ts"
 HOOKS_DIR = REPO_ROOT / "plugin/gateway-core/src/hooks"
 PARITY_PLAN = REPO_ROOT / "docs/plan/oh-my-opencode-parity-high-value-plan.md"
@@ -316,6 +317,9 @@ def _parity_plan_warning_audit(commands: dict[str, dict[str, object]]) -> list[s
             warnings.append(
                 f"{epic} marked finished in quick board but missing activity-log evidence"
             )
+
+    if os.environ.get("MY_OPENCODE_CHECK_PR_METADATA") != "1":
+        return warnings
 
     merged_pr_labels, merged_pr_titles, metadata_warning = _fetch_recent_pr_metadata(
         REPO_ROOT

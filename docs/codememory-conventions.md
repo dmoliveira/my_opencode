@@ -1,6 +1,6 @@
 # Codememory Conventions
 
-Use this file for repo-specific Codememory defaults and classification rules.
+Use these defaults only for explicitly tracked work. Ordinary tasks use worktree Markdown.
 
 ## Design goal
 
@@ -53,7 +53,7 @@ Do not create an epic for a one-off small task.
 
 Use a `task` for one actionable slice that an AI can implement or advance in one focused execution loop.
 
-Every meaningful request that creates work must become or attach to a Codememory task.
+Attach each tracked slice to one task.
 
 ### Session
 
@@ -134,24 +134,24 @@ Before stopping, the active AI should ensure:
 - durable blockers or decisions are stored in Codememory
 - any important markdown docs are linked as Codememory docs
 
-The next AI should start from Codememory retrieval before reading broad historical context.
+For tracked work, use the [single-read recovery flow](codememory-workflow.md) before reading broad history.
 
 ## Change management
 
 To update or disable Codememory later with minimal effort:
 
-- keep new repo-specific policy inside the Codememory section of `AGENTS.md`
+- keep optional tracking out of shared `AGENTS.md`
 - keep command detail in `docs/codememory-workflow.md`
 - keep taxonomy detail in this file
 - avoid scattering Codememory requirements across unrelated docs unless they are only short references
 
 ## SQLite operations
 
-The tracked Codememory fallback uses SQLite with `max_connections: 1`. Treat each worktree's `.codememory/codememory.sqlite3` as worktree-local state: attach one active session per worktree, avoid direct edits, and use `oc` for serialized graph changes. Before deleting a worktree, copy or export any required task graph state to the intended durable store and verify it with `oc plan doctor`. The cache is disposable; task/epic/session records are not.
+The tracked fallback uses SQLite with `max_connections: 1`. Linked worktrees use the primary checkout's store by default; session bindings still use the invoking path. A local `.codememory/config.yaml` or explicit `--config` can select another store. Independent clones have independent stores. Check `oc config --format json` before moving data or cleaning up an old checkout.
 
 ## Multi-worktree synchronization
 
-Codememory SQLite state is worktree-local unless a shared configured backend is deliberately used. Before deleting a worktree, export or replay the task graph into the intended durable backend, then verify it with `oc plan doctor`. Do not copy a live SQLite database between active worktrees; serialize ownership and use `oc` graph operations for durable handoff.
+If a worktree already has a separate SQLite file, select the intended config explicitly. Preserve both graphs until any needed export/import is verified. Never copy a live SQLite file or migrate a store just to resolve a routing error.
 
 ## Task-graph export and import
 

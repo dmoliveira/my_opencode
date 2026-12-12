@@ -31,6 +31,7 @@ export function createWriteExistingFileGuardHook(options: {
   return {
     id: "write-existing-file-guard",
     priority: 310,
+    events: ["tool.execute.before"],
     async event(type: string, payload: unknown): Promise<void> {
       if (!options.enabled || type !== "tool.execute.before") {
         return

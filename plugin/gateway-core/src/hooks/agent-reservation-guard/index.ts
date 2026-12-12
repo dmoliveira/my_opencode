@@ -1,10 +1,9 @@
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
-
 import { writeGatewayEventAudit } from "../../audit/event-audit.js"
 import type { GatewayHook } from "../registry.js"
+import { readReservationState, type ToolLookups } from "../shared/tool-lookups.js"
 
 interface ToolBeforePayload {
+  lookups?: ToolLookups
   input?: {
     tool?: string
     sessionID?: string
@@ -24,21 +23,6 @@ function hasReservation(envKeys: string[]): boolean {
   return false
 }
 
-interface ReservationState {
-  reservationActive?: boolean
-  active?: boolean
-}
-
-function readReservationState(directory: string, stateFile: string): ReservationState {
-  try {
-    const content = readFileSync(resolve(directory, stateFile), "utf-8")
-    const parsed = JSON.parse(content)
-    return parsed && typeof parsed === "object" ? (parsed as ReservationState) : {}
-  } catch {
-    return {}
-  }
-}
-
 // Creates reservation guard for multi-agent file edit coordination.
 export function createAgentReservationGuardHook(options: {
   directory: string
@@ -50,6 +34,7 @@ export function createAgentReservationGuardHook(options: {
   return {
     id: "agent-reservation-guard",
     priority: 345,
+    events: ["tool.execute.before"],
     async event(type: string, payload: unknown): Promise<void> {
       if (!options.enabled || type !== "tool.execute.before") {
         return
@@ -63,11 +48,9 @@ export function createAgentReservationGuardHook(options: {
         typeof eventPayload.directory === "string" && eventPayload.directory.trim()
           ? eventPayload.directory
           : options.directory
-      const state = readReservationState(directory, options.stateFile)
-      const activeFromState =
-        state.reservationActive === true ||
-        state.active === true
-      if (hasReservation(options.reservationEnvKeys) || activeFromState) {
+      if (hasReservation(options.reservationEnvKeys)) return
+      const state = readReservationState(directory, options.stateFile, eventPayload.lookups)
+      if (state.reservationActive === true || state.active === true) {
         return
       }
       const sessionId = String(eventPayload.input?.sessionID ?? eventPayload.input?.sessionId ?? "")

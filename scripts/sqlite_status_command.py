@@ -8,14 +8,13 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import stat
-from pathlib import Path
 from typing import Any
 
 import memory_lifecycle_command
 import session_metadata_index
 import sqlite_doctor_command as doctor
+from sqlite_doctor_command import _safe_path, codememory_config as _owner_config
 
 STORE_ORDER = doctor.STORE_ORDER
 VALID_HEALTH = {"PASS", "WARN", "FAIL"}
@@ -29,22 +28,6 @@ VALID_SIDECAR_PRIVACY = {
     "repairable",
     "blocked",
 }
-
-
-def _safe_path(value: Any) -> str | None:
-    if (
-        not isinstance(value, str)
-        or not value
-        or len(value) > 4096
-        or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
-    ):
-        return None
-    try:
-        value.encode("utf-8")
-        path = Path(value)
-        return str(path) if path.is_absolute() else None
-    except (ValueError, OSError, UnicodeError):
-        return None
 
 
 def _size(value: Any) -> int | None:
@@ -91,41 +74,6 @@ def _metadata_needs_attention(value: dict[str, Any]) -> bool:
         or value["owner_is_current_user"] is False
         or value["link_count"] != 1
     )
-
-
-def _owner_config() -> dict[str, Any]:
-    """Resolve Codememory config without connecting or returning raw config."""
-    try:
-        return _query_owner_config()
-    except (OSError, RuntimeError, ValueError, TypeError, RecursionError):
-        return {"state": "unavailable", "backend": None, "path": None}
-
-
-def _query_owner_config() -> dict[str, Any]:
-    executable = shutil.which(os.environ.get("MY_OPENCODE_CODEMEMORY_BIN", "oc"))
-    if not executable:
-        return {"state": "unavailable", "backend": None, "path": None}
-    config = doctor._config_path()
-    command = [executable]
-    if config.exists():
-        command.extend(["--config", str(config)])
-    command.extend(["config", "--format", "json"])
-    raw = doctor._run_bounded_command(command, cwd=doctor.REPO_ROOT)
-    if raw.get("exit_code") != 0:
-        return {"state": "unavailable", "backend": None, "path": None}
-    payload, failure = doctor._decode_json_output(raw)
-    if failure or not payload or payload.get("type") != "config":
-        return {"state": "unavailable", "backend": None, "path": None}
-    database = payload.get("database")
-    if not isinstance(database, dict):
-        return {"state": "invalid", "backend": None, "path": None}
-    backend = database.get("backend")
-    if not isinstance(backend, str) or backend not in {"sqlite", "postgres"}:
-        return {"state": "invalid", "backend": None, "path": None}
-    path = _safe_path(database.get("path")) if backend == "sqlite" else None
-    if backend == "sqlite" and path is None:
-        return {"state": "invalid", "backend": "sqlite", "path": None}
-    return {"state": "resolved", "backend": backend, "path": path}
 
 
 def _health(store: Any) -> str:
@@ -375,7 +323,8 @@ def main(argv: list[str]) -> int:
         print("usage: /doctor sqlite status [--json] [--redact]")
         return 2
     try:
-        report = build_status(doctor.build_report(), _owner_config())
+        owner = _owner_config()
+        report = build_status(doctor.build_report(owner_config=owner), owner)
     except Exception:  # noqa: BLE001 - owner failures must not echo sensitive paths or content
         report = build_status({}, {})
     if "--redact" in argv:

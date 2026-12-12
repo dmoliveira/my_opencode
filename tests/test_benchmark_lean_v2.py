@@ -1,0 +1,49 @@
+"""The benchmark must compare equivalent fixtures before recommending a model."""
+
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import benchmark_lean_v2 as bench
+
+
+class MatchedRunTest(unittest.TestCase):
+    def setUp(self):
+        # Offline tests must also work in shallow clones and source archives.
+        fixtures = {"changes_command.py": b"def command_explain():\n    run(check=False)\n"
+                    b"    # --base main --head HEAD\n"}
+        files = patch.object(bench, "fixture_files", return_value=fixtures)
+        files.start()
+        self.addCleanup(files.stop)
+
+    def test_model_comparison_isolates_arms_and_catches_unrelated_edits(self):
+        calls = []
+
+        def simulate(task, project, home, model, prompt):
+            config = json.loads((home / ".config/opencode/opencode.json").read_text())
+            source = project / "scripts/changes_command.py"
+            calls.append((task, model, config, source.read_bytes(), prompt))
+            if task == "bug":
+                source.write_text(source.read_text().replace("check=True", "check=False", 1))
+                if model == "first":
+                    (project / "other").write_text("unrelated")
+            return {"task_id": task}, " ".join(bench.LOOKUPS["refs"][1]), []
+
+        with patch.object(bench, "measure", simulate):
+            result = bench.compare(["bug", "refs"], "first", "second", "unused")
+        self.assertEqual([c[1] for c in calls], ["first", "second", "second", "first"])
+        for a, b in ((0, 1), (2, 3)):
+            self.assertEqual(calls[a][2:], calls[b][2:])
+        self.assertNotIn("edit", [p["action"] for p in calls[2][2]["permissions"]])
+        self.assertFalse(result["baseline"][0]["passed"])
+        self.assertTrue(all(r["passed"] for r in result["candidate"]))
+
+    def test_stale_rubric_stops_before_any_model_calls(self):
+        bad = {"refs": ("question", ("changes_command.py", "NONEXISTENT_SYMBOL"))}
+        with patch.dict(bench.LOOKUPS, bad), patch.object(bench, "measure") as model:
+            with self.assertRaisesRegex(ValueError, "fixture"):
+                bench.compare(["bug", "refs"], "a", "b", "unused")
+            model.assert_not_called()

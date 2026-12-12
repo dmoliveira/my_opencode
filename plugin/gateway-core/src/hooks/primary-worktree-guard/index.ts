@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -6,9 +5,11 @@ import { fileURLToPath } from "node:url"
 import { writeGatewayEventAudit } from "../../audit/event-audit.js"
 import { hasDisallowedShellSyntax, isAllowedProtectedShellCommand } from "../protected-shell-policy.js"
 import type { GatewayHook } from "../registry.js"
-import { effectiveToolDirectory } from "../shared/effective-tool-directory.js"
+import { effectiveToolDirectory, isPrimaryWorktree } from "../shared/effective-tool-directory.js"
+import type { ToolLookups } from "../shared/tool-lookups.js"
 
 interface ToolBeforePayload {
+  lookups?: ToolLookups
   input?: { tool?: string; sessionID?: string; sessionId?: string }
   output?: {
     args?: {
@@ -21,23 +22,6 @@ interface ToolBeforePayload {
     }
   }
   directory?: string
-}
-
-function gitPath(directory: string, flag: "--git-dir" | "--git-common-dir"): string {
-  const output = execFileSync("git", ["rev-parse", flag], {
-    cwd: directory,
-    encoding: "utf-8",
-    stdio: ["ignore", "pipe", "ignore"],
-  }).trim()
-  return resolve(directory, output)
-}
-
-function isPrimaryWorktree(directory: string): boolean {
-  try {
-    return gitPath(directory, "--git-dir") === gitPath(directory, "--git-common-dir")
-  } catch {
-    return false
-  }
 }
 
 function stripQuotes(token: string): string {
@@ -188,18 +172,21 @@ export function createPrimaryWorktreeGuardHook(options: {
   return {
     id: "primary-worktree-guard",
     priority: 689,
+    events: ["tool.execute.before"],
     async event(type: string, payload: unknown): Promise<void> {
       if (!options.enabled || type !== "tool.execute.before") {
         return
       }
       const eventPayload = (payload ?? {}) as ToolBeforePayload
+      const tool = String(eventPayload.input?.tool ?? "").toLowerCase()
+      const edit = options.blockEdits && (tool === "write" || tool === "edit" || tool === "apply_patch")
+      if (!edit && !(options.blockBranchSwitches && tool === "bash")) return
       const directory = effectiveToolDirectory(eventPayload, options.directory)
-      if (!isPrimaryWorktree(directory)) {
+      if (!isPrimaryWorktree(directory, eventPayload.lookups)) {
         return
       }
-      const tool = String(eventPayload.input?.tool ?? "").toLowerCase()
       const sessionId = String(eventPayload.input?.sessionID ?? eventPayload.input?.sessionId ?? "")
-      if (options.blockEdits && (tool === "write" || tool === "edit" || tool === "apply_patch")) {
+      if (edit) {
         writeGatewayEventAudit(directory, {
           hook: "primary-worktree-guard",
           stage: "skip",
@@ -209,9 +196,6 @@ export function createPrimaryWorktreeGuardHook(options: {
         throw new Error(
           "File edits are blocked in the primary project folder. Create or use a dedicated git worktree branch."
         )
-      }
-      if (!options.blockBranchSwitches || tool !== "bash") {
-        return
       }
       const command = String(eventPayload.output?.args?.command ?? "").trim()
       if (isExecuteMaintenanceHelperInvocation(command)) {
@@ -253,7 +237,7 @@ export function createPrimaryWorktreeGuardHook(options: {
         return
       }
       throw new Error(
-        `Bash commands in the primary project folder are limited to inspection, validation, and safe operational commands such as \`git fetch\`, \`git fetch --prune\`, \`git pull --rebase\`, \`git pull --rebase --autostash\`, \`git pull --rebase origin main\`, \`git merge --no-edit <branch>\`, \`git merge --ff-only <branch>\`, \`git worktree add|remove\`, \`git branch -d\`, \`git stash push|list|show\`, and \`oc current|next|queue|resume|done|end-session\`. Preserve local edits with targeted \`git stash push ...\` or \`git pull --rebase --autostash\` before syncing. Create or use a dedicated git worktree branch for task mutations. ${rerouteGuidance(directory, command)}`
+        `Bash commands in the primary project folder are limited to inspection, validation, and safe operational commands such as \`git fetch\`, \`git fetch --prune\`, \`git pull --rebase\`, \`git pull --rebase --autostash\`, \`git pull --rebase origin main\`, \`git merge --no-edit <branch>\`, \`git merge --ff-only <branch>\`, \`git worktree add|remove\`, \`git branch -d\`, \`git stash push|list|show\`, and \`oc current|next|queue|pickup|resume|done|end-session\`. Preserve local edits with targeted \`git stash push ...\` or \`git pull --rebase --autostash\` before syncing. Create or use a dedicated git worktree branch for task mutations. ${rerouteGuidance(directory, command)}`
       )
     },
   }

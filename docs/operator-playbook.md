@@ -1,6 +1,8 @@
 # Operator Playbook
 
-Canonical operational flows for day-to-day delivery with the current command surface.
+These examples assume the optional [V1 commands](command-handbook.md),
+specialists and gateway hooks they use are enabled. For the default `build`
+workflow, see the [quickstart](quickstart.md). V2 does not run the V1 guards.
 
 ## Worktree-first rule
 
@@ -15,12 +17,12 @@ Canonical operational flows for day-to-day delivery with the current command sur
 
 ## Choose the right surface
 
-- Use `/delivery` as the default day-to-day command for issue ownership, workflow execution, and closeout.
+- Use `/delivery` for issue ownership, workflow execution, and closeout.
 - Use `/workflow` only when you need direct engine validation, resume, or template control beneath `/delivery`.
 - Use `/autopilot` for open-ended autonomous execution that is not centered on a workflow file.
 - Use `/autoflow` for deterministic execution of a plan artifact; treat legacy `/start-work` references as backend history, not the recommended surface.
 
-## Fan-Out Then Fan-In
+## When parallel work is requested
 
 - Start with read-only fan-out when discovery, sequencing, or ambiguity is the main unknown.
 - Use `explore` for codebase mapping, `strategic-planner` for sequencing, `ambiguity-analyst` when acceptance criteria or assumptions are still fuzzy, and `experience-designer` for browser-first UX/UI audits or polish passes.

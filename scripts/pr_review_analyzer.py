@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import re
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from git_diff_paths import GitDiffError, git_diff, patch_files
 
 SEVERITY_SCORE = {"S0": 0, "S1": 1, "S2": 2, "S3": 3}
 CONFIDENCE_SCORE = {"C0": 0, "C1": 1, "C2": 2, "C3": 3}
@@ -43,59 +44,24 @@ def usage() -> int:
     return 2
 
 
-def _normalize_path(raw: str) -> str:
-    if raw.startswith("a/") or raw.startswith("b/"):
-        return raw[2:]
-    return raw
-
-
 def parse_diff(diff_text: str) -> list[DiffEntry]:
     entries: list[DiffEntry] = []
-    current: DiffEntry | None = None
-    current_line = 0
-
-    for raw in diff_text.splitlines():
-        line = raw.rstrip("\n")
-
-        if line.startswith("diff --git "):
-            parts = line.split()
-            path = _normalize_path(parts[3]) if len(parts) >= 4 else "unknown"
-            current = DiffEntry(path=path, added=[], removed=[])
-            entries.append(current)
-            current_line = 0
-            continue
-
-        if current is None:
-            continue
-
-        if line.startswith("+++ "):
-            plus_path = line[4:].strip()
-            if plus_path != "/dev/null":
-                current.path = _normalize_path(plus_path)
-            continue
-
-        hunk = HUNK_RE.match(line)
-        if hunk:
-            current_line = int(hunk.group(1))
-            continue
-
-        if line.startswith("+") and not line.startswith("+++"):
-            if current_line <= 0:
-                current_line = 1
-            current.added.append((current_line, line[1:]))
-            current_line += 1
-            continue
-
-        if line.startswith("-") and not line.startswith("---"):
-            if current_line <= 0:
-                current_line = 1
-            current.removed.append((current_line, line[1:]))
-            continue
-
-        if not line.startswith("\\") and current_line > 0:
-            current_line += 1
-
-    return [entry for entry in entries if entry.path and entry.path != "unknown"]
+    for path, body in patch_files(diff_text.split("\n"), include_hunks=True):
+        current = DiffEntry(path=path, added=[], removed=[])
+        entries.append(current)
+        current_line = 0
+        for line in body:
+            hunk = HUNK_RE.match(line)
+            if hunk:
+                current_line = int(hunk.group(1))
+            elif line.startswith("+"):
+                current.added.append((current_line, line[1:]))
+                current_line += 1
+            elif line.startswith("-"):
+                current.removed.append((current_line, line[1:]))
+            elif line.startswith(" "):
+                current_line += 1
+    return entries
 
 
 def _is_test_file(path: str) -> bool:
@@ -344,21 +310,17 @@ def analyze_diff_text(
 
 
 def analyze_git_range(base_ref: str, head_ref: str) -> dict[str, Any]:
-    result = subprocess.run(
-        ["git", "diff", "--unified=0", f"{base_ref}...{head_ref}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
+    try:
+        diff = git_diff(base_ref, head_ref, paths_only=False)
+    except GitDiffError as exc:
         return {
             "result": "FAIL",
             "code": "git_diff_failed",
-            "detail": result.stderr.strip() or "failed to read git diff range",
+            "detail": str(exc),
             "base_ref": base_ref,
             "head_ref": head_ref,
         }
-    return analyze_diff_text(result.stdout, base_ref=base_ref, head_ref=head_ref)
+    return analyze_diff_text(os.fsdecode(diff), base_ref=base_ref, head_ref=head_ref)
 
 
 def main(argv: list[str]) -> int:
