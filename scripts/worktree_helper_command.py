@@ -69,7 +69,7 @@ _SQLITE_SAFE_FLAG = r"(?:-readonly|-header|-column|-csv|-json|-line|-list)"
 _DEFAULT_EXECUTE_TIMEOUT_SECONDS = 10.0
 _TRUE_PATTERN = re.compile(rf"^{_SAFE_ENV_PREFIX}true\s*$")
 _PRINTF_LITERAL_PATTERN = re.compile(rf"^{_SAFE_ENV_PREFIX}printf\s+(?:'[^']*'|\"[^\"]*\")(?:\s+(?:'[^']*'|\"[^\"]*\"))*\s*$")
-_OC_STATUS_PATTERN = re.compile(rf"^{_SAFE_ENV_PREFIX}{_OC_BINARY}\s+(?:current|next|queue)(?:\s+.+)?\s*$")
+_OC_STATUS_PATTERN = re.compile(rf"^{_SAFE_ENV_PREFIX}{_OC_BINARY}\s+(?:current|next|queue|pickup)(?:\s+.+)?\s*$")
 _SQLITE_DANGEROUS_TOKEN_PATTERN = re.compile(
     r"\b(?:load_extension|readfile|writefile|attach|vacuum|alter|insert|update|delete|replace|create|drop|reindex|analyze|backup|restore|detach)\b",
     re.IGNORECASE,
@@ -108,7 +108,7 @@ _ALLOWED_DIRECT_PATTERNS = [
     re.compile(rf"^{_SAFE_ENV_PREFIX}ls(?:\s+[^;&|]+)*\s*$"),
     re.compile(
         rf"^{_SAFE_ENV_PREFIX}{_OC_BINARY}\s+(?:"
-        rf"(?:current|next|queue)(?:\s+.+)?"
+        rf"(?:current|next|queue|pickup)(?:\s+.+)?"
         rf"|(?:add\s+task)(?:\s+.+)"
         rf"|(?:add\s+session)(?:\s+.+)"
         rf"|(?:resume)(?:\s+.+)"

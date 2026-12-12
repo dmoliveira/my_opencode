@@ -1,6 +1,6 @@
 import { REASON_CODES } from "../../bridge/reason-codes.js";
 import { writeGatewayEventAudit } from "../../audit/event-audit.js";
-import { cleanupOrphanGatewayLoop, nowIso, transactGatewayStateDomain, } from "../../state/storage.js";
+import { cleanupOrphanGatewayLoop, loadRawGatewayState, nowIso, transactGatewayStateDomain, } from "../../state/storage.js";
 // Resolves session id when present in event payload.
 function resolveSessionId(payload) {
     const direct = payload.properties?.sessionID;
@@ -18,11 +18,19 @@ export function createSafetyHook(options) {
     return {
         id: "safety",
         priority: 300,
+        events: ["session.idle", "session.deleted", "session.error"],
         async event(type, payload) {
+            if (type !== "session.idle" && type !== "session.deleted" && type !== "session.error")
+                return;
             const eventPayload = (payload ?? {});
             const directory = typeof eventPayload.directory === "string" && eventPayload.directory.trim()
                 ? eventPayload.directory
                 : options.directory;
+            // A transaction would create a state directory and acquire a lock even
+            // for ordinary sessions. Mutations below recheck the loop under lock.
+            const loop = loadRawGatewayState(directory).activeLoop;
+            if (!loop || typeof loop !== "object" || !("active" in loop) || loop.active !== true)
+                return;
             if (type === "session.idle") {
                 cleanupOrphanGatewayLoop(directory, options.orphanMaxAgeHours);
                 writeGatewayEventAudit(directory, {
@@ -30,9 +38,6 @@ export function createSafetyHook(options) {
                     stage: "maintenance",
                     reason_code: "orphan_cleanup_checked",
                 });
-                return;
-            }
-            if (type !== "session.deleted" && type !== "session.error") {
                 return;
             }
             const sessionId = resolveSessionId(eventPayload);

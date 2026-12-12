@@ -1,6 +1,7 @@
 # Agent Architecture
 
-This document is the single reference for agent structure, role boundaries, and execution workflow.
+This document describes the optional V1 specialist pack. The default install
+uses the built-in `build` agent without a delegation workflow.
 
 ## Inventory
 

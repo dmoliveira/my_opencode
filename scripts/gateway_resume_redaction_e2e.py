@@ -256,6 +256,7 @@ def isolated_env(home: Path, audit_path: Path) -> tuple[dict[str, str], list[str
             "GIT_PAGER": "cat",
             "PAGER": "cat",
             "GCM_INTERACTIVE": "never",
+            "npm_config_offline": "true",
             "OPENCODE_DISABLE_DEFAULT_PLUGINS": "1",
             "OPENCODE_DISABLE_MODELS_FETCH": "1",
             "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",

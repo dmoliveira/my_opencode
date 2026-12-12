@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { writeGatewayEventAudit } from "../../audit/event-audit.js";
+import { readReservationState } from "../shared/tool-lookups.js";
 // Normalizes file path for stable matching.
 function normalizePath(value) {
     return value.replace(/\\/g, "/").replace(/^\.\//, "").trim();
@@ -35,16 +34,6 @@ function activeWriterCount(keys) {
         }
     }
     return max;
-}
-function readReservationState(directory, stateFile) {
-    try {
-        const content = readFileSync(resolve(directory, stateFile), "utf-8");
-        const parsed = JSON.parse(content);
-        return parsed && typeof parsed === "object" ? parsed : {};
-    }
-    catch {
-        return {};
-    }
 }
 function statePathList(state, keys) {
     const values = keys.flatMap((key) => {
@@ -111,7 +100,7 @@ export function createParallelWriterConflictGuardHook(options) {
                 ? eventPayload.directory
                 : options.directory;
             const sessionId = String(eventPayload.input?.sessionID ?? eventPayload.input?.sessionId ?? "");
-            const reservationState = readReservationState(directory, options.stateFile);
+            const reservationState = readReservationState(directory, options.stateFile, eventPayload.lookups);
             const stateWriterCount = Number(reservationState.writerCount ?? reservationState.writer_count ?? 0);
             const writerCount = Math.max(activeWriterCount(options.writerCountEnvKeys), Number.isFinite(stateWriterCount) ? stateWriterCount : 0);
             if (writerCount > maxConcurrentWriters) {

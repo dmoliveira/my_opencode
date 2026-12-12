@@ -1186,6 +1186,16 @@ export function gatewayEventAuditEnabled(): boolean {
   return resolveAuditEnvState().auditEnabled;
 }
 
+// Expensive model and prompt observations are useful to either sink. Local
+// aggregate collection intentionally checks only gatewayEventAuditEnabled().
+export function hasGatewayAuditSink(directory: string): boolean {
+  try {
+    return gatewayEventAuditEnabled() || resolveOtelSink(directory) !== null;
+  } catch {
+    return false;
+  }
+}
+
 // Resolves gateway event audit file path.
 export function gatewayEventAuditPath(directory: string): string {
   const state = resolveAuditEnvState();

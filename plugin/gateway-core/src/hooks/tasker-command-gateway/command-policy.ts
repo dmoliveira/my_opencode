@@ -219,6 +219,15 @@ function inspect(
   if (verb === "--help") return args.length === 2 ? simple("read") : null
   if (verb === "help")
     return args.length <= 3 ? simple("read", args.slice(2)) : null
+  if (verb === "pickup") {
+    const p = splitOptions(args.slice(2), new Set(["--scope", "--task", "--limit-bytes"]))
+    const budget = p?.values.get("--limit-bytes")?.[0] ?? "2400"
+    return p && !p.positionals.length && scopeMatches(p, context, true) &&
+      /^task_[0-9]+$/.test(p.values.get("--task")?.[0] ?? "") &&
+      /^[1-9]\d{0,3}$/.test(budget) && Number(budget) <= 2400
+      ? make(verb, "read", p, json)
+      : null
+  }
   if (READ_VERBS.has(verb)) {
     const p = splitOptions(args.slice(2), READ_OPTIONS)
     return p && !p.positionals.length && scopeMatches(p, context)

@@ -1,0 +1,72 @@
+"""Verify shared report prerequisites without executing a linked checkout."""
+
+from contextlib import redirect_stdout
+import io
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import check_integrations as checks
+
+
+class IntegrationChecks(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for name in ("AGENTS.md", ".agents/skills/example/SKILL.md", "docs/execution-contract.md"):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (scripts / "evaluate_efficiency.py").write_text(
+            'parser.add_argument("--input", help="see --zero-cost-unknown")\n'
+        )
+        (scripts / "slash_command_audit.py").write_text(
+            'parser.add_argument("--json")  # --profile\n'
+        )
+
+    def preflight(self, tools=""):
+        output = io.StringIO()
+        with (
+            patch.object(checks, "ROOT", self.root),
+            patch.object(checks, "check_oc", return_value="codememory fixture"),
+            patch.dict(os.environ, {"SHARED_TOOLS": str(tools)}),
+            redirect_stdout(output),
+        ):
+            code = checks.main()
+        return code, output.getvalue()
+
+    def test_old_tools_are_visible_and_fail_an_explicit_report_check(self):
+        code, output = self.preflight()
+        self.assertEqual(code, 0)
+        self.assertIn("evaluate_efficiency.py --zero-cost-unknown", output)
+        self.assertIn("slash_command_audit.py --profile", output)
+        self.assertEqual(self.preflight(self.root)[0], 1)
+
+    def test_alternate_checkout_is_inspected_without_loading_code_or_replacing_links(self):
+        tools = self.root / "updated tools"
+        scripts = tools / "scripts"
+        scripts.mkdir(parents=True)
+        marker = self.root / "executed"
+        (scripts / "evaluate_efficiency.py").write_text(
+            f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+            'parser.add_argument("-i", "--input")\nparser.add_argument("--zero-cost-unknown")\n'
+        )
+        audit = scripts / "slash_command_audit.py"
+        audit.write_text('parser.add_argument("--profile")\nparser.add_argument("--json")\n')
+        self.assertEqual(self.preflight(tools)[0], 0)
+        self.assertFalse(marker.exists())
+        (self.root / "AGENTS.md").unlink()
+        self.assertEqual(self.preflight(tools)[0], 1)
+        (self.root / "AGENTS.md").touch()
+        audit.write_text("PRIVATE SOURCE !")
+        code, output = self.preflight(tools)
+        self.assertEqual(code, 1)
+        self.assertNotIn("PRIVATE", output)
+        self.assertIn("slash_command_audit.py --profile", output)

@@ -12,9 +12,15 @@ The panel is local and deterministic. It does not call a model, MCP server, or e
 
 ## Install
 
-Run `./install.sh`, then restart OpenCode. The installer builds both local plugins, enables the direct gateway entrypoint, and merges the sidebar entry into `~/.config/opencode/tui.json` without replacing existing TUI settings or plugins. It replaces stale `my_opencode` managed sidebar paths and removes duplicate managed entries while retaining the first tuple's options; unrelated local plugins are left unchanged.
+The V1 installer and local setup leave the sidebar off. To opt in after setup,
+enable the status writer below and run from your installed repo:
 
-For a V1 live checkout, run `./scripts/setup_local_dev_symlinks.sh`. It builds the sidebar before adding the same TUI entry and refuses to replace existing instruction or agent paths that are not matching links. The setup refuses V2 or an unverified runtime before making changes.
+```sh
+npm --prefix plugin/gateway-sidebar ci --ignore-scripts --no-audit --no-fund
+npm --prefix plugin/gateway-sidebar run build
+python3 scripts/tui_config.py ensure-execution-sidebar \
+  --config "$HOME/.config/opencode/tui.json" --plugin-path "$PWD/plugin/gateway-sidebar"
+```
 
 The standalone `tui_config.py ensure-execution-sidebar` CLI also requires a
 verified V1 executable before writing configuration. Its version check uses a
@@ -46,7 +52,7 @@ At most 16 recent sessions and 160 characters per stored label are retained by d
 
 ## Configuration
 
-The global `gateway-core.config.json` enables the feature by default for this repository:
+Merge this block into `gateway-core.config.json` to enable the writer:
 
 ```json
 {

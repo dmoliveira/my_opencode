@@ -132,10 +132,12 @@ class SqliteDoctorTest(unittest.TestCase):
     def test_codememory_probe_uses_scope_json_and_worktree(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "config.yaml"
-            config.write_text(
-                "database:\n  path: /tmp/codememory.db\ndefaults:\n  scope_key: test/scope\n",
-                encoding="utf-8",
-            )
+            db = Path(tmp) / "codememory.db"
+            native = {
+                "type": "config", "config_path": str(config),
+                "database": {"backend": "sqlite", "path": str(db)},
+                "defaults": {"scope_key": "test/scope"},
+            }
             expected = {"status": "ok", "open_task_count": 0}
             calls: list[tuple[list[str], Path]] = []
 
@@ -144,17 +146,12 @@ class SqliteDoctorTest(unittest.TestCase):
                 return {
                     "kind": "completed",
                     "exit_code": 0,
-                    "stdout": json.dumps(expected).encode("utf-8"),
+                    "stdout": json.dumps(native if command[1] == "config" else expected).encode(),
                     "stderr": b"",
                 }
 
             with (
-                patch.object(self.module, "_config_path", return_value=config),
-                patch.object(
-                    self.module,
-                    "_codememory_db_path",
-                    return_value=Path(tmp) / "codememory.db",
-                ),
+                patch.object(self.module, "_config_path", return_value=None),
                 patch.object(self.module.shutil, "which", return_value="/usr/bin/oc"),
                 patch.object(self.module, "_run_bounded_command", side_effect=fake_run),
             ):
@@ -162,7 +159,8 @@ class SqliteDoctorTest(unittest.TestCase):
                 report = self.module._codememory_store()
 
             self.assertEqual("PASS", report["result"])
-            self.assertEqual(1, len(calls))
+            self.assertEqual(2, len(calls))
+            self.assertEqual((["/usr/bin/oc", "config", "--format", "json"], REPO_ROOT), calls[0])
             self.assertEqual(
                 [
                     "/usr/bin/oc",
@@ -175,9 +173,9 @@ class SqliteDoctorTest(unittest.TestCase):
                     "--format",
                     "json",
                 ],
-                calls[0][0],
+                calls[1][0],
             )
-            self.assertEqual(REPO_ROOT, calls[0][1])
+            self.assertEqual(REPO_ROOT, calls[1][1])
 
     def test_codememory_status_and_fields_cannot_fail_open(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -185,6 +183,8 @@ class SqliteDoctorTest(unittest.TestCase):
             config.write_text("defaults:\n  scope_key: test/scope\n", encoding="utf-8")
             db_path = Path(tmp) / "codememory.db"
             db_path.touch()
+            owner = {"state": "resolved", "backend": "sqlite", "path": str(db_path),
+                     "scope": "test/scope", "config_path": str(config)}
 
             def report_payload(payload: dict) -> dict:
                 return {
@@ -195,8 +195,6 @@ class SqliteDoctorTest(unittest.TestCase):
                 }
 
             with (
-                patch.object(self.module, "_config_path", return_value=config),
-                patch.object(self.module, "_codememory_db_path", return_value=db_path),
                 patch.object(self.module.shutil, "which", return_value="/usr/bin/oc"),
                 patch.object(
                     self.module,
@@ -206,12 +204,10 @@ class SqliteDoctorTest(unittest.TestCase):
                     ),
                 ),
             ):
-                contradictory = self.module._codememory_store()
+                contradictory = self.module._codememory_store(owner)
             self.assertEqual("FAIL", contradictory["result"])
 
             with (
-                patch.object(self.module, "_config_path", return_value=config),
-                patch.object(self.module, "_codememory_db_path", return_value=db_path),
                 patch.object(self.module.shutil, "which", return_value="/usr/bin/oc"),
                 patch.object(
                     self.module,
@@ -221,12 +217,10 @@ class SqliteDoctorTest(unittest.TestCase):
                     ),
                 ),
             ):
-                malformed = self.module._codememory_store()
+                malformed = self.module._codememory_store(owner)
             self.assertEqual("FAIL", malformed["result"])
 
             with (
-                patch.object(self.module, "_config_path", return_value=config),
-                patch.object(self.module, "_codememory_db_path", return_value=db_path),
                 patch.object(self.module.shutil, "which", return_value="/usr/bin/oc"),
                 patch.object(
                     self.module,
@@ -234,7 +228,7 @@ class SqliteDoctorTest(unittest.TestCase):
                     return_value=report_payload({"status": "unknown"}),
                 ),
             ):
-                unknown = self.module._codememory_store()
+                unknown = self.module._codememory_store(owner)
             self.assertEqual("FAIL", unknown["result"])
 
     def test_doctor_sqlite_route_delegates_to_store_dashboard(self) -> None:

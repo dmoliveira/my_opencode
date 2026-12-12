@@ -1,8 +1,7 @@
 # Tooling Quick Reference
 
-Use this as a fast productivity map for repo-native tooling.
-
-This repo-local quick ref exists because `AGENTS.md` points to `docs/tooling-quick-ref.md` as a startup reference. It keeps the local command surface discoverable even when the sibling `agents_md` repo is not loaded.
+Use the commands relevant to the current task. See the [quickstart](quickstart.md)
+for installation and restrictions on live diagnostics.
 
 ## Core references
 
@@ -22,7 +21,16 @@ This repo-local quick ref exists because `AGENTS.md` points to `docs/tooling-qui
 
 ## High-value commands in this repo
 
+- `/btw <question>`: ask about this conversation without extending its history (V2 TUI)
+- `/fork`: branch from a message for a multi-turn detour; `/new`: start fresh
 - `make help`: list available targets
+- `make check-changed`: check the current branch and working tree locally
+- `make check-changed CHECK_BASE=HEAD`: check just the working tree and index
+- `python3 scripts/check_changed.py --plan`: list checks without running them
+- `make lean-v2-config`: render the [native V2 profile](quickstart.md#native-v2-profile)
+- `make context`: inspect V2 usage, instructions, integrations and profile drift
+- `make integration-check OC_SOURCE=/path/to/codememory`: verify the installed build against source
+- `make benchmark`: time recovery and discovery on a disposable SQLite fixture
 - `make validate`: validate scripts and JSON config
 - `make selftest`: run deterministic command self-tests
 - `make install-test`: run installer smoke test in a temp `HOME`
@@ -31,12 +39,21 @@ This repo-local quick ref exists because `AGENTS.md` points to `docs/tooling-qui
 - `make devtools-status`: external productivity tooling status
 - `make release-check`: verify release prerequisites
 
-## Codememory fast path
+`check-changed` uses the local merge base without fetching. It checks branch,
+index and worktree changes separately, so a reversal cannot hide an earlier
+change. It skips whitespace checks for empty ranges. It selects docs
+checks, matching Python tests and affected plugin packages. Unmapped changes
+and shared configuration fall back to `make validate`; installer and command
+catalog changes also run `make selftest`. Plugin checks use the dependencies
+already installed for that package. On failure, rerun the printed command
+for the unabridged log.
 
-- `oc current`
-- `oc next --scope dmoliveira/my_opencode --limit 5`
-- `oc queue --scope dmoliveira/my_opencode --limit 10`
-- `oc resume --scope dmoliveira/my_opencode --task <task_id>`
+## Optional Codememory commands
+
+- `oc pickup --task <task_id>`: known task (`/pickup task_123`)
+- `oc current`: unclear binding (`/pickup current`)
+- `oc next --limit 3`: recommendation and preview (`/pickup next`)
+- `oc resume --task <task_id> --limit 5`: expand file history only when needed
 - `oc add task "<title>" ...`
 - `oc add session "<title>" --task <task_id> --worktree . --branch <branch> ...`
 - `oc report improvement "<title>" --body "<context>" ...`

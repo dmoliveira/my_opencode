@@ -21,6 +21,31 @@ import plugin_command
 
 
 class PluginConfigEntriesTest(unittest.TestCase):
+    def test_watchdog_requires_opt_in_and_honors_hook_selection(self) -> None:
+        gateway = importlib.import_module("gateway_command")
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            global_path = home / "global.json"
+            project_path = home / "project.json"
+            options = {}
+            config = {"plugin": [[gateway_plugin_bridge.gateway_plugin_spec(home), options]]}
+            with (
+                patch.object(gateway, "gateway_sidecar_paths", return_value=[global_path, project_path]),
+                patch.object(gateway, "load_config", return_value=(config, home / "opencode.json")),
+            ):
+                project_path.write_text('{"longTurnWatchdog":{"warningThresholdMs":70000}}')
+                self.assertFalse(gateway.watchdog_settings()[0]["enabled"])
+                global_path.write_text('{"longTurnWatchdog":{"enabled":true}}')
+                settings, overrides, _ = gateway.watchdog_settings()
+                self.assertTrue(settings["enabled"])
+                self.assertEqual({"warningThresholdMs": 70000}, overrides)
+                options["hooks"] = {"order": ["safety"]}
+                self.assertFalse(gateway.watchdog_settings()[0]["enabled"])
+                options["hooks"] = {"order": []}
+                self.assertTrue(gateway.watchdog_settings()[0]["enabled"])
+                options["hooks"]["disabled"] = ["long-turn-watchdog"]
+                self.assertFalse(gateway.watchdog_settings()[0]["enabled"])
+
     def test_gateway_status_failure_uses_nonzero_exit(self) -> None:
         module = importlib.import_module("gateway_command")
         with (
@@ -521,7 +546,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
             post_calls = [call for call in calls if call[0] == "post_session_command.py"]
             self.assertEqual(3, len(post_calls))
 
-    def test_installer_defaults_to_google_drive_mcp_profile(self) -> None:
+    def test_installer_defaults_to_minimal_mcp_profile(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state_path = Path(tmp) / "install-state.json"
             calls: list[tuple[str, tuple[str, ...]]] = []
@@ -557,11 +582,11 @@ class PluginConfigEntriesTest(unittest.TestCase):
 
             self.assertEqual(0, result)
             self.assertIn(
-                ("mcp_command.py", ("profile", "google-drive")),
+                ("mcp_command.py", ("profile", "minimal")),
                 calls,
             )
             saved = json.loads(state_path.read_text(encoding="utf-8"))
-            self.assertEqual("google-drive", saved["profiles"]["mcp"])
+            self.assertEqual("minimal", saved["profiles"]["mcp"])
 
     def test_installer_accepts_miro_mcp_profile(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

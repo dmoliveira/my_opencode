@@ -148,6 +148,8 @@ test("worktree helper treats scoped oc status commands as unexecuted safe guidan
 
 test("worktree helper treats protected-main bootstrap commands as direct-run safe guidance", () => {
   assertCommandClassifications([
+    ["oc pickup --scope dmoliveira/my_opencode --task task_171 --limit-bytes 2400", true],
+    ["oc pickup --scope test --task task_171 > /tmp/out", false],
     ["git fetch --all --prune --quiet", true],
     ["git fetch --prune origin", true],
     ["git pull --rebase --autostash", true],

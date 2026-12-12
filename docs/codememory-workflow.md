@@ -1,144 +1,55 @@
 # Codememory Workflow
 
-Use this as the required Codememory operating flow for this repo.
+Opt in only for durable tracking or recovery. Ordinary work uses the
+conversation and worktree Markdown. GitHub tracks delivery.
 
-GitHub remains the external delivery tracker.
-Codememory is the internal execution tracker and handoff memory.
+## Choose one read
 
-## Why this exists
+| Need | Command |
+| --- | --- |
+| Known task | `oc pickup --task task_123` |
+| Current worktree binding | `oc current` |
+| New work | `oc next --limit 3` |
+| More file history | `oc resume --scope dmoliveira/my_opencode --task task_123 --limit 5` |
 
-- keep AI execution resumable across context compression and handoffs
-- replace ad hoc todo lists, including OpenCode's `todowrite`/todo list, with durable repo-scoped state
-- keep branch/worktree execution tied to explicit task and session records
-- centralize Codememory instructions so future updates or temporary disablement stay localized
+In OpenCode use `/pickup task_123`, `/pickup current` or `/pickup next`.
+Each requests just the selected read from the repository's configured scope.
+Use `--scope` on the CLI for an explicit override.
+`pickup` is read-only and defaults to 2,400 bytes. Use `--session session_123`
+instead of `--task` for a known session. Expand only missing details; `next`
+already includes a queue preview. `resume --replace` changes state.
 
-## Repo defaults
+## Repository scope and storage
 
-- default repo `scope_key`: `dmoliveira/my_opencode`
-- use one active Codememory session per active worktree path
-- use one active Codememory task per focused execution slice
-- use GitHub Issues/PRs for delivery visibility; do not use them as the only AI handoff medium
-- prefer a tracked `.codememory/config.sqlite.yaml` fallback with `defaults.scope_key: dmoliveira/my_opencode` so fresh worktrees pick up the repo scope and SQLite backend automatically; use local `.codememory/config.yaml` only for machine-local overrides such as temporary PostgreSQL recovery
+Scope: `dmoliveira/my_opencode`. Install the standalone CLI with `make install-oc`
+in the Codememory checkout. Use `make integration-check` here to check the
+installed CLI, config and shared links on demand. Set `OC_SOURCE` to the
+intended Codememory checkout to also verify the source fingerprint printed by
+`oc --version`, including uncommitted changes. Do not initialize a new
+database just because an expected task is missing.
 
-## Required startup flow
+`oc config --format json` resolves the selected config without connecting.
+Linked worktrees normally share the primary checkout's SQLite graph. A local
+`.codememory/config.yaml` overrides discovery. For existing separate stores,
+select one with `oc --config /absolute/path/to/config.sqlite.yaml …`.
+Unconfigured Git repositories need explicit setup or `--config`.
+Keep raw config output local. See [storage and backup](codememory-conventions.md#sqlite-operations).
 
-Before meaningful work begins:
+## Start and finish tracked work
 
-1. Read `AGENTS.md`.
-2. Check remote and GitHub state.
-3. Check Codememory state for the repo:
-   - `oc current`
-   - `oc next --scope dmoliveira/my_opencode --limit 5`
-   - `oc queue --scope dmoliveira/my_opencode --limit 10`
-4. If resuming a known task, run:
-   - `oc resume --scope dmoliveira/my_opencode --task <task_id>`
-5. If the request creates new work, create or attach the work to a Codememory `task` or `epic` before implementation.
+Reuse a matching active session on the intended branch and worktree. For a
+new task use `oc add task "<title>" --scope dmoliveira/my_opencode`. Attach
+once with `oc add session "<title>" --worktree . --task task_123 --actor opencode`.
+This moves a new task to `doing`. Keep one active session per worktree.
 
-If `oc current` or `oc resume` shows a valid active session bound to the current worktree, continue that flow instead of opening a parallel duplicate.
-
-## Required intake flow
-
-Use single commands first.
-
-### New actionable work
-
-- create a task: `oc add task "<title>" ...`
-- create an epic when the work spans multiple tasks: `oc add epic "<title>" ...`
-
-### Durable ideas or improvements
-
-- `oc report improvement "<title>" --body "<context>" ...`
-
-### Durable problems or blockers
-
-- `oc report error "<title>" --body "<context>" ...`
-
-### Durable rules, decisions, assumptions, conventions
-
-- `oc add memory "<title>" --kind decision|constraint|assumption|convention ...`
-
-### Richer repo or external references
-
-- `oc add doc "<title>" --type repo_md|local_file|remote_url|design_note|runbook ...`
-
-## Worktree flow
-
-1. Create or resume the Git worktree branch.
-2. Start or resume a Codememory session bound to that worktree path.
-3. Ensure the session is attached to the active task.
-4. Implement in that worktree.
-5. Record durable execution state in Codememory during the work.
-6. Validate.
-7. Close the session and task state when the slice outcome is known.
-
-## During execution
-
-Write to Codememory when the information would matter after chat history is compressed or another AI takes over.
-
-Capture at least these when they appear:
-
-- new durable blocker
-- decision that changes execution or architecture
-- user preference likely to matter later
-- reusable convention or assumption
-- idea worth revisiting later
-- important handoff context
-
-Do not spam Codememory with every transient note. Prefer durable and resumable state over minute-by-minute logs.
-
-## Closeout flow
-
-Before ending a meaningful task slice:
-
-1. update Codememory task state with the outcome
-2. record any durable learnings or blockers
-3. close the Codememory session with the correct outcome
-4. update GitHub issue/PR state as needed
-5. continue or merge according to the normal repo workflow
-
-Typical commands:
-
-- task complete: `oc done <task_id> --note "<result>"`
-- task failed: `oc fail <task_id> --why "<reason>"`
-- task canceled: `oc cancel <task_id> --why "<reason>"`
-- session end: `oc end-session <session_id> --outcome done|failed|canceled`
+Record only consequential decisions, blockers or outcomes. Link richer
+documents instead of copying them. When complete, run `oc done task_123 --note "<result>"`
+and `oc end-session session_123 --outcome done`. Use the actual outcome for
+failed or canceled work. See [record types and conventions](codememory-conventions.md).
 
 ## Recovery and AI handoff
 
-When taking over from another AI or after context compression:
-
-1. read `AGENTS.md`
-2. run `oc current`
-3. run `oc queue --scope dmoliveira/my_opencode --limit 10`
-4. run `oc resume --scope dmoliveira/my_opencode --task <task_id>` for the intended slice
-5. read any linked docs only after Codememory narrows the active context
-
-Prefer Codememory recovery over rereading large chat histories.
-
-## Worktree and branch reuse policy
-
-Reuse an existing worktree or branch only when all are true:
-
-- the task is still active and still the intended slice
-- the branch is not merged
-- the worktree is safe to continue
-- the Codememory session/task context still matches reality
-
-Create a fresh worktree or branch when any of these are true:
-
-- the previous branch already merged
-- the task scope changed materially
-- the prior session is stale or misleading
-- branch drift or conflict makes continuation risky
-
-When in doubt, prefer a fresh worktree and a fresh session while keeping the same repo `scope_key` and task linkage.
-
-## Temporary disable path
-
-If Codememory must be temporarily disabled later, keep the rollback localized:
-
-1. update the Codememory section in `AGENTS.md`
-2. remove Codememory references from `docs/index.md` and `docs/tooling-quick-ref.md`
-3. preserve the GitHub/worktree flow unchanged
-
-This separation is intentional so Codememory policy can evolve without rewriting the rest of the repo workflow.
+`/handoff` uses conversation context only. `/handoff oc dmoliveira/my_opencode task_123`
+asks the current model for one bounded pickup and a short handoff. On failure,
+report the gap and continue from the conversation. Neither mode requests
+tracking writes, delegation, or a second model via `oc summarize`.

@@ -155,7 +155,7 @@ test("session-runtime-system-context replaces stale hidden system session id", a
 test("session-runtime-system-context integrates through plugin system transform", async () => {
   const directory = mkdtempSync(join(tmpdir(), "gateway-session-runtime-system-"))
   try {
-    const plugin = GatewayCorePlugin({ directory })
+    const plugin = GatewayCorePlugin({ directory, config: { sessionRuntimeSystemContext: { enabled: true } } })
     const output = { system: ["baseline"] }
     await plugin["experimental.chat.system.transform"](
       { sessionID: "session-hidden-plugin", model: { providerID: "openai", modelID: "gpt-5" } },

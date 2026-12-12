@@ -41,6 +41,7 @@ export function createSecretCommitGuardHook(options) {
     return {
         id: "secret-commit-guard",
         priority: 396,
+        events: ["tool.execute.before"],
         async event(type, payload) {
             if (!options.enabled || type !== "tool.execute.before") {
                 return;

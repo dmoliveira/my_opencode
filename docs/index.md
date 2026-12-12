@@ -1,31 +1,34 @@
 # Docs Index
 
-Use this page as the fast local entrypoint for repo documentation.
-
-This repo-local index exists because `AGENTS.md` and related startup docs reference `docs/index.md` as an expected local path during active work. For the broader reusable policy set, the sibling `../agents_md/docs/` tree remains the upstream companion source.
+Start with the [quickstart](quickstart.md) for the built-in `build` workflow.
+Use the guides below as needed.
 
 ## Core workflow
 
-- `../AGENTS.md`: source-of-truth operating contract for the adaptive execution loop
-- `codememory-workflow.md`: required Codememory execution, task/session, and handoff flow
-- `codememory-conventions.md`: repo-specific Codememory scope and capture rules
+- `../AGENTS.md`: project instructions
+- `parallel-wt-playbook.md`: worktree setup, cleanup and optional parallel work
 - `github-cli.md`: automation-safe `gh` patterns used in this repo
 - `validation-policy.md`: validation-definition gate, key-gate validation, and review budget
 - `iterative-testing-workflow.md`: optional live-state and sandbox testing guidance
 - `concise-communication-workflow.md`: optional concise/terse communication guidance
 - `tooling-quick-ref.md`: quick commands and local reference map
+- [Lean harness measurements](lean-harness.md): matched tasks, plugin overhead and validation
+
+## Optional workflows
+
+- `codememory-workflow.md`: task/session tracking and handoffs
+- `codememory-conventions.md`: repo-specific Codememory scope and capture rules
+- `agents-playbook.md`: V1 specialist pack
 - `orchestration-advanced.md`: advanced sequencing, concurrency, and pressure-mode controls
+- `operator-playbook.md`: V1 workflows and incident handling
+- `command-handbook.md`: V1 slash-command catalog
 
 ## Runtime/operator docs
 
-- `quickstart.md`: startup path and main command-surface overview
-- `execution-status-sidebar.md`: deterministic Goal/Last/Next sidebar setup, semantics, and verification
+- `execution-status-sidebar.md`: opt-in V1 Goal/Last/Next sidebar
 - `codememory-tui-dashboard.md`: opt-in V2 Codememory epics and next-task panel setup, use, and privacy
 - `agent-browser.md`: browser-owned blocker workflow for consent, re-auth, scope upgrade, and final visual verification
 - `dependency-security-workflow.md`: audit-bound locked Python setup, supported inputs, fail-closed limits, and activation checks
-- `operator-playbook.md`: operator-facing execution and incident flow
-- `parallel-wt-playbook.md`: worktree-first execution and safe reservation guidance
-- `command-handbook.md`: detailed slash-command reference
 - `playwright-ux-scenarios.md`: scenario templates for website, dashboard, resilience, and browser-game UX testing
 - `silent-first-command-defaults.md`: JSON-first and low-noise command defaults
 - `runtime-db-schema.md`: read-only SQLite/runtime inspection notes

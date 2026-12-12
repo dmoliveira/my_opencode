@@ -1,0 +1,189 @@
+"""On-demand OpenCode V2 context and configuration diagnostics. No prompt or tool bodies."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from urllib.parse import quote, urlencode
+
+from check_integrations import check_shared
+from render_lean_v2 import ROOT, render
+
+BUCKETS = {
+    "codemode", "files", "shell", "agents", "media", "compaction", "notices", "skills",
+    "agents_global", "agents_local", "mcp", "cm_catalog", "baseline", "reasoning", "chat",
+}
+
+
+def get(path: str):
+    try:
+        result = subprocess.run(
+            ["opencode", "api", "get", "/api/" + path], cwd=ROOT, timeout=10,
+            capture_output=True, check=True, stdin=subprocess.DEVNULL,
+        )
+        data = json.loads(result.stdout)
+        return data.get("data", data) if isinstance(data, dict) else data
+    except (OSError, subprocess.SubprocessError, ValueError):
+        # Errors may contain credentials or command bodies.
+        return None
+
+
+def label(value: str) -> str:
+    return value if re.fullmatch(r"[\w@./+#:-]{1,90}", value) else "(custom)"
+
+
+def model_label(model: dict) -> str:
+    variant = "#" + model["variant"] if model.get("variant") else ""
+    return label(model["providerID"] + "/" + model["id"] + variant)
+
+
+def cache_share(counts: dict) -> str:
+    fields = [counts.get(key) for key in ("input", "cacheRead", "cacheWrite")]
+    if not all(type(n) is int and n >= 0 for n in fields) or not sum(fields):
+        return "unavailable"
+    return f"{fields[1] / sum(fields):.1%}"
+
+
+def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None) -> tuple[list[str], list[str]]:
+    lines, warnings = [], []
+    expected = render()
+    commands, agents, instructions = {}, {}, set()
+    for layer in config:
+        info = layer.get("info", {})
+        commands.update(info.get("commands", {}))
+        agents.update(info.get("agents", {}))
+        for ref in info.get("instructions", []):
+            if not Path(ref).is_absolute() or any(c in ref for c in "*?["):
+                continue
+            path = Path(ref)
+            if not path.is_file():
+                warnings.append("missing instruction file")
+            else:
+                instructions.add(path.resolve())
+    if commands != expected["commands"]:
+        warnings.append("custom commands differ from profile")
+    if agents.get("reviewer") != expected["agents"]["reviewer"]:
+        warnings.append("reviewer differs from profile")
+    helper = Path.home() / ".local/bin/opencode-review"
+    expected_helper = ROOT / "scripts/lean_review.py"
+    if (helper.is_symlink() or not helper.is_file() or not os.access(helper, os.X_OK)
+            or helper.stat().st_size != expected_helper.stat().st_size
+            or helper.read_bytes() != expected_helper.read_bytes()):
+        warnings.append("review helper missing or stale")
+    try:
+        check_shared(ROOT)
+    except (OSError, RuntimeError, ValueError):
+        warnings.append("broken shared references")
+
+    prompt = usage.get("prompt", {})
+    system = prompt.get("system", [])
+    tools = prompt.get("tools", [])
+    window = usage.get("window") or {}
+    model = window.get("model") or {}
+    if model:
+        lines.append("Model: " + model_label(model))
+    if isinstance(runtime_agents, list):
+        routes = sorted(
+            label(agent["id"]) + "=" + (model_label(agent["model"]) if agent.get("model") else "parent")
+            for agent in runtime_agents if agent["mode"] in {"subagent", "all"}
+        )
+        if "explore=" + expected["agents"]["explore"]["model"] not in routes:
+            warnings.append("explore model differs from profile")
+        lines.append("Subagent defaults: " + (", ".join(routes[:8]) or "none")
+                     + (f", +{len(routes) - 8} more" if len(routes) > 8 else ""))
+    else:
+        lines.append("Subagent defaults: unavailable")
+    # A fresh or just-compacted window can report 0 before the first measured
+    # step even when the service already has a substantial prompt estimate.
+    if type(window.get("measured")) is int and window["measured"] > 0 and window.get("limit"):
+        lines.append(f"Context: {window['measured']:,} / {window['limit']:,} tokens (last measured step)")
+        trigger = window.get("compactionTrigger")
+        if type(trigger) is int and trigger > 0:
+            room = trigger - window["measured"]
+            count = usage.get("compactionCount")
+            history = f"; {count:,} so far" if type(count) is int and count > 0 else ""
+            lines.append(f"Compaction: {max(0, room):,} tokens to trigger ({trigger:,}){history}")
+            if room <= 0:
+                warnings.append("last measured step reached the compaction trigger")
+    elif type(usage.get("estimatedTotal")) is int and usage["estimatedTotal"] > 0:
+        lines.append(f"Context: ~{usage['estimatedTotal']:,} tokens (estimate; no measured step)")
+    else:
+        lines.append("Context: unavailable (no measured session)")
+    cache = usage.get("cache") or {}
+    if cache:
+        lines.append(f"Cache read share: last {cache_share(cache.get('last') or {})}, "
+                     f"session {cache_share(cache.get('session') or {})}")
+    buckets = sorted(
+        ((b["tokens"], b["id"]) for b in usage.get("buckets", [])
+         if b.get("id") in BUCKETS and type(b.get("tokens")) is int and b["tokens"] > 0),
+        reverse=True,
+    )
+    if buckets:
+        lines.append("Largest context estimates: " + ", ".join(
+            f"{key} {tokens:,}" for tokens, key in buckets[:3]))
+    if system and tools:
+        # These estimates overlap the guidance and buckets. They are not an
+        # extra charge to add to the API's measured prompt or guidance budget.
+        lines.append(f"Prompt estimates: system {sum(p['tokens'] for p in system):,} (includes guidance), "
+                     f"{len(tools)} tool schemas {sum(p['tokens'] for p in tools):,} tokens")
+    # Multiple layers can reference a single instruction; count actual prompt entries.
+    loaded = [i for i in system if i["source"] == "core/instructions"]
+    if loaded:
+        sources = [Path(item["label"]).resolve() for item in loaded]
+        if len(set(sources)) < len(sources):
+            warnings.append("duplicate instructions in model context")
+        lines.append(f"Instructions: {len(loaded)} loaded")
+    else:
+        if (ROOT / "AGENTS.md").is_file():
+            instructions.add((ROOT / "AGENTS.md").resolve())
+        lines.append(f"Instructions: {len(instructions)} known files (loaded count unavailable)")
+    guidance = [i for i in system if i["source"] in {"core/instructions", "core/skill-guidance"}]
+    if guidance:
+        tokens = sum(i["tokens"] for i in guidance)
+        lines.append(f"Instruction + skill catalog estimate: {tokens:,} / {budget:,} tokens")
+        if tokens > budget:
+            warnings.append("context guidance exceeds budget")
+    long = [label(skill["id"]) for skill in skills if len(skill["description"]) > 800]
+    if long:
+        warnings.append("skill description >800 chars: " + ", ".join(long[:5]))
+    lines.append(f"Skills: {len(skills)} available; commands: {len(commands)} custom; "
+                 f"agent overrides: {len(agents)}")
+    external = [label(p["id"]) for p in plugins if p["source"]["type"] != "builtin"
+                and p["state"]["status"] == "active"]
+    enabled = sum(server["status"]["status"] != "disabled" for server in mcp)
+    if enabled:
+        warnings.append("MCP enabled outside lean defaults")
+    lines.append(f"External plugins: {', '.join(external) or 'none'}; MCP enabled: {enabled}/{len(mcp)}")
+    return lines, warnings
+
+
+def main() -> int:
+    query = "?" + urlencode({"location[directory]": str(ROOT)})
+    paths = [name + query for name in ("config", "skill", "plugin", "mcp", "agent")]
+    session = os.getenv("OPENCODE_SESSION_ID")
+    if session:
+        paths.append(f"experimental/session/{quote(session, safe='')}/context/usage?topItems=1&includeText=false")
+    with ThreadPoolExecutor(max_workers=len(paths)) as pool:
+        config, skills, plugins, mcp, agents, *usage = pool.map(get, paths)
+    if not config or not all(isinstance(data, list) for data in (config, skills, plugins, mcp)):
+        print("Context unavailable: check the local OpenCode V2 service and project location.")
+        return 1
+    try:
+        budget = int(os.environ.get("CONTEXT_BUDGET", "3200"))
+        if budget <= 0:
+            raise ValueError
+        lines, warnings = report(config, skills, plugins, mcp, usage[0] if usage and usage[0] else {}, budget, agents)
+    except (OSError, RuntimeError, TypeError, KeyError, AttributeError, ValueError):
+        print("Context unavailable: verify V2 API, profile and CONTEXT_BUDGET.")
+        return 1
+    print(*lines, sep="\n")
+    print("Warnings: " + ("; ".join(warnings) or "none"))
+    return int("context guidance exceeds budget" in warnings)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

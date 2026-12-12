@@ -11,6 +11,36 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class InstallV2SafetyTest(unittest.TestCase):
+    def test_v1_preserves_an_existing_user_config_or_link_before_cloning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_dir = root / ".config" / "opencode"
+            config_dir.mkdir(parents=True)
+            config = config_dir / "opencode.json"
+            binary = root / "opencode"
+            binary.write_text("#!/bin/sh\necho 1.18.18\n", encoding="utf-8")
+            binary.chmod(0o700)
+            env = {
+                "HOME": tmp,
+                "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                "REPO_URL": str(ROOT),
+            }
+            config.write_text('{"theme":"user"}\n', encoding="utf-8")
+            for linked in (False, True):
+                with self.subTest(linked=linked):
+                    if linked:
+                        config.rename(root / "user.json")
+                        config.symlink_to(root / "user.json")
+                    result = subprocess.run(
+                        ["bash", str(ROOT / "install.sh"), "--non-interactive"],
+                        env=env, capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("refusing to replace existing config", result.stderr)
+                    self.assertEqual(config.is_symlink(), linked)
+                    self.assertEqual(config.read_text(), '{"theme":"user"}\n')
+                    self.assertFalse((config_dir / "my_opencode").exists())
+
     def test_version_probe_is_isolated_when_installer_is_streamed_or_on_disk(self) -> None:
         for streamed in (False, True):
             with self.subTest(streamed=streamed), tempfile.TemporaryDirectory() as tmp:

@@ -1,7 +1,7 @@
 import { loadGatewayConfig, loadGatewayConfigSourceWithMeta, } from "./config/load.js";
 import { DEFAULT_GATEWAY_CONFIG } from "./config/schema.js";
 import { cacheableSystemPrefixObservation, resolvePromptCacheScopeIdentity, stablePromptCacheKey, } from "./cache/prompt-cache.js";
-import { enqueueGatewayLocalAggregateAudit, gatewayEventAuditEnabled, writeGatewayEventAudit, } from "./audit/event-audit.js";
+import { enqueueGatewayLocalAggregateAudit, gatewayEventAuditEnabled, hasGatewayAuditSink, writeGatewayEventAudit, } from "./audit/event-audit.js";
 import { createAutopilotLoopHook } from "./hooks/autopilot-loop/index.js";
 import { createAutoSlashCommandHook } from "./hooks/auto-slash-command/index.js";
 import { createAdaptiveDelegationPolicyHook } from "./hooks/adaptive-delegation-policy/index.js";
@@ -260,6 +260,16 @@ function configuredHooks(ctx, runtime, resolveTaskerAgent = () => undefined, res
         });
         return [taskerCommandGateway];
     }
+    const hookPlan = resolveHookConstructionPlan(cfg.hooks.order, cfg.hooks.disabled);
+    const disabledHookIds = new Set(cfg.hooks.disabled);
+    const blockedHookIds = new Set(hookPlan.blocked.map(({ hookId }) => hookId));
+    const shouldCreateHook = (hookId) => cfg.hooks.enabled &&
+        !disabledHookIds.has(hookId) &&
+        !blockedHookIds.has(hookId) &&
+        (hookPlan.selected === null || hookPlan.selected.has(hookId));
+    const sessionRecovery = shouldCreateHook("session-recovery") && cfg.sessionRecovery.enabled;
+    const todoContinuation = shouldCreateHook("todo-continuation-enforcer") &&
+        cfg.todoContinuationEnforcer.enabled;
     writeGatewayEventAudit(directory, {
         hook: "gateway-core",
         stage: "state",
@@ -271,10 +281,10 @@ function configuredHooks(ctx, runtime, resolveTaskerAgent = () => undefined, res
         sidecar_layers: loadedConfig.meta.layers
             .map((layer) => `${layer.kind}:${layer.exists ? (layer.loaded ? "loaded" : "invalid") : "missing"}`)
             .join(","),
-        session_recovery_enabled: cfg.sessionRecovery.enabled,
-        session_recovery_auto_resume: cfg.sessionRecovery.autoResume,
-        task_resume_info_enabled: cfg.taskResumeInfo.enabled,
-        todo_continuation_enforcer_enabled: cfg.todoContinuationEnforcer.enabled,
+        session_recovery_enabled: sessionRecovery,
+        session_recovery_auto_resume: sessionRecovery && cfg.sessionRecovery.autoResume,
+        task_resume_info_enabled: shouldCreateHook("task-resume-info") && cfg.taskResumeInfo.enabled,
+        todo_continuation_enforcer_enabled: todoContinuation,
         llm_decision_enabled: cfg.llmDecisionRuntime.enabled,
         llm_decision_mode: cfg.llmDecisionRuntime.mode,
         hooks_enabled: cfg.hooks.enabled,
@@ -286,7 +296,19 @@ function configuredHooks(ctx, runtime, resolveTaskerAgent = () => undefined, res
     if (!cfg.hooks.enabled) {
         return [taskerCommandGateway];
     }
-    if (cfg.todoContinuationEnforcer.enabled &&
+    const llmDecisionRuntimeForHook = (hookId) => (ctx.createLlmDecisionRuntime ?? createLlmDecisionRuntime)({
+        directory,
+        config: resolveLlmDecisionRuntimeConfigForHook(cfg.llmDecisionRuntime, hookId),
+    });
+    for (const blocked of hookPlan.blocked) {
+        writeGatewayEventAudit(directory, {
+            hook: blocked.hookId,
+            stage: "skip",
+            reason_code: "hook_dependency_disabled",
+            dependency_hook: blocked.dependencyId,
+        });
+    }
+    if (todoContinuation &&
         (!cfg.llmDecisionRuntime.enabled || cfg.llmDecisionRuntime.mode === "disabled")) {
         writeGatewayEventAudit(directory, {
             hook: "gateway-core",
@@ -298,24 +320,6 @@ function configuredHooks(ctx, runtime, resolveTaskerAgent = () => undefined, res
             sidecar_error: loadedConfig.meta.sidecarError,
         });
     }
-    const llmDecisionRuntimeForHook = (hookId) => (ctx.createLlmDecisionRuntime ?? createLlmDecisionRuntime)({
-        directory,
-        config: resolveLlmDecisionRuntimeConfigForHook(cfg.llmDecisionRuntime, hookId),
-    });
-    const hookPlan = resolveHookConstructionPlan(cfg.hooks.order, cfg.hooks.disabled);
-    const disabledHookIds = new Set(cfg.hooks.disabled);
-    const blockedHookIds = new Set(hookPlan.blocked.map((blocked) => blocked.hookId));
-    for (const blocked of hookPlan.blocked) {
-        writeGatewayEventAudit(directory, {
-            hook: blocked.hookId,
-            stage: "skip",
-            reason_code: "hook_dependency_disabled",
-            dependency_hook: blocked.dependencyId,
-        });
-    }
-    const shouldCreateHook = (hookId) => !disabledHookIds.has(hookId) &&
-        !blockedHookIds.has(hookId) &&
-        (hookPlan.selected === null || hookPlan.selected.has(hookId));
     const safeHook = (hookId, factory) => {
         if (!shouldCreateHook(hookId)) {
             return null;
@@ -1030,6 +1034,8 @@ export default function GatewayCorePlugin(ctx, options) {
         }
         : undefined;
     const hooks = configuredHooks(ctx, runtime, resolveTaskerAgent, resolveTaskerSandbox, resolveTaskerParent, wasTasker, initialResearchPrompt);
+    const autoSlashActive = cfg.autoSlashCommand.enabled &&
+        hooks.some((hook) => hook.id === "auto-slash-command");
     const hookDispatchLatency = cfg.hookDispatchLatency.enabled && gatewayEventAuditEnabled()
         ? createHookDispatchLatencyCollector({
             enabled: true,
@@ -1140,13 +1146,14 @@ export default function GatewayCorePlugin(ctx, options) {
                 output.args.command.trim().length > 0,
         });
         const selectedHooks = hooksForEvent(hooks, "tool.execute.before");
+        const lookups = {};
         const executedHooks = [];
         try {
             for (const hook of selectedHooks.filter((candidate) => candidate.id !== "validation-evidence-ledger")) {
                 const result = await dispatchHook({
                     hook,
                     eventType: "tool.execute.before",
-                    payload: { input, output, directory },
+                    payload: { input, output, directory, lookups },
                     directory,
                 });
                 if (!result.ok) {
@@ -1270,7 +1277,8 @@ export default function GatewayCorePlugin(ctx, options) {
                 throw result.error;
             }
         }
-        unwrapAutoSlashCommandParts(output.parts);
+        if (autoSlashActive)
+            unwrapAutoSlashCommandParts(output.parts);
     }
     // Dispatches command post-execution event to ordered hooks.
     async function commandExecuteAfter(input, output) {
@@ -1343,6 +1351,7 @@ export default function GatewayCorePlugin(ctx, options) {
                 .join("\n");
             rememberTaskerSandbox(input.sessionID, prompt);
         }
+        const selectedHooks = hooksForEvent(hooks, "chat.message");
         writeGatewayEventAudit(directory, {
             hook: "gateway-core",
             stage: "dispatch",
@@ -1350,9 +1359,9 @@ export default function GatewayCorePlugin(ctx, options) {
             event_type: "chat.message",
             has_session_id: typeof input.sessionID === "string" &&
                 input.sessionID.trim().length > 0,
-            hook_count: hooks.length,
+            hook_count: selectedHooks.length,
         });
-        for (const hook of hooks) {
+        for (const hook of selectedHooks) {
             const result = await dispatchHook({
                 hook,
                 eventType: "chat.message",
@@ -1367,7 +1376,8 @@ export default function GatewayCorePlugin(ctx, options) {
                 throw result.error;
             }
         }
-        unwrapAutoSlashCommandParts(output?.parts);
+        if (autoSlashActive)
+            unwrapAutoSlashCommandParts(output?.parts);
     }
     async function chatParams(input, output) {
         const modelProviderID = String(input.model?.providerID ?? "").trim().toLowerCase();
@@ -1411,8 +1421,10 @@ export default function GatewayCorePlugin(ctx, options) {
             (modelProviderID !== "openai" || (providerID && providerID !== "openai"))) {
             promptCacheStrategy = "unsupported_provider";
         }
-        const actualModel = normalizeModelRef(input.model?.providerID ?? input.provider?.id, input.model?.modelID ?? input.model?.id);
-        const expected = expectedAgentModel(directory, input.agent);
+        const actualModel = hasGatewayAuditSink(directory)
+            ? normalizeModelRef(input.model?.providerID ?? input.provider?.id, input.model?.modelID ?? input.model?.id)
+            : "";
+        const expected = actualModel ? expectedAgentModel(directory, input.agent) : null;
         if (actualModel) {
             writeGatewayEventAudit(directory, {
                 hook: "gateway-core",
@@ -1485,7 +1497,8 @@ export default function GatewayCorePlugin(ctx, options) {
                 });
             }
         }
-        unwrapAutoSlashCommandMessages(output.messages);
+        if (autoSlashActive)
+            unwrapAutoSlashCommandMessages(output.messages);
         await providerBoundaryFinalizer?.finalizeMessages({ input, output, directory });
     }
     async function chatSystemTransform(input, output) {
@@ -1538,7 +1551,7 @@ export default function GatewayCorePlugin(ctx, options) {
             }
         }
         await providerBoundaryFinalizer?.finalizeSystem({ input, output, directory });
-        if (Array.isArray(output.system)) {
+        if (Array.isArray(output.system) && hasGatewayAuditSink(directory)) {
             const observation = cacheableSystemPrefixObservation(output.system);
             writeGatewayEventAudit(directory, {
                 hook: "gateway-core",
@@ -1554,15 +1567,16 @@ export default function GatewayCorePlugin(ctx, options) {
         }
     }
     async function textComplete(input, output) {
+        const selectedHooks = hooksForEvent(hooks, "experimental.text.complete");
         writeGatewayEventAudit(directory, {
             hook: "gateway-core",
             stage: "dispatch",
             reason_code: "text_complete_dispatch",
             event_type: "experimental.text.complete",
             has_session_id: typeof input.sessionID === "string" && input.sessionID.trim().length > 0,
-            hook_count: hooks.length,
+            hook_count: selectedHooks.length,
         });
-        for (const hook of hooks) {
+        for (const hook of selectedHooks) {
             const result = await dispatchHook({
                 hook,
                 eventType: "experimental.text.complete",

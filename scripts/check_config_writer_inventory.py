@@ -66,7 +66,6 @@ EXPECTED_TRANSACTION_CALLS = Counter(
         ("codememory_tui_config.py", "add_dashboard_plugin", "edit_config_batch", "(ConfigFileParticipant(_absolute_lexical_path(cli_config_path), mutate),)"): 1,
         ("config_command.py", "command_sanitize", "edit_config_batch", "tuple(participants)"): 1,
         ("config_command.py", "command_restore", "edit_config_batch", "tuple(participants)"): 1,
-        ("gateway_command.py", "save_gateway_sidecar_only", "edit_layered_config", "lambda _config: None"): 1,
         ("gateway_command.py", "command_watchdog_update", "edit_layered_config", "lambda _config: None"): 1,
         ("gateway_command.py", "command_enable", "edit_layered_config", "mutate"): 1,
         ("gateway_command.py", "command_disable", "edit_layered_config", "mutate"): 1,
@@ -99,7 +98,6 @@ EXPECTED_PARTICIPANTS = Counter(
         ("config_command.py", "command_sanitize", "file_path"): 1,
         ("config_command.py", "command_restore", "dst"): 1,
         ("codememory_tui_config.py", "add_dashboard_plugin", "_absolute_lexical_path(cli_config_path)"): 1,
-        ("gateway_command.py", "save_gateway_sidecar_only", "path"): 1,
         ("gateway_command.py", "command_watchdog_update", "sidecar_path"): 1,
         ("kvforge_discovery.py", "write_gateway_connection", "gateway_write_path"): 1,
         ("model_routing_command.py", "_write_json_atomic", "path"): 1,
@@ -156,6 +154,7 @@ EXPECTED_SHELL_SINKS = Counter(
         ("setup_dual_opencode.sh", 'mkdir -p "$OPENCODE_CONFIG_DIR"'): 1,
         ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-move --source "$OPENCODE_CONFIG_DIR/my_opencode/runtime/plan_execution.json" --target "$MY_OPENCODE_REPO/runtime/plan_execution.json"'): 1,
         ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-link --link "$OPENCODE_CONFIG_DIR/my_opencode" --target "$MY_OPENCODE_REPO"'): 1,
+        ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-link --link "$OPENCODE_CONFIG_DIR/lean-shell.md" --target "$OPENCODE_CONFIG_DIR/my_opencode/instructions/shell_strategy.md"'): 1,
         ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-link --link "$OPENCODE_CONFIG_DIR/opencode.json" --target "$OPENCODE_CONFIG_DIR/my_opencode/opencode.json"'): 1,
         ("setup_dual_opencode.sh", 'mkdir -p "$OHMY_CONFIG_HOME/opencode"'): 1,
         ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-json --path "$OHMY_CONFIG_HOME/opencode/opencode.json" --content \'{"$schema":"https://opencode.ai/config.json","plugin":["oh-my-opencode@latest"]}\''): 1,
@@ -163,8 +162,8 @@ EXPECTED_SHELL_SINKS = Counter(
         ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-json --path "$OHMY_CONFIG_HOME/opencode/oh-my-opencode.json" --content \'{"$schema":"https://raw.githubusercontent.com/code-yeongyu/oh-my-opencode/dev/assets/oh-my-opencode.schema.json"}\''): 1,
         ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-line --path "$ZSHRC_FILE" --line "$ALIAS_LINE" --if-missing'): 1,
         ("setup_local_dev_symlinks.sh", 'mkdir -p "$OPENCODE_CONFIG_DIR"'): 1,
-        ("setup_local_dev_symlinks.sh", 'mkdir -p "$OPENCODE_CONFIG_DIR/agent"'): 1,
         ("setup_local_dev_symlinks.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-link --link "$OPENCODE_CONFIG_DIR/my_opencode" --target "$MY_OPENCODE_REPO"'): 1,
+        ("setup_local_dev_symlinks.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-link --link "$OPENCODE_CONFIG_DIR/lean-shell.md" --target "$OPENCODE_CONFIG_DIR/my_opencode/instructions/shell_strategy.md"'): 1,
         ("setup_local_dev_symlinks.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-link --link "$OPENCODE_CONFIG_DIR/opencode.json" --target "$OPENCODE_CONFIG_DIR/my_opencode/opencode.json"'): 1,
     }
 )

@@ -370,6 +370,15 @@
   },
   {
     "language": "python",
+    "file": "changes_command.py",
+    "function": "command_explain",
+    "kind": "path.open",
+    "destination": "diff_file",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
     "file": "checkpoint_snapshot_manager.py",
     "function": "_atomic_write_json",
     "kind": "path.mkdir",
@@ -2404,6 +2413,15 @@
   },
   {
     "language": "python",
+    "file": "lean_review.py",
+    "function": "new_file",
+    "kind": "os.open",
+    "destination": "file",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
     "file": "lsp_command.py",
     "function": "_apply_renamefile_operations",
     "kind": "path.mkdir",
@@ -3422,6 +3440,13 @@
   {
     "language": "shell",
     "file": "setup_dual_opencode.sh",
+    "command": "python3 \"$SCRIPT_DIR/config_layering.py\" provision-link --link \"$OPENCODE_CONFIG_DIR/lean-shell.md\" --target \"$OPENCODE_CONFIG_DIR/my_opencode/instructions/shell_strategy.md\"",
+    "count": 1,
+    "classification": "serialized_provisioner"
+  },
+  {
+    "language": "shell",
+    "file": "setup_dual_opencode.sh",
     "command": "python3 \"$SCRIPT_DIR/config_layering.py\" provision-link --link \"$OPENCODE_CONFIG_DIR/my_opencode\" --target \"$MY_OPENCODE_REPO\"",
     "count": 1,
     "classification": "serialized_provisioner"
@@ -3459,9 +3484,9 @@
   {
     "language": "shell",
     "file": "setup_local_dev_symlinks.sh",
-    "command": "mkdir -p \"$OPENCODE_CONFIG_DIR/agent\"",
+    "command": "python3 \"$SCRIPT_DIR/config_layering.py\" provision-link --link \"$OPENCODE_CONFIG_DIR/lean-shell.md\" --target \"$OPENCODE_CONFIG_DIR/my_opencode/instructions/shell_strategy.md\"",
     "count": 1,
-    "classification": "shell_non_config_exemption"
+    "classification": "serialized_provisioner"
   },
   {
     "language": "shell",

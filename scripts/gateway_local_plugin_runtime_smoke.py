@@ -213,6 +213,8 @@ def isolated_probe_env(
             "GIT_PAGER": "cat",
             "PAGER": "cat",
             "GCM_INTERACTIVE": "never",
+            # V1 waits for an npm bootstrap even for a local, prebuilt module.
+            "npm_config_offline": "true",
             "OPENCODE_DISABLE_DEFAULT_PLUGINS": "1",
             "OPENCODE_DISABLE_MODELS_FETCH": "1",
             "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
 from flow_reason_codes import DIFF_FILE_NOT_FOUND, GIT_DIFF_FAILED  # type: ignore
+from git_diff_paths import GitDiffError, git_diff, patch_files
 
 
 def usage() -> int:
@@ -18,36 +19,11 @@ def usage() -> int:
     return 2
 
 
-def _run_git(args: list[str]) -> tuple[int, str, str]:
-    completed = subprocess.run(
-        ["git", "--no-pager", *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return completed.returncode, completed.stdout, completed.stderr
-
-
-def _parse_paths(diff_text: str) -> list[str]:
-    paths: list[str] = []
-    for line in diff_text.splitlines():
-        if not line.startswith("diff --git "):
-            continue
-        parts = line.split()
-        if len(parts) < 4:
-            continue
-        raw = parts[3]
-        if raw.startswith("b/"):
-            raw = raw[2:]
-        paths.append(raw)
-    deduped: list[str] = []
-    seen: set[str] = set()
-    for path in paths:
-        if path in seen:
-            continue
-        seen.add(path)
-        deduped.append(path)
-    return deduped
+def _changed_paths(base: str, head: str) -> list[str]:
+    # A narrative only needs filenames. Do not generate a patch or translate
+    # newlines in the path bytes, even for a large change to a single file.
+    names = git_diff(base, head, paths_only=True)
+    return [os.fsdecode(path) for path in names.split(b"\0") if path]
 
 
 def _classify(paths: list[str]) -> dict[str, bool]:
@@ -137,7 +113,7 @@ def command_explain(args: list[str]) -> int:
         return usage()
 
     if diff_file is not None:
-        if not diff_file.exists():
+        if not diff_file.is_file():
             payload = {
                 "result": "FAIL",
                 "reason_code": DIFF_FILE_NOT_FOUND,
@@ -145,23 +121,22 @@ def command_explain(args: list[str]) -> int:
             }
             print(json.dumps(payload, indent=2) if as_json else payload["reason_code"])
             return 1
-        diff_text = diff_file.read_text(encoding="utf-8", errors="replace")
+        with diff_file.open(encoding="utf-8", errors="surrogateescape") as stream:
+            paths = list(dict.fromkeys(path for path, _ in patch_files(stream)))
     else:
         if since_tag:
             base_ref = since_tag
             head_ref = "HEAD"
-        code, out, err = _run_git(["diff", f"{base_ref}...{head_ref}"])
-        if code != 0:
+        try:
+            paths = _changed_paths(base_ref, head_ref)
+        except GitDiffError as exc:
             payload = {
                 "result": "FAIL",
                 "reason_code": GIT_DIFF_FAILED,
-                "detail": err.strip() or "unable to build diff",
+                "detail": str(exc),
             }
             print(json.dumps(payload, indent=2) if as_json else payload["reason_code"])
             return 1
-        diff_text = out
-
-    paths = _parse_paths(diff_text)
     payload = {
         "result": "PASS",
         **_narrative(paths),

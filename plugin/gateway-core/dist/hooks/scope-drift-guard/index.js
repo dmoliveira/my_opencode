@@ -22,6 +22,7 @@ export function createScopeDriftGuardHook(options) {
         .filter(Boolean);
     return {
         id: "scope-drift-guard",
+        events: ["tool.execute.before"],
         priority: 405,
         async event(type, payload) {
             if (!options.enabled || type !== "tool.execute.before") {

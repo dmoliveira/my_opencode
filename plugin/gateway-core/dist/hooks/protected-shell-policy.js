@@ -14,7 +14,7 @@ const OC_PROTECTED_BINARY = String.raw `(?:[^\s;&|]*/)?oc`;
 const PYTHON_PROTECTED_BINARY = String.raw `(?:[^\s;&|]*/)?python3?`;
 const TRUE_PATTERN = new RegExp(String.raw `^${SAFE_ENV_PREFIX}true$`, "i");
 const PRINTF_LITERAL_PATTERN = new RegExp(String.raw `^${SAFE_ENV_PREFIX}printf\s+(?:'[^']*'|"[^"]*")(?:\s+(?:'[^']*'|"[^"]*"))*$`, "i");
-const OC_STATUS_PATTERN = new RegExp(String.raw `^${SAFE_ENV_PREFIX}${OC_PROTECTED_BINARY}\s+(?:current|next|queue)(?:\s+.+)?$`, "i");
+const OC_STATUS_PATTERN = new RegExp(String.raw `^${SAFE_ENV_PREFIX}${OC_PROTECTED_BINARY}\s+(?:current|next|queue|pickup)(?:\s+.+)?$`, "i");
 const SQLITE_DANGEROUS_TOKEN_PATTERN = /\b(?:load_extension|readfile|writefile|attach|vacuum|alter|insert|update|delete|replace|create|drop|reindex|analyze|backup|restore|detach)\b/i;
 function protectedPattern(commandPattern) {
     return new RegExp(String.raw `^${SAFE_ENV_PREFIX}${commandPattern}$`, "i");
@@ -71,7 +71,7 @@ const ALLOWED_PROTECTED_SHELL_PATTERNS = [
     gitProtectedPattern(String.raw `stash\s+show`),
     gitProtectedPattern(String.raw `restore\s+--source\s+${PROTECTED_BRANCH_REF}\s+--`, GIT_REQUIRED_ARGS),
     gitProtectedPattern(String.raw `checkout\s+${PROTECTED_BRANCH_REF}\s+--`, GIT_REQUIRED_ARGS),
-    ocProtectedPattern(String.raw `(?:current|next|queue)`, GIT_SAFE_ARGS),
+    ocProtectedPattern(String.raw `(?:current|next|queue|pickup)`, GIT_SAFE_ARGS),
     ocProtectedPattern(String.raw `add\s+task`, OC_REQUIRED_ARGS),
     ocProtectedPattern(String.raw `add\s+session`, OC_REQUIRED_ARGS),
     ocProtectedPattern(String.raw `resume`, OC_REQUIRED_ARGS),

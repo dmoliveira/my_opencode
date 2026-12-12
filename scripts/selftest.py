@@ -823,29 +823,9 @@ exit 0
             str(base_config_payload.get("default_agent") or "") == "build",
             "default_agent should remain build",
         )
-        base_agent_map_any = base_config_payload.get("agent", {})
-        base_agent_map = (
-            base_agent_map_any if isinstance(base_agent_map_any, dict) else {}
-        )
-        orchestrator_entry = (
-            base_agent_map.get("orchestrator", {})
-            if isinstance(base_agent_map.get("orchestrator", {}), dict)
-            else {}
-        )
-        tasker_entry = (
-            base_agent_map.get("tasker", {})
-            if isinstance(base_agent_map.get("tasker", {}), dict)
-            else {}
-        )
         expect(
-            orchestrator_entry.get("mode") == "primary"
-            and orchestrator_entry.get("hidden") is not True,
-            "base config should register orchestrator as a visible primary agent",
-        )
-        expect(
-            tasker_entry.get("mode") == "primary"
-            and tasker_entry.get("hidden") is not True,
-            "base config should register tasker as a visible primary agent",
+            not any(base_config_payload.get(key) for key in ("agent", "agents", "command", "commands")),
+            "base config should use built-in agents and commands only",
         )
         codememory_workflow_doc = REPO_ROOT / "docs" / "codememory-workflow.md"
         codememory_conventions_doc = REPO_ROOT / "docs" / "codememory-conventions.md"
@@ -878,7 +858,7 @@ exit 0
             ),
             "base config should include gateway-core file plugin entry",
         )
-        command_map_any = base_config_payload.get("command", {})
+        command_map_any = load_json_file(REPO_ROOT / "optional" / "commands.json").get("command", {})
         command_map = command_map_any if isinstance(command_map_any, dict) else {}
         for command_name in ("autopilot",):
             template = str(
@@ -886,8 +866,8 @@ exit 0
             )
             expect(
                 "--fixed-before go" in template
-                and "--fixed-before --goal" in template
-                and "--fixed-after --json" in template
+                and "--fixed-before=--goal" in template
+                and "--fixed-after=--json" in template
                 and '--literal "$ARGUMENTS"' in template,
                 f"{command_name} command template should pass slash arguments as explicit goal",
             )
@@ -1321,14 +1301,6 @@ exit 0
             rejected_result.returncode == 2
             and "wrapper rejected untrusted script path" in rejected_result.stderr,
             "slash wrapper should reject scripts outside the trusted scripts directory",
-        )
-
-        install_script = (REPO_ROOT / "install.sh").read_text(encoding="utf-8")
-        expect(
-            'mkdir -p "$CONFIG_DIR/agent"' in install_script
-            and 'cp -f "$INSTALL_DIR"/agent/*.md "$CONFIG_DIR/agent/"'
-            in install_script,
-            "installer should sync custom agent definitions to global agent directory",
         )
 
         build_agents_check = subprocess.run(

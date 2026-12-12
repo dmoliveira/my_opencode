@@ -16,5 +16,3 @@ runtime/
 bg/
 .codememory/*.sqlite3
 .opencode/*
-!.opencode/skills/
-!.opencode/skills/**

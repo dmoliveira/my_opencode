@@ -39,6 +39,7 @@ export function createHookTestParityGuardHook(options) {
     return {
         id: "hook-test-parity-guard",
         priority: 435,
+        events: ["tool.execute.before", "session.deleted"],
         async event(type, payload) {
             if (!options.enabled) {
                 return;

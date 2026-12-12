@@ -18,7 +18,7 @@
   "default_vars": {
     "BACKEND_NAME": "Codememory",
     "BACKEND_CLI": "oc",
-    "READ_DISCOVERY": "`oc current`, `oc next`, `oc queue`, `oc find`, `oc list`, `oc get`, and `oc history`",
+    "READ_DISCOVERY": "one relevant read: `oc pickup --scope <scope> --task <id>` for recovery, `oc current` for binding, or `oc next --scope <scope> --limit 3` for a recommendation with queue preview. Expand only as needed via `oc find`, `oc list`, `oc get`, or `oc history`",
     "REPO_SCOPE_CONFIG": "`.codememory/config.sqlite.yaml` or `.codememory/config.yaml`"
   },
   "profiles": {},

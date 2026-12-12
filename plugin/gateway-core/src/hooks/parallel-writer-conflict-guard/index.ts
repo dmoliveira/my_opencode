@@ -1,10 +1,9 @@
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
-
 import { writeGatewayEventAudit } from "../../audit/event-audit.js"
 import type { GatewayHook } from "../registry.js"
+import { readReservationState, type ReservationState, type ToolLookups } from "../shared/tool-lookups.js"
 
 interface ToolBeforePayload {
+  lookups?: ToolLookups
   input?: {
     tool?: string
     sessionID?: string
@@ -60,25 +59,6 @@ function activeWriterCount(keys: string[]): number {
     }
   }
   return max
-}
-
-interface ReservationState {
-  writerCount?: number
-  writer_count?: number
-  ownPaths?: string[]
-  own_paths?: string[]
-  activePaths?: string[]
-  active_paths?: string[]
-}
-
-function readReservationState(directory: string, stateFile: string): ReservationState {
-  try {
-    const content = readFileSync(resolve(directory, stateFile), "utf-8")
-    const parsed = JSON.parse(content)
-    return parsed && typeof parsed === "object" ? (parsed as ReservationState) : {}
-  } catch {
-    return {}
-  }
 }
 
 function statePathList(state: ReservationState, keys: Array<keyof ReservationState>): string[] {
@@ -161,7 +141,7 @@ export function createParallelWriterConflictGuardHook(options: {
           ? eventPayload.directory
           : options.directory
       const sessionId = String(eventPayload.input?.sessionID ?? eventPayload.input?.sessionId ?? "")
-      const reservationState = readReservationState(directory, options.stateFile)
+      const reservationState = readReservationState(directory, options.stateFile, eventPayload.lookups)
 
       const stateWriterCount = Number(
         reservationState.writerCount ?? reservationState.writer_count ?? 0,

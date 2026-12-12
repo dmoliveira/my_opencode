@@ -765,8 +765,10 @@ def command_run(*, as_json: bool) -> int:
                 "path": str(SOURCE_AGENT_DIR),
             }
         )
-    checks.extend(_check_agent_files(INSTALLED_AGENT_DIR, "installed"))
-    checks.extend(_check_runtime_discovery())
+    # A single user-defined agent (e.g. reviewer.md) isn't a pack install.
+    if all((INSTALLED_AGENT_DIR / name).is_file() for name in REQUIRED_MARKERS):
+        checks.extend(_check_agent_files(INSTALLED_AGENT_DIR, "installed"))
+        checks.extend(_check_runtime_discovery())
     checks.extend(_check_agent_spec_metadata())
     checks.extend(_check_agent_reference_docs())
     contract_path = _resolve_orchestration_contract_path()
@@ -791,8 +793,7 @@ def command_run(*, as_json: bool) -> int:
         "remediation": []
         if not failed
         else [
-            "run install.sh to sync agent files to ~/.config/opencode/agent",
-            "run opencode agent list and verify required agents/modes",
+            "check the optional V1 agent pack and its installed files",
             "repair missing agent markers in agent/*.md files",
         ],
     }

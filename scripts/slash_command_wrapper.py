@@ -35,7 +35,7 @@ def resolve_backend_script(command_name: str) -> Path | None:
             continue
         seen.add(candidate)
         path = TRUSTED_SCRIPT_DIR / candidate
-        if path.exists():
+        if path.is_file() and path.resolve().parent == TRUSTED_SCRIPT_DIR:
             return path.resolve()
     return None
 
@@ -102,12 +102,14 @@ def main(argv: list[str]) -> int:
             )
             return 2
         resolved_script = dispatched
-    command = [sys.executable, str(resolved_script), *args.fixed_before]
-    if fixed_before is not args.fixed_before:
-        command = [sys.executable, str(resolved_script), *fixed_before]
+    command = [sys.executable, str(resolved_script), *fixed_before]
     raw_args = str(args.raw_args or "").strip()
     if raw_args:
-        command.extend(shlex.split(raw_args))
+        try:
+            command.extend(shlex.split(raw_args))
+        except ValueError as error:
+            print(f"error: invalid command arguments: {error}", file=sys.stderr)
+            return 2
     if args.literal is not None:
         command.append(args.literal)
     command.extend(args.fixed_after)

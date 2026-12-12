@@ -10,7 +10,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HANDBOOK = REPO_ROOT / "docs" / "command-handbook.md"
-CONFIG = REPO_ROOT / "opencode.json"
+CONFIG = REPO_ROOT / "optional" / "commands.json"
 
 
 def load_known_commands() -> set[str]:

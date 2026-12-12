@@ -119,6 +119,7 @@ test("gateway unwraps tagged auto-slash text in chat message transforms", async 
     const plugin = GatewayCorePlugin({
       directory,
       config: {
+        autoSlashCommand: { enabled: true },
         hooks: {
           enabled: true,
           order: [],
