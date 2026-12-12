@@ -9,7 +9,6 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
-import tempfile
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,39 +30,57 @@ def changed_files(base: str | None) -> Changes:
             env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
         )
 
+    # Porcelain v2 includes the current commit in the same snapshot as the
+    # index and worktree. Do not walk upstream history for ahead/behind counts.
+    status = git("status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z",
+                 "--no-renames", "--untracked-files=all", "--")
+    paths = set()
+    staged = unstaged = False
+    head = ""
+    for row in status.split(b"\0"):
+        if row.startswith(b"# branch.oid "):
+            head = row.removeprefix(b"# branch.oid ").decode("ascii")
+        elif not row or row.startswith(b"# "):
+            continue
+        elif row.startswith(b"? "):
+            paths.add(os.fsdecode(row[2:]))
+        elif row.startswith((b"1 ", b"u ")):
+            # Ordinary and unmerged records have different fixed prefixes.
+            # Split only those fields: the path can start with spaces.
+            fields = 8 if row.startswith(b"1 ") else 10
+            parts = row.split(b" ", fields)
+            if len(parts) != fields + 1 or len(parts[1]) != 2:
+                raise ValueError("Malformed Git status record")
+            paths.add(os.fsdecode(parts[-1]))
+            staged |= parts[1][:1] != b"."
+            unstaged |= parts[1][1:] != b"."
+        else:
+            raise ValueError("Unexpected Git status record")
+    if not head or head == "(initial)":
+        raise ValueError("Cannot determine HEAD; a commit is required")
+
     if not base:
         candidates = ("refs/remotes/origin/main", "refs/heads/main")
-        refs = git("for-each-ref", "--format=%(refname)", *candidates).splitlines()
-        revision = next((ref for ref in candidates if ref.encode() in refs), "HEAD")
+        refs = git("for-each-ref", "--format=%(refname) %(objectname)", *candidates)
+        tips = dict(line.split(b" ", 1) for line in refs.splitlines())
+        revision = next((tips[ref.encode()].decode() for ref in candidates if ref.encode() in tips), head)
     elif base == "HEAD":
-        revision = "HEAD"
+        revision = head
     else:
         revision = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").decode().strip()
 
     # A staged reversal can erase a committed change in an ancestor-to-index
     # diff. Keep each boundary separate, including for whitespace checks.
-    paths = set()
     checks = []
     diff = ("diff", "--no-ext-diff", "--no-textconv", "--no-renames")
     check = ["git", "--no-pager", *diff, "--check"]
-    if revision == "HEAD":
-        ancestor = git("rev-parse", "--verify", "HEAD").decode().strip()
-    else:
-        ancestor = git("merge-base", "HEAD", revision).decode().strip()
-        committed = git(*diff, "--name-only", "-z", ancestor, "HEAD", "--")
+    ancestor = head if revision == head else git("merge-base", head, revision).decode().strip()
+    if ancestor != head:
+        committed = git(*diff, "--name-only", "-z", ancestor, head, "--")
         if committed:
             paths.update(os.fsdecode(p) for p in committed.split(b"\0") if p)
             checks.append([*check, ancestor, "HEAD", "--"])
 
-    status = git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--")
-    staged = unstaged = False
-    for row in status.split(b"\0"):
-        if not row:
-            continue
-        paths.add(os.fsdecode(row[3:]))
-        if row[:2] != b"??":
-            staged |= row[:1] != b" "
-            unstaged |= row[1:2] != b" "
     if staged:
         checks.append([*check, "--cached", "--"])
     if unstaged:
@@ -124,6 +141,8 @@ def checks(paths: set[str]) -> list[list[str]]:
 
 
 def run(command: list[str]) -> int:
+    import tempfile
+
     # Keep successes quiet. Retain the first diagnostic and failure summary of large logs.
     with tempfile.TemporaryFile() as log:
         status = subprocess.run(
@@ -154,7 +173,7 @@ def main() -> int:
             print("+", shlex.join(command), flush=True)
             if not args.plan and run(command):
                 return 1
-    except (OSError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"check-changed: {exc}", file=sys.stderr)
         return 1
     if not args.plan:

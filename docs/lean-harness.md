@@ -33,6 +33,11 @@ python3 tests/benchmark_lean_v2.py --model 'openai/gpt-6.3-astra#low' > runs.jso
 python3 "$shared/scripts/evaluate_efficiency.py" --zero-cost-unknown --input runs.json
 ```
 
+If the shared evaluator lists `--compact` in `--help`, append it for a
+one-line summary. It retains totals, regression codes and exit status.
+Rerun the evaluator without the flag for task IDs; this reuses `runs.json`
+without making model requests.
+
 | Final matched run | Baseline | Lean |
 | --- | ---: | ---: |
 | Fixture checks passed | 5/5 | 5/5 |
@@ -192,6 +197,12 @@ startup and shutdown, not per-turn service latency or production ingestion.
 
 ## Runtime checks
 
+- On `main` at its upstream tip, Git porcelain v2 supplies the commit ID
+  alongside staged, unstaged and untracked paths. Change discovery now
+  takes two Git calls instead of four (one instead of two for `--base HEAD`).
+  Eleven alternating warm pairs on a two-file local edit measured median
+  discovery at 25.11 → 15.65 ms by default and 15.14 → 10.16 ms for
+  `--base HEAD`. Feature branches still check committed changes separately.
 - `python3 scripts/check_changed.py --plan` scans porcelain status once and
   checks the branch separately. A committed addition followed by a staged
   deletion now selects both ranges. Nine alternating warm trials of discovery
