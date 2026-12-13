@@ -14,7 +14,7 @@ from pathlib import Path
 
 from benchmark_lean_v2 import ROOT, measure, render
 
-CASES = ("review", "checks", "outline", "definition", "related", "skills", "parallel")
+CASES = ("review", "checks", "traceback", "outline", "definition", "related", "skills", "parallel")
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -46,7 +46,43 @@ def home(root: Path, name: str, actions: list[str], *, lean: bool = False, comma
     return directory
 
 
+def traceback_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """One real unittest run supplies both arms, including the subtest ordering."""
+    cases = [
+        ("dashboard", "summary", "overview"), ("docs", "guide", "manual"),
+        ("audit", "policy", "access"), ("lean", "lean-refresh", "legacy-setup"),
+        ("gateway", "inspect", "status"), ("checks", "validate", "verify"), ("tools", "list", "catalog"),
+    ]
+    (root / "test_inventory.py").write_text(
+        "import unittest\nclass Commands(unittest.TestCase):\n"
+        "    def test_inventory(self):\n"
+        f"        for profile, actual, expected in {cases!r}:\n"
+        "            with self.subTest(profile=profile):\n"
+        "                self.assertSetEqual({actual}, {expected})\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-m", "unittest", "discover"], cwd=root,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10, check=False,
+    )
+    full = result.stdout
+    if result.returncode != 1 or full.count(b"\nFAIL: ") != len(cases):
+        raise RuntimeError("unexpected unittest failure fixture")
+    log = root / "suite.log"
+    log.write_bytes(full)
+    detail = run(root, sys.executable, "-B", str(shared / "scripts/agent_bash.py"),
+                 "--from-log", str(log), "--failure", "4", "--max-bytes", "1200")
+    if (log.read_bytes() != full or detail.count(b"FAIL: ") != 1
+            or not all(f"'{value}'".encode() in detail for value in cases[3])):
+        raise RuntimeError("selected failure disagrees with the fixture")
+    return full, detail, (
+        "For failure #4 in report order, give the profile, the item only in the first set, then the item "
+        "only in the second set. Reply with just these three values separated by spaces."
+    ), (" ".join(cases[3]),)
+
+
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    if case == "traceback":
+        return traceback_inputs(root, shared)
     if case == "review":
         git(root, "init", "-q", "-b", "main")
         first, last = root / "a.py", root / "z.py"

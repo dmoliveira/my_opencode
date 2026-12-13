@@ -13,13 +13,14 @@ answers, code or commands.
 shared=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent)')
 make integration-check SHARED_TOOLS="$shared"
 python3 tests/benchmark_lean_flow.py --shared "$shared" --model 'openai/gpt-6.3-astra#low' \
-    --case review --case checks --case outline --case definition --case related --case skills --case parallel > flow.json
+    --case review --case checks --case traceback --case outline --case definition --case related --case skills --case parallel > flow.json
 python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --compact --input flow.json
 ```
 
 Review compares a sequential staged preview with the new helper on two
 seeded boundary errors. Checks, outline and definition compare raw versus selected
-evidence; skills uses seven unrelated synthetic descriptions. These tasks
+evidence. `traceback` compares a seven-failure unittest log with the fourth
+block replayed from that same log. Skills uses seven unrelated synthetic descriptions. These tasks
 measure model consumption of one evidence file; local preparation is
 outside the model timer. `related` compares three individual `show`
 commands with one batch, timing the actual tool calls and checking that
@@ -187,6 +188,21 @@ private log paths. All ten checked markers (paths, test names, frames,
 missing items and totals) survived. The runner only looks for redundant
 setup output on failures between 2,400 bytes and 4 MiB and retains the
 original when it trims a report. Exact sizes depend on local paths.
+
+Two `--case traceback` pairs used `openai/gpt-6.3-astra#low` in opposite
+orders. All four answers identified the right profile and both differing
+set items in order, using one read and two turns. Total tokens fell from
+7,479 to 5,503; elapsed time was 10.902 vs 9.720 s.
+
+| First side | Prompt tokens | Cache reads | Uncached input |
+| --- | ---: | ---: | ---: |
+| Baseline | 3,716 → 2,725 | 1,152 → 1,152 | 2,564 → 1,573 |
+| Candidate | 3,705 → 2,720 | 1,152 → 0 | 2,553 → 2,720 |
+
+Uncached input fell 16.1% overall, but the second trial **failed the
+strict check** by 167 tokens. The archived usage counts showed identical
+initial inputs within each pair (1,263 and 1,261 respectively), all with
+zero reads. The entire difference came after reading the evidence.
 
 ### Profile refresh
 
