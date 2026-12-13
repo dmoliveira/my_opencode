@@ -129,6 +129,42 @@ class ChangedChecksTest(unittest.TestCase):
                 else:
                     self.assertEqual(logs, [])
 
+    def test_noisy_unittest_failure_keeps_traceback_and_replayable_full_log(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(tempfile, "tempdir", directory):
+            root = Path(directory)
+            test = root / "test_noisy.py"
+            test.write_text(
+                "import unittest\nclass Broken(unittest.TestCase):\n"
+                "    def test_a(self): print('expected fixture noise ' * 600, flush=True)\n"
+                "    def test_b(self): self.assertEqual({'missing-target'}, set())\n"
+                "    def test_c(self): raise ValueError('bad tag')\n"
+            )
+            output = io.StringIO()
+            with redirect_stdout(output):
+                status = check_changed.run([sys.executable, "-B", "scripts/isolated_unittest.py",
+                                            "discover", "-s", str(root)])
+            self.assertEqual(status, 1)
+            log, = root.glob("opencode-check-*.log")
+            self.assertIn("expected fixture noise", log.read_text())
+            self.assertFalse(log.stat().st_mode & 0o077)
+            preview = output.getvalue()
+            self.assertIn(str(log), preview)
+            self.assertNotIn("expected fixture noise", preview)
+            self.assertIn("FAIL: test_b", preview)
+            self.assertIn("'missing-target'", preview)
+            self.assertIn("ERROR: test_c", preview)
+            self.assertIn("ValueError: bad tag", preview)
+            self.assertIn("FAILED (failures=1, errors=1)", preview)
+            self.assertLess(len(preview.encode()), 2400)
+
+    def test_static_check_details_and_incomplete_test_output(self):
+        prefix = b"checking\n" * 500
+        failure = b"script-reachability-check: FAIL\n- unreachable script: scripts/foo.py\n"
+        data = prefix + failure
+        self.assertEqual(data[check_changed.failure_offset(data):], failure)
+        partial = prefix + b"=" * 70 + b"\nFAIL: test_x\nkilled\n"
+        self.assertEqual(check_changed.failure_offset(partial), 0)
+
     def test_feature_commit_stage_reversal_and_untracked_test_are_all_seen(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)

@@ -173,6 +173,21 @@ The ordinary clipped output missed it. Replaying the 21,287-byte private
 `check_changed.py` log with `--view checks --max-bytes 400` recovered
 both the error and the totals without rerunning the failed command.
 
+Three saved `make check-changed` failures exposed two gaps in the
+1,200-byte `checks` view: the missing script under a `: FAIL` heading and
+the missing target in a multiline `AssertionError`. The updated view kept
+eight of eight diagnostic markers, up from six. For a log with four
+unittest errors/failures, the 1,169-byte index showed every test name,
+location and final count. `--from-log "$log" --failure N --max-bytes 1200`
+returned each block separately in 514–1,159 bytes (median CLI time 44 ms).
+
+Replaying those three logs through the native check runner with the same
+nonzero exits reduced output from 19,936 to 4,706 bytes including the
+private log paths. All ten checked markers (paths, test names, frames,
+missing items and totals) survived. The runner only looks for redundant
+setup output on failures between 2,400 bytes and 4 MiB and retains the
+original when it trims a report. Exact sizes depend on local paths.
+
 ### Profile refresh
 
 `python3.12 -B scripts/lean_refresh.py --base 7f53c4b1` identified three

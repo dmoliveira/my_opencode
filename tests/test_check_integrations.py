@@ -1,12 +1,12 @@
 """Verify shared report prerequisites without executing a linked checkout."""
 
-from contextlib import redirect_stdout
 import io
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -50,6 +50,7 @@ class IntegrationChecks(unittest.TestCase):
         self.assertIn("slash_command_audit.py --profile", output)
         self.assertIn("agent_bash.py --view", output)
         self.assertIn("agent_bash.py --from-log", output)
+        self.assertIn("agent_bash.py --failure", output)
         self.assertIn("check_lanes.py --verify", output)
         self.assertEqual(self.preflight(self.root)[0], 1)
 
@@ -68,6 +69,7 @@ class IntegrationChecks(unittest.TestCase):
         (scripts / "output_views.py").touch()
         (scripts / "agent_bash.py").write_text(
             'p.add_argument("--view")\np.add_argument("--since-log")\np.add_argument("--from-log")\n'
+            'p.add_argument("--failure")\n'
         )
         (scripts / "check_lanes.py").write_text('p.add_argument("--lane")\np.add_argument("--verify")\n')
         self.assertEqual(self.preflight(tools)[0], 0)

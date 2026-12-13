@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import ast
 import os
+import re
 import shlex
 import stat
 import subprocess
@@ -246,6 +247,15 @@ def checks(paths: set[str], *, explain: bool = False) -> list[list[str]]:
     return plan
 
 
+def failure_offset(data: bytes) -> int:
+    """Skip setup and passing-fixture output only for recognizable failure reports."""
+    tests = re.search(rb"(?m)^={70}\r?\n(?:FAIL|ERROR): ", data)
+    if tests and re.search(rb"(?m)^-{70}\r?\nRan \d+ tests? in [^\n]+\n\r?\nFAILED \(", data[tests.end():]):
+        return tests.start()
+    check = re.search(rb"(?m)^[a-z][a-z-]+-check: FAIL\r?\n- ", data)
+    return check.start() if check else 0
+
+
 def run(command: list[str]) -> int:
     import tempfile
 
@@ -261,10 +271,17 @@ def run(command: list[str]) -> int:
             if not status:
                 return status
             size = log.tell()
-            log.seek(0)
-            if size > 11000:
+            start = 0
+            if 2400 < size <= 4 * 1024 * 1024:
+                log.seek(0)
+                offset = failure_offset(log.read(size))
+                if offset >= 512:
+                    start = offset
+            log.seek(start)
+            if start or size > 11000:
                 keep = True
                 print(f"Partial failure; full log: {log.name}")
+            if size - start > 11000:
                 print(log.read(2000).decode(errors="replace"), "\n…")
                 log.seek(-9000, os.SEEK_END)
             print(log.read().decode(errors="replace"), end="")

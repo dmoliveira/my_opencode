@@ -90,8 +90,10 @@ The profile uses the built-in agents, one short instruction file and a
   `make check-changed CHECK_BASE=HEAD` or
   `python3 -B scripts/check_changed.py --base HEAD --plan` locally.
   Omit the base override to include committed branch changes.
-  A clipped failure prints a private temporary log path. Use it with
-  `--from-log` below to see the diagnostics without repeating the check.
+  For noisy failures, the checker skips setup output before a complete
+  unittest failure report or a failed check's bullet list. A clipped
+  failure prints a private temporary log path. Use it with `--from-log`
+  below to see the diagnostics without repeating the check.
 
 For a targeted Python script, the checker follows direct and indirect
 imports through `scripts/` and `tests/`, including relative imports,
@@ -123,11 +125,15 @@ returns a PID and log. To inspect a saved failure, set `log` to its path:
 
 ```sh
 python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --view checks --max-bytes 1200
+python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --failure 2 --max-bytes 1200
 ```
 
-This prioritizes exceptions, source locations and errors over warnings.
-Its status describes rendering only. Add `--since-log PATH` to compare
-two saved results. See the shared execution contract for JSON and Git views.
+The first command prioritizes exceptions, source locations and failed check
+details. It numbers `FAIL:` and `ERROR:` blocks in completed Python `unittest`
+reports. The second opens just block 2 from the same log, up to 4 MiB of
+input. The exit status describes rendering only. Use `--since-log PATH`
+with `--view checks` to compare saved results. See the shared execution
+contract for JSON and Git views.
 
 ### Context pressure and cache reuse
 
