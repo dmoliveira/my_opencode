@@ -165,6 +165,31 @@
         a.support { margin-left: 0; display: block; }
         .wrap { padding-top: 1rem; }
       }
+      .command-desk {
+        position: relative; width: 92%; margin: -2rem auto 2rem; padding: 1.25rem;
+        background: #08131f; border: 1px solid #34645e; border-radius: 1rem;
+        box-shadow: 0 1rem 2.8rem #050b1655;
+      }
+      .command-desk h2 { margin: 0; font-size: 1.15rem; }
+      .command-desk p { margin: .35rem 0 1rem; color: #b6cbd9; font-size: .95rem; }
+      .command-desk .modes, .command-desk .line { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+      .command-desk button { cursor: pointer; padding: .6rem .85rem; min-height: 42px; color: #cbdae5; background: #162638; font: 600 .93rem "Space Grotesk", sans-serif; border: 1px solid #31475a; border-radius: .5rem; }
+      .command-desk button[aria-pressed=true] { color: #a1fadd; background: #133836; border-color: #6bdab9; }
+      .command-desk .line { margin-block: 1rem .5rem; padding: .5rem .6rem .5rem 1rem; justify-content: space-between; background: #020a11; border-radius: .65rem; }
+      .command-desk code { color: #90f3d5; font: 600 clamp(.93rem, 2vw, 1.16rem) ui-monospace, monospace; }
+      .command-desk code::before { content: "› "; color: #f5b673; }
+      .command-desk small { color: #d9e6ee; font-size: .9rem; }
+      .command-desk .copy { background: #8af1ce; color: #092221; font-weight: 700; }
+      .command-desk button:hover { border-color: #96ffe2; }
+      .badges { justify-content: center; margin-top: 2rem; }
+      .hero { padding-bottom: 4rem; }
+      @media (max-width: 620px) {
+        .command-desk { width: 96%; padding: 1rem; }
+        .command-desk .modes { display: grid; grid-template-columns: 1fr 1fr; }
+        .command-desk .line { padding: .7rem; }
+        .command-desk .copy { flex: 1 0 auto; }
+        .hero { padding-bottom: 2.7rem; }
+      }
     </style>
   </head>
   <body>
@@ -183,13 +208,18 @@
         <a class="support" href="https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00" target="_blank" rel="noopener noreferrer">Support this project</a>
       </section>
 
-      <div class="badges" aria-label="project badges">
-          <img alt="CI" src="https://img.shields.io/github/actions/workflow/status/dmoliveira/my_opencode/ci.yml?branch=main&label=CI" />
-          <img alt="Release" src="https://img.shields.io/github/v/release/dmoliveira/my_opencode?label=latest%20release" />
-          <img alt="License" src="https://img.shields.io/github/license/dmoliveira/my_opencode" />
-          <img alt="Repo size" src="https://img.shields.io/github/repo-size/dmoliveira/my_opencode" />
+      <section class="command-desk" aria-labelledby="desk-title" hidden>
+        <h2 id="desk-title">Find a slash command</h2>
+        <p>For installs with the optional V1 templates enabled. Choose a task to see the command.</p>
+        <div class="modes">
+          <button data-command="/mcp status" data-note="Check which MCP servers are configured." aria-pressed="true">MCP status</button>
+          <button data-command="/plugin status" data-note="See which plugins are enabled." aria-pressed="false">Plugins</button>
+          <button data-command="/digest show" data-note="Read the latest session digest." aria-pressed="false">Last session</button>
+          <button data-command="/memory recall --json" data-note="View recalled notes in JSON format." aria-pressed="false">Memory</button>
         </div>
-
+        <div class="line"><code></code><button class="copy" aria-live="polite">Copy</button></div>
+        <small aria-live="polite"></small>
+      </section>
 
       <section class="grid" aria-label="documentation links">
         <article class="card">
@@ -217,7 +247,34 @@
         </article>
       </section>
 
-      <p class="foot">Generated and published by the docs automation workflow on pushes to <code>main</code>.</p>
+      <div class="badges" aria-label="project badges">
+        <img alt="CI" src="https://img.shields.io/github/actions/workflow/status/dmoliveira/my_opencode/ci.yml?branch=main&label=CI" />
+        <img alt="Release" src="https://img.shields.io/github/v/release/dmoliveira/my_opencode?label=latest%20release" />
+        <img alt="License" src="https://img.shields.io/github/license/dmoliveira/my_opencode" />
+        <img alt="Repo size" src="https://img.shields.io/github/repo-size/dmoliveira/my_opencode" />
+      </div>
     </main>
+    <script type="module">
+      const desk = document.querySelector('.command-desk');
+      const choices = desk.querySelectorAll('[data-command]');
+      const line = desk.querySelector('code');
+      const copy = desk.querySelector('.copy');
+      function select(choice) {
+        choices.forEach(button => button.setAttribute('aria-pressed', String(button === choice)));
+        line.textContent = choice.dataset.command;
+        desk.querySelector('small').textContent = choice.dataset.note;
+        copy.textContent = 'Copy';
+      }
+      choices.forEach(button => button.onclick = () => select(button));
+      copy.onclick = async () => {
+        const value = line.textContent;
+        try {
+          await navigator.clipboard.writeText(value);
+          if (line.textContent === value) copy.textContent = 'Copied';
+        } catch { copy.textContent = 'Select text to copy'; }
+      };
+      select(choices[0]);
+      desk.hidden = false;
+    </script>
   </body>
 </html>
