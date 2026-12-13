@@ -15,6 +15,7 @@ make integration-check SHARED_TOOLS="$shared"
 python3 tests/benchmark_lean_flow.py --shared "$shared" --model 'openai/gpt-6.3-astra#low' \
     --case review --case checks --case traceback --case outline --case definition --case related --case callers --case skills --case parallel > flow.json
 python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --compact --input flow.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input flow.json
 ```
 
 Review compares a sequential staged preview with the new helper on two
@@ -24,7 +25,8 @@ block replayed from that same log. `callers` compares two reference lists
 and a file outline with a batch of caller lookups. Substitute `--case together`
 for `--case callers` to use `--together` on the same question. These are two
 presentations of one task, not independent accuracy samples. Skills uses seven
-unrelated synthetic descriptions. These tasks measure model consumption of
+unrelated synthetic descriptions. `--case cache` compares the compact JSON
+and brief text verdicts for the same strict cache regression. These tasks measure model consumption of
 one evidence file; local preparation is outside the model timer. The
 evidence and `related` pairs reuse the same project and home paths,
 rebuilding the private home for each arm. `related` compares three individual `show`
@@ -534,6 +536,44 @@ This omitted the automatic session key in the fixture; an explicit
 `body.prompt_cache_key` still took precedence. Keep the default for separate
 accounting. Compare first-step reads in new sessions on the same model before
 adopting the override. The fixture didn't test ChatGPT sign-in or remote hits.
+
+### Cache triage
+
+`make context CACHE=1` needs one text-free usage read. On each non-shrinking
+follow-up, let `P` be the previous prompt size, `C` the current prompt
+size and `R` the current cache read. The prior-size gap is `max(P - R, 0)`.
+The remaining uncached input, `C - R - gap`, is uncached growth. Neither
+term attributes a cause. In particular, `R` may be larger than `P`.
+
+In an 85-step OpenCode 2.5.1 sample all 84 follow-ups reported reads:
+91,822 uncached tokens split into 91,788 growth and a 34-token gap.
+Five alternating live CLI measurements after warm-up gave median output
+of 957 → 201 bytes and 129.3 → 91.8 ms for the full report versus the
+cache view. The full report also checks configuration and integrations.
+
+Replaying the 12 two-turn sessions from the `callers`, `together` and
+`traceback` pairs reconciled every follow-up total. The two zero-read
+follow-ups each had a 1,261-token prior prompt. Their matched baselines
+read 1,152 tokens, leaving a 109-token gap. Thus the **measured change**
+was 1,152 fewer reads, not 1,261. Use the evaluator for comparisons:
+
+```sh
+python3 tests/benchmark_lean_flow.py --case cache --model 'openai/gpt-6.3-astra#low' > cache.json
+python3 "$shared/scripts/evaluate_efficiency.py" --brief --strict-tasks --zero-cost-unknown --input cache.json
+```
+
+Across 23 archived files the shared `--brief` view kept all 92 verdicts
+under four pricing and strictness combinations. For strict comparisons
+with unknown zero prices, output fell from 26,093 to 6,585 bytes in total.
+The `cache` fixture asks for the verdict, three follow-up deltas and the
+largest individual uncached increase from the `together` comparison.
+Two pairs in opposite orders answered exactly in all four runs, one read
+and two turns each. Evidence fell from 1,392 to 354 bytes. Follow-up
+prompts fell by 236 tokens in **each** pair. Uncached input fell from
+4,754 to 3,130 overall, including 1,152 extra cache reads in the first
+pair only. Elapsed time increased from 10.035 to 10.540 s, so strict
+evaluation flagged latency. These samples support a smaller diagnostic
+view, not a claim of faster model responses.
 
 ## Long sessions
 

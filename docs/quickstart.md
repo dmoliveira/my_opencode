@@ -153,7 +153,7 @@ uses one text-free V2 usage request. It reports the measured window,
 compaction headroom, cache share and largest context categories without
 loading the profile, skill catalog or plugin list.
 
-For cache triage use `make context CACHE=1` (`scripts/lean_context.py --cache`).
+For cache triage use `make context CACHE=1` or `python3 scripts/lean_context.py --cache`.
 This also makes one text-free read. It includes short follow-ups and
 counts a reported zero read even when the session has no hits. For each
 comparable pair, it splits input excluding cache reads (including writes)
