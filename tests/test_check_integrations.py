@@ -49,9 +49,11 @@ class IntegrationChecks(unittest.TestCase):
         self.assertIn("evaluate_efficiency.py --strict-tasks", output)
         self.assertIn("evaluate_efficiency.py --brief", output)
         self.assertIn("slash_command_audit.py --profile", output)
-        self.assertIn("agent_bash.py --view", output)
+        self.assertIn("agent_bash.py --view ci", output)
         self.assertIn("agent_bash.py --from-log", output)
         self.assertIn("agent_bash.py --failure", output)
+        self.assertIn("agent_bash.py --match-file", output)
+        self.assertIn("agent_bash.py --match-start", output)
         self.assertIn("check_lanes.py --verify", output)
         self.assertEqual(self.preflight(self.root)[0], 1)
 
@@ -68,11 +70,19 @@ class IntegrationChecks(unittest.TestCase):
         audit = scripts / "slash_command_audit.py"
         audit.write_text('parser.add_argument("--profile")\nparser.add_argument("--json")\n')
         (scripts / "output_views.py").touch()
-        (scripts / "agent_bash.py").write_text(
-            'p.add_argument("--view")\np.add_argument("--since-log")\np.add_argument("--from-log")\n'
+        runner = scripts / "agent_bash.py"
+        runner.write_text(
+            'p.add_argument("--view", choices=["matches", "checks"], help="ci")\n'
+            'p.add_argument("--since-log")\np.add_argument("--from-log")\n'
             'p.add_argument("--failure")\n'
+            'p.add_argument("--match-file")\np.add_argument("--match-start")\n'
         )
         (scripts / "check_lanes.py").write_text('p.add_argument("--lane")\np.add_argument("--verify")\n')
+        code, output = self.preflight(tools)
+        self.assertEqual(code, 1)
+        self.assertIn("agent_bash.py --view ci", output)
+        self.assertNotIn("agent_bash.py --view matches", output)
+        runner.write_text(runner.read_text().replace('["matches"', '["ci", "matches"'))
         self.assertEqual(self.preflight(tools)[0], 0)
         self.assertFalse(marker.exists())
         (self.root / "AGENTS.md").unlink()

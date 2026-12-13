@@ -26,7 +26,7 @@ def check_shared(root: Path) -> Path:
 
 
 def declared_options(script: Path) -> set[str]:
-    """Read literal argparse flags without importing or running the checkout."""
+    """Read literal argparse flags and choices without running the checkout."""
     import ast
 
     try:
@@ -36,14 +36,18 @@ def declared_options(script: Path) -> set[str]:
     except (OSError, SyntaxError, UnicodeError, RecursionError):
         # A parse error can include an entire line of private source.
         return set()
-    return {
-        arg.value
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "add_argument"
-        for arg in node.args
-        if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
-    }
+    options = set()
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "add_argument"):
+            continue
+        flags = [a.value for a in node.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+        options.update(flags)
+        for keyword in node.keywords:
+            if keyword.arg == "choices" and isinstance(keyword.value, (ast.List, ast.Tuple, ast.Set)):
+                options.update(f"{flag} {item.value}" for flag in flags for item in keyword.value.elts
+                               if isinstance(item, ast.Constant) and isinstance(item.value, str))
+    return options
 
 
 def report_gaps(shared: Path) -> list[str]:
@@ -51,7 +55,8 @@ def report_gaps(shared: Path) -> list[str]:
     for name, options in (
         ("evaluate_efficiency.py", ("--input", "--zero-cost-unknown", "--compact", "--brief", "--strict-tasks")),
         ("slash_command_audit.py", ("--profile", "--json")),
-        ("agent_bash.py", ("--view", "--from-log", "--since-log", "--failure")),
+        ("agent_bash.py", ("--view ci", "--view matches", "--view checks", "--from-log", "--since-log",
+                           "--failure", "--match-file", "--match-start")),
         ("check_lanes.py", ("--lane", "--verify")),
     ):
         declared = declared_options(shared / "scripts" / name)
