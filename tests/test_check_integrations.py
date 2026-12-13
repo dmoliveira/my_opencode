@@ -46,6 +46,7 @@ class IntegrationChecks(unittest.TestCase):
         code, output = self.preflight()
         self.assertEqual(code, 0)
         self.assertIn("evaluate_efficiency.py --zero-cost-unknown", output)
+        self.assertIn("evaluate_efficiency.py --strict-tasks", output)
         self.assertIn("slash_command_audit.py --profile", output)
         self.assertIn("agent_bash.py --view", output)
         self.assertIn("check_lanes.py --verify", output)
@@ -59,6 +60,7 @@ class IntegrationChecks(unittest.TestCase):
         (scripts / "evaluate_efficiency.py").write_text(
             f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
             'parser.add_argument("-i", "--input")\nparser.add_argument("--zero-cost-unknown")\n'
+            'parser.add_argument("--compact")\nparser.add_argument("--strict-tasks")\n'
         )
         audit = scripts / "slash_command_audit.py"
         audit.write_text('parser.add_argument("--profile")\nparser.add_argument("--json")\n')

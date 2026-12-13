@@ -14,7 +14,7 @@ shared=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(s
 make integration-check SHARED_TOOLS="$shared"
 python3 tests/benchmark_lean_flow.py --shared "$shared" --model 'openai/gpt-6.3-astra#low' \
   --case review --case checks --case outline --case skills --case parallel > flow.json
-python3 "$shared/scripts/evaluate_efficiency.py" --zero-cost-unknown --input flow.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --compact --input flow.json
 ```
 
 Review compares a sequential staged preview with the new helper on two
@@ -31,6 +31,10 @@ The parallel fixture uses the same model in every role to isolate overhead.
 Prefer a new default only with no lost cases or unexplained extra turns
 and at least 15% less uncached input or 20% faster completion. Compare
 individual tasks, not just aggregate savings.
+`--strict-tasks` fails on task-level increases in tokens, uncached input,
+time or tool calls even when other tasks compensate. Drop `--compact` to
+find the affected IDs in the saved results. Inspect timing and cache
+variance before drawing conclusions.
 
 ### Local evidence (OpenCode 2.5.1, macOS, 2026-12-13)
 
@@ -48,7 +52,11 @@ were unavailable. Each row is a small fixture, not an average across projects.
 The first three together used 11,565 → 7,880 total tokens, with six
 turns on either side. Elapsed time increased 0.339 s. Including parallel
 work, the evaluator flagged five extra turns, three extra calls, 4,419 more
-tokens and 5.393 s more elapsed. Keep direct work as the default. The
+tokens and 5.393 s more elapsed. Replaying that saved report with
+`--strict-tasks` also flagged **3,433 more uncached input tokens** on
+`parallel`, hidden by a **1,291-token reduction** across all four tasks.
+The separate two-trial `skills` report passed the strict check even though
+the cache hit rate fell in one trial. Keep direct work as the default. The
 parallel flow is for explicitly requested independent work, not tiny edits.
 
 With `7f53c4b1` as the tip, replaying the last 50 first-parent commit
