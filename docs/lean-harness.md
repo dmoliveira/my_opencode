@@ -274,6 +274,15 @@ was already served from cache. `make context` shows how much room remains,
 the compaction count, and the largest context categories without reading
 the session transcript.
 
+For a pressure check alone, `make context BRIEF=1` used one service
+request instead of six. In five local runs of each mode on one active
+OpenCode 2.5.1 session, median stdout was 316 vs 1,019 bytes and median
+wall time was 94.9 vs 119.3 ms (`python3.12 -B scripts/lean_context.py`
+with and without `--brief`). In that snapshot the last eight steps grew
+the prompt by 10,458 tokens while using 3,982 input tokens excluding
+cache reads. The two numbers answer different questions: how fast the
+window fills, and how much input the provider did not serve from cache.
+
 ## Opt-in Codememory integration
 
 Run `make integration-check` to check links, installed capabilities and

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatchcase
+from itertools import pairwise
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -83,6 +85,80 @@ def cache_diagnostics(usage: dict) -> list[str]:
     return lines
 
 
+def recent_growth(steps: list[dict], measured: int) -> tuple[str, int]:
+    """Measure up to eight adjacent prompt increases ending at the current window."""
+    recent = steps[-9:]
+    growth = peak = non_reads = pairs = 0
+    category = ""
+    complete_cache = True
+    for after, before in pairwise(reversed(recent)):
+        previous, current = before.get("prompt"), after.get("prompt")
+        if (type(previous) is not int or type(current) is not int
+                or current != measured or not 0 < previous <= current):
+            break
+        delta = current - previous
+        if "delta" in after and (type(after["delta"]) is not int or after["delta"] != delta):
+            break
+        measured = previous
+        pairs += 1
+        growth += delta
+        if delta > peak:
+            peak = delta
+            primary = after.get("primary")
+            category = f" ({primary})" if isinstance(primary, str) and primary in BUCKETS else ""
+        read = after.get("cacheRead")
+        if type(read) is int and 0 <= read <= current:
+            non_reads += current - read
+        else:
+            complete_cache = False
+    if not pairs:
+        return "", 0
+    cost = f"; {non_reads:,} uncached input" if complete_cache else ""
+    return (f"Recent {pairs} step{'s' if pairs != 1 else ''}: +{growth:,} prompt tokens; "
+            f"peak +{peak:,}{category}{cost}"), peak
+
+
+def usage_report(usage: dict, *, brief: bool = False) -> tuple[list[str], list[str]]:
+    lines, warnings = [], []
+    window = usage.get("window") or {}
+    # A fresh or just-compacted window can have an estimate before its first measurement.
+    measured, limit = window.get("measured"), window.get("limit")
+    if type(measured) is int and measured > 0 and type(limit) is int and limit > 0:
+        lines.append(f"Context: {measured:,} / {limit:,} tokens (last measured step)")
+        growth, peak = recent_growth(usage.get("steps") or [], measured)
+        trigger = window.get("compactionTrigger")
+        if type(trigger) is int and trigger > 0:
+            room = trigger - measured
+            count = usage.get("compactionCount")
+            history = f"; {count:,} so far" if type(count) is int and count > 0 else ""
+            lines.append(f"Compaction: {max(0, room):,} tokens to trigger ({trigger:,}){history}")
+            if room <= 0:
+                warnings.append("last measured step reached the compaction trigger")
+            elif peak >= room:
+                warnings.append("another step like the recent peak would reach the trigger; narrow reads or /handoff")
+        if growth:
+            lines.append(growth)
+    elif type(usage.get("estimatedTotal")) is int and usage["estimatedTotal"] > 0:
+        lines.append(f"Context: ~{usage['estimatedTotal']:,} tokens (estimate; no measured step)")
+    else:
+        lines.append("Context: unavailable (no measured session)")
+    cache = usage.get("cache") or {}
+    if cache:
+        lines.append(f"Cache read share: last {cache_share(cache.get('last') or {})}, "
+                     f"session {cache_share(cache.get('session') or {})}")
+        if not brief:
+            lines.extend(cache_diagnostics(usage))
+    buckets = sorted(
+        ((b["tokens"], b["id"]) for b in usage.get("buckets", [])
+         if b.get("id") in BUCKETS and type(b.get("tokens")) is int and b["tokens"] > 0),
+        reverse=True,
+    )
+    if buckets:
+        lines.append("Largest context estimates: " + ", ".join(
+            f"{key} {tokens:,}" for tokens, key in buckets[:3]))
+    return lines, warnings
+
+
 def skill_denied(skill_id: str, permissions: list[dict]) -> bool:
     # V2 uses only * and ? wildcards and the last matching rule. "ask"
     # still advertises the skill, so its description counts towards guidance.
@@ -146,35 +222,9 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
                      + (f", +{len(routes) - 8} more" if len(routes) > 8 else ""))
     else:
         lines.append("Subagent defaults: unavailable")
-    # A fresh or just-compacted window can report 0 before the first measured
-    # step even when the service already has a substantial prompt estimate.
-    if type(window.get("measured")) is int and window["measured"] > 0 and window.get("limit"):
-        lines.append(f"Context: {window['measured']:,} / {window['limit']:,} tokens (last measured step)")
-        trigger = window.get("compactionTrigger")
-        if type(trigger) is int and trigger > 0:
-            room = trigger - window["measured"]
-            count = usage.get("compactionCount")
-            history = f"; {count:,} so far" if type(count) is int and count > 0 else ""
-            lines.append(f"Compaction: {max(0, room):,} tokens to trigger ({trigger:,}){history}")
-            if room <= 0:
-                warnings.append("last measured step reached the compaction trigger")
-    elif type(usage.get("estimatedTotal")) is int and usage["estimatedTotal"] > 0:
-        lines.append(f"Context: ~{usage['estimatedTotal']:,} tokens (estimate; no measured step)")
-    else:
-        lines.append("Context: unavailable (no measured session)")
-    cache = usage.get("cache") or {}
-    if cache:
-        lines.append(f"Cache read share: last {cache_share(cache.get('last') or {})}, "
-                     f"session {cache_share(cache.get('session') or {})}")
-        lines.extend(cache_diagnostics(usage))
-    buckets = sorted(
-        ((b["tokens"], b["id"]) for b in usage.get("buckets", [])
-         if b.get("id") in BUCKETS and type(b.get("tokens")) is int and b["tokens"] > 0),
-        reverse=True,
-    )
-    if buckets:
-        lines.append("Largest context estimates: " + ", ".join(
-            f"{key} {tokens:,}" for tokens, key in buckets[:3]))
+    usage_lines, usage_warnings = usage_report(usage)
+    lines.extend(usage_lines)
+    warnings.extend(usage_warnings)
     if system and tools:
         # These estimates overlap the guidance and buckets. They are not an
         # extra charge to add to the API's measured prompt or guidance budget.
@@ -218,12 +268,33 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
     return lines, warnings
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--brief", action="store_true", help="only the current session's usage; one service read")
+    args = parser.parse_args(argv)
+    session = os.getenv("OPENCODE_SESSION_ID", "")
+    usage_path = (f"experimental/session/{quote(session, safe='')}/context/usage?topItems=1&includeText=false"
+                  if re.fullmatch(r"ses_[A-Za-z0-9_-]+", session) else None)
+    if args.brief:
+        if not usage_path:
+            print("Context unavailable: --brief requires an active OPENCODE_SESSION_ID.")
+            return 1
+        try:
+            snapshot = get(usage_path)
+            if not isinstance(snapshot, dict) or not snapshot:
+                raise ValueError
+            lines, warnings = usage_report(snapshot, brief=True)
+        except (TypeError, KeyError, AttributeError, ValueError):
+            print("Context unavailable: check the current session and OpenCode V2 service.")
+            return 1
+        print(*lines, sep="\n")
+        if warnings:
+            print("Warnings: " + "; ".join(warnings))
+        return 0
     query = "?" + urlencode({"location[directory]": str(ROOT)})
     paths = [name + query for name in ("config", "skill", "plugin", "mcp", "agent")]
-    session = os.getenv("OPENCODE_SESSION_ID")
-    if session:
-        paths.append(f"experimental/session/{quote(session, safe='')}/context/usage?topItems=1&includeText=false")
+    if usage_path:
+        paths.append(usage_path)
     with ThreadPoolExecutor(max_workers=len(paths)) as pool:
         config, skills, plugins, mcp, agents, *usage = pool.map(get, paths)
     if not config or not all(isinstance(data, list) for data in (config, skills, plugins, mcp)):

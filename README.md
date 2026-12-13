@@ -59,7 +59,8 @@ base with local `origin/main`, then `main`, then `HEAD`. Set `CHECK_BASE=HEAD`
 for just staged, unstaged and untracked changes. Preview the selection with
 `/check plan` or `python3 scripts/check_changed.py --plan`. CI runs the full suite.
 
-`make context` reports live V2 configuration and available usage measurements.
+`make context BRIEF=1` checks current headroom and recent prompt growth with
+one V2 service read. `make context` also checks configuration and cache reuse.
 `make integration-check` checks shared links and `oc`. `make benchmark` compares
 workflows on a temporary database. All three run without a model request.
 

@@ -36,8 +36,8 @@ lean-v2-config: ## Print the native V2 profile as JSON without expanding environ
 integration-check: ## Check optional Codememory and shared links without opening stores
 	@$(PYTHON) -B scripts/check_integrations.py
 
-context: ## Inspect V2 guidance, session usage and drift without model calls
-	@$(PYTHON) -B scripts/lean_context.py
+context: ## Inspect V2 guidance, usage and drift (BRIEF=1 for one session read)
+	@$(PYTHON) -B scripts/lean_context.py $(if $(filter 1,$(BRIEF)),--brief)
 
 .PHONY: code-context
 code-context: ## Inspect code, e.g. make code-context MODE=symbol QUERY=changed_files

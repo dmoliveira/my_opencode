@@ -111,6 +111,20 @@ This prioritizes exceptions, source locations and errors over warnings.
 Its status describes rendering only. Add `--since-log PATH` to compare
 two saved results. See the shared execution contract for JSON and Git views.
 
+### Context pressure and cache reuse
+
+Inside an active session, `make context BRIEF=1` or `python3 scripts/lean_context.py --brief`
+uses one text-free V2 usage request. It reports the measured window,
+compaction headroom, cache share and largest context categories without
+loading the profile, skill catalog or plugin list.
+
+Both views compare up to eight consecutive steps ending at the last
+measurement. The recent line distinguishes prompt growth from input
+excluding cache reads. It stops at a reset, missing measurement or
+inconsistent delta. The peak category comes from V2 when recognized.
+If another increase that large would hit the trigger, consider a narrower
+read or `/handoff`. This is a comparison, not a prediction of turns left.
+
 Use `make context` to see the measured model and variant, live subagent
 defaults, and compare commands, reviewer permissions and installed helper
 against this checkout. It uses the current
