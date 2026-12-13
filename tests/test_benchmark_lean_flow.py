@@ -1,5 +1,6 @@
 """Exercise evidence generation and grading without contacting a provider."""
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -10,6 +11,32 @@ import benchmark_lean_flow as flow
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def test_resolve_hides_paths_and_grades_the_dependent_lookup_in_order(self):
+        visits = []
+
+        def simulate(task, project, home, model, prompt):
+            permissions = json.loads((home / ".config/opencode/opencode.json").read_text())["permissions"]
+            group = [rule["resource"] for rule in permissions if rule["action"] == "shell"]
+            self.assertNotIn("policy.py", prompt)
+            self.assertNotIn("caller.py", prompt)
+            visits.append(len(group))
+            if len(group) == 2:
+                self.assertIn(" symbol ", group[0])
+                self.assertIn(" show ", group[1])
+                if len(visits) == 1:
+                    group.reverse()
+            else:
+                self.assertIn(" resolve ", group[0])
+            calls = [{"tool": "shell", "state": {"status": "completed", "input": {"command": cmd}}}
+                     for cmd in group]
+            return {"task_id": task}, "12 -1 -1 60", calls
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["resolve"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual(visits, [2, 1, 1, 2])
+        self.assertEqual([r["passed"] for r in report["baseline"]], [False, True])
+        self.assertTrue(all(r["passed"] for r in report["candidate"]))
+
     def test_symbol_grading_requires_every_permitted_command_once_even_with_the_right_answer(self):
         attempts = []
 

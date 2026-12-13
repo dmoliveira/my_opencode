@@ -281,6 +281,60 @@ class CodeContextTest(unittest.TestCase):
         self.assertIn("First.parse", self.run_cli("show", "logic.py", "parse", "--line", "3"))
         self.run_cli("show", "logic.py", "Second.parse", "--line", "9", success=False)
 
+    def test_resolve_matches_show_across_files_and_preserves_the_shared_budget(self):
+        (self.root / "steps.py").write_bytes(
+            b"raise RuntimeError('never execute')\r\n"
+            b"@cache\r\ndef first():\r\n    def nested(): return 1\r\n    return nested()\r\n"
+            b"def outside(): pass\r\n"
+        )
+        names = ["first", "Parser.parse_item", "parse_item"]
+        known = ["steps.py", "first", "--also", "parser.py", "Parser.parse_item"]
+        for options in [[], ["--limit", "2"], ["--max-bytes", "256"]]:
+            result = self.run_cli("resolve", *names, *options)
+            self.assertEqual(result, self.run_cli("show", *known, *options))
+            self.assertTrue(result.startswith("steps.py:2-5 first\n2: @cache\n"))
+            self.assertIn("parser.py:2-3 Parser.parse_item", result)
+            self.assertNotIn("outside", result)
+        self.assertEqual(self.run_cli("resolve", "first.nested"),
+                         "steps.py:4-4 first.nested\n4:     def nested(): return 1\n")
+
+    def test_resolve_continuation_never_selects_another_definition_or_outside_line(self):
+        self.assertIn("[more: --line 3]", self.run_cli("resolve", "parse_item", "--limit", "1"))
+        self.assertEqual(self.run_cli("resolve", "parse_item", "--line", "3"),
+                         "parser.py:2-3 Parser.parse_item\n3:         return value\n")
+        for line in ("1", "4"):
+            self.assertEqual(self.run_cli("resolve", "parse_item", "--line", line, success=False), "")
+        module = self.root / "other"
+        module.mkdir()
+        (module / "alt.py").write_text("def parse_item(): return 4\n")
+        self.assertEqual(self.run_cli("resolve", "parse_item", "--line", "3", success=False), "")
+        self.assertIn("return 4", self.run_cli("resolve", "parse_item", "--scope", "other"))
+        self.assertIn("return value", self.run_cli("resolve", "Parser.parse_item"))
+
+    def test_resolve_rejects_incomplete_scans_and_invalid_batches_before_printing(self):
+        (self.root / "secrets.py").write_text("def parse_item(): pass\n")
+        (self.root / ".gitignore").write_text("ignored.py\n")
+        (self.root / "ignored.py").write_text("def parse_item(): pass\n")
+        self.assertIn("return value", self.run_cli("resolve", "parse_item"))
+        for extra in [("missing",), ("foo..bar",), ("--scope", ".."), ("Parser", "--line", "2"),
+                      ("Parser", "--limit", "1"), ("Parser", "--max-bytes", "255"), ("Parser",) * 8]:
+            with self.subTest(extra=extra):
+                self.assertEqual(self.run_cli("resolve", "parse_item", *extra, success=False), "")
+        last = self.root / "z.py"
+        for data in [b"def parse_item(", b"\0", b"\xff", b" " * (1024 * 1024 + 1)]:
+            last.write_bytes(data)
+            self.assertEqual(self.run_cli("resolve", "parse_item", success=False), "")
+        last.unlink()
+        last.symlink_to("parser.py")
+        self.assertEqual(self.run_cli("resolve", "parse_item", success=False), "")
+        self.assertIn("return value", self.run_cli("resolve", "parse_item", "--scope", "parser.py"))
+
+    def test_resolve_accounts_for_python_identifier_normalization_before_declaring_a_name_unique(self):
+        (self.root / "alt.py").write_text("def ｐarse_item(): return 1\n")
+        for name in ("parse_item", "ｐarse_item"):
+            self.assertEqual(self.run_cli("resolve", name, success=False), "")
+            self.assertIn("return 1", self.run_cli("resolve", name, "--scope", "alt.py"))
+
     def test_show_can_continue_after_a_long_unicode_line_without_leaving_the_body(self):
         (self.root / "wide.py").write_text(
             "def wide():\n    value = '" + "🍒" * 2000 + "'\n    return value\noutside = 99\n"

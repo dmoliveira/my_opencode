@@ -14,7 +14,7 @@ from pathlib import Path
 
 from benchmark_lean_v2 import ROOT, measure, order_options, orders, record_pair, render
 
-CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "callers", "together",
+CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
          "cache", "ci", "matches", "symbols", "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "ci", "matches", "sections"}
 SOURCE = {
@@ -330,7 +330,7 @@ def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str
     return result
 
 
-def related_commands(project: Path) -> tuple[dict, str, str]:
+def related_commands(project: Path, *, discover: bool = False) -> tuple[dict, str, str]:
     (project / "policy.py").write_text(
         "def retryable(code):\n    return code in {429, 503}\n\n"
         "def delay(attempt):\n    return min(60, 3 * 2 ** attempt)\n"
@@ -341,14 +341,26 @@ def related_commands(project: Path) -> tuple[dict, str, str]:
         "    seconds = delay(attempt)\n"
         "    return seconds if retryable(code) and seconds <= remaining else -1\n"
     )
-    show = "python3 -B scripts/code_context.py show "
-    commands = {
-        "baseline": (show + "policy.py retryable", show + "policy.py delay", show + "caller.py next_wait"),
-        "candidate": (show + "policy.py retryable delay --also caller.py next_wait",),
-    }
-    outputs = [b"".join(run(project, sys.executable, *cmd.split()[1:]) for cmd in group)
-               for group in commands.values()]
-    if not outputs[0] or outputs[0] != outputs[1]:
+    cli = "python3 -B scripts/code_context.py "
+    show = cli + "show "
+    batch = show + "policy.py retryable delay --also caller.py next_wait"
+    if discover:
+        commands = {
+            "baseline": (cli + "symbol retryable delay next_wait --definitions", batch),
+            "candidate": (cli + "resolve retryable delay next_wait",),
+        }
+    else:
+        commands = {
+            "baseline": (show + "policy.py retryable", show + "policy.py delay", show + "caller.py next_wait"),
+            "candidate": (batch,),
+        }
+    baseline = [run(project, sys.executable, *cmd.split()[1:]) for cmd in commands["baseline"]]
+    candidate = run(project, sys.executable, *commands["candidate"][0].split()[1:])
+    if discover:
+        rows = baseline.pop(0).splitlines()
+        if [line.split()[0] for line in rows[:-1]] != [b"policy.py:1", b"policy.py:4", b"caller.py:3"]:
+            raise RuntimeError("discovery failed to locate all three functions")
+    if not candidate or b"".join(baseline) != candidate:
         raise RuntimeError("related lookups returned different evidence")
     question = ("From the code, what does next_wait return for (429,2,12), (503,5,59), (500,0,60), "
                 "and (503,6,60)? Reply with just the four integers in order separated by spaces.")
@@ -408,20 +420,32 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
     git(project, "init", "-q", "-b", "main")
     for name in ("code_context.py", "lean_review.py", "symbol_patterns.py"):
         shutil.copyfile(ROOT / "scripts" / name, scripts / name)
-    commands, question, expected = (symbol_commands if case == "symbols" else related_commands)(project)
+    if case == "symbols":
+        commands, question, expected = symbol_commands(project)
+    else:
+        commands, question, expected = related_commands(project, discover=case == "resolve")
     result = {}
     for arm in order:
         group = commands[arm]
         directory = home(root, "home", [], commands=group)
         (directory / "bin").mkdir()
         (directory / "bin/python3").symlink_to(sys.executable)
-        prompt = ("Use only the following shell commands, each once, separately, without chaining:\n"
-                  + "\n".join(group) + "\n" + question)
+        discover = case == "resolve" and arm == "baseline"
+        if discover:
+            # The second call depends on the first result. Only the allowlist knows the paths.
+            template = group[1].replace("policy.py", "FILE1").replace("caller.py", "FILE2")
+            prompt = ("Use only these two shell commands, each once, separately, in order:\n" + group[0]
+                      + "\n" + template + "\nReplace FILE1 and FILE2 with the paths from the first result.\n"
+                      + question)
+        else:
+            prompt = ("Use only the following shell commands, each once, separately, without chaining:\n"
+                      + "\n".join(group) + "\n" + question)
         row, answer, calls = measure(case, project, directory, model, prompt)
         shutil.rmtree(directory)
         states = [call["state"] for call in calls]
+        used = [s["input"].get("command", "") for s in states]
         row["passed"] = (all(call["tool"] == "shell" for call in calls)
-                         and sorted(s["input"].get("command", "") for s in states) == sorted(group)
+                         and (used == list(group) if discover else sorted(used) == sorted(group))
                          and all(s["status"] == "completed" for s in states)
                          and answer.split() == expected.split())
         result[arm] = row
@@ -497,7 +521,7 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             # Reuse the same evidence in both directions. Even a local test
             # log can differ between runs (timings, temp paths, Git IDs).
             evidence = None
-            if case not in {"parallel", "related", "symbols"}:
+            if case not in {"parallel", "related", "symbols", "resolve"}:
                 fixture = root / "fixture"
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)

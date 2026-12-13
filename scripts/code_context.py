@@ -8,6 +8,7 @@ import re
 import stat
 import subprocess
 import sys
+import unicodedata
 from itertools import chain, zip_longest
 from pathlib import Path
 from typing import NamedTuple
@@ -17,6 +18,7 @@ from symbol_patterns import JS_SUFFIXES, symbol_patterns
 
 FILE_LIMIT = 1024 * 1024
 SCAN_LIMIT = 16 * FILE_LIMIT
+FILE_COUNT = 1200
 MARKDOWN = {".md", ".markdown"}
 DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
@@ -247,7 +249,7 @@ def text_hits(path: Path, text: str, mode: str, keys: tuple[str, ...], word: re.
                     yield Hit(number, "text", key=key)
 
 
-def sources(targets: list[Path], scope: Path | None = None) -> list[Path]:
+def sources(targets: list[Path], scope: Path | None = None, *, python_only: bool = False) -> list[Path]:
     # Stay inside the caller's Git subtree and ignore worktree-external inputs.
     if scope is not None and (scope.is_absolute() or ".." in scope.parts):
         raise ValueError("expected a relative scope")
@@ -260,6 +262,8 @@ def sources(targets: list[Path], scope: Path | None = None) -> list[Path]:
     suffix = targets[0].suffix if targets and scope is not None else None
     candidates = set()
     for name in names("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *specs):
+        if python_only and not name.endswith(".py"):
+            continue
         path = Path(name)
         if suffix and path.suffix != suffix and not (path.suffix in JS_SUFFIXES and suffix in JS_SUFFIXES):
             continue
@@ -372,6 +376,28 @@ def sections(rows: list[str], titles: list[str], line: int | None) -> dict[str, 
     return matches
 
 
+def python_spans(tree: ast.Module, symbols: list[str], line: int | None):
+    matches = {symbol: [] for symbol in symbols}
+    for node, name in statements(tree):
+        if not isinstance(node, DEFINITIONS) or (node.name not in matches and name not in matches):
+            continue
+        first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+        if line is None or first <= line <= node.end_lineno:
+            for symbol in {node.name, name} & matches.keys():
+                matches[symbol].append((first, node.end_lineno, name))
+    return matches
+
+
+def excerpt(path: Path, rows: list[str], span: tuple[int, int, str], line: int | None, limit: int) -> Definition:
+    first, last, name = span
+    start = first if line is None else line
+    if not first <= start <= last:
+        raise ValueError("--line must be inside the selected definition")
+    header = f"{ascii(str(path))[1:-1]}:{first}-{last} {name}"
+    body = [f"{n}: {rows[n - 1]}\n".encode() for n in range(start, min(start + limit, last + 1))]
+    return Definition(header, start, last, body)
+
+
 def definitions(path: Path, symbols: list[str], line: int | None, limit: int, budget: int) -> dict[str, Definition]:
     """Parse a file once. Keep only requested ranges, including decorators."""
     try:
@@ -384,18 +410,7 @@ def definitions(path: Path, symbols: list[str], line: int | None, limit: int, bu
         raise ValueError("target unavailable, oversized or invalid") from None
 
     rows = text.split("\n")
-    if tree is None:
-        matches = sections(rows, symbols, line)
-    else:
-        matches = {symbol: [] for symbol in symbols}
-        for node, name in statements(tree):
-            if not isinstance(node, DEFINITIONS) or (node.name not in matches and name not in matches):
-                continue
-            first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
-            if line is None or first <= line <= node.end_lineno:
-                for symbol in {node.name, name} & matches.keys():
-                    matches[symbol].append((first, node.end_lineno, name))
-
+    matches = sections(rows, symbols, line) if tree is None else python_spans(tree, symbols, line)
     result = {}
     for symbol, spans in matches.items():
         if not spans:
@@ -406,11 +421,7 @@ def definitions(path: Path, symbols: list[str], line: int | None, limit: int, bu
             hint = "a qualified name or " if tree is not None else ""
             message = f"ambiguous; use {hint}--line N: {options}"
             raise ValueError(bounded(message, budget - 1).decode())
-        first, last, name = spans[0]
-        start = line or first
-        header = f"{ascii(str(path))[1:-1]}:{first}-{last} {name}"
-        body = [f"{n}: {rows[n - 1]}\n".encode() for n in range(start, min(start + limit, last + 1))]
-        result[symbol] = Definition(header, start, last, body)
+        result[symbol] = excerpt(path, rows, spans[0], line, limit)
     return result
 
 
@@ -436,12 +447,12 @@ def show(requests: list[tuple[Path, str]], line: int | None, limit: int, budget:
             raise ValueError("expected a Python name such as Parser.parse or a Markdown heading title")
         grouped.setdefault(path, []).append(symbol)
     files = {p: definitions(p, grouped[p], line, limit, budget) for p in sources(list(grouped))}
+    return render_definitions([files[path][symbol] for path, symbol in requests], limit, budget)
+
+
+def render_definitions(results: list[Definition], limit: int, budget: int) -> bytes:
     # A short name and its qualified form may identify the very same definition.
-    selected = {}
-    for path, symbol in requests:
-        item = files[path][symbol]
-        selected[item.header] = item
-    items = list(selected.values())
+    items = list({item.header: item for item in results}.values())
     if limit < len(items) or budget < 128 * len(items):
         raise ValueError("allow at least one line and 128 bytes per distinct definition")
     counts = shares([len(item.rows) for item in items], limit)
@@ -449,6 +460,55 @@ def show(requests: list[tuple[Path, str]], line: int | None, limit: int, budget:
     budgets = shares(sizes, budget)
     return b"".join(item.render(count, portion)
                     for item, count, portion in zip(items, counts, budgets, strict=True))
+
+
+def resolve(symbols: list[str], scope: Path, line: int | None, limit: int, budget: int) -> bytes:
+    """Find unique Python definitions and capture their bodies from the scan itself."""
+    if not 1 <= len(symbols) <= 8 or (line is not None and len(symbols) != 1):
+        raise ValueError("use 1–8 Python names; --line requires exactly one")
+    if not all(part.isidentifier() for symbol in symbols for part in symbol.split(".")):
+        raise ValueError("expected a Python name such as Parser.parse")
+    symbols = list(dict.fromkeys(unicodedata.normalize("NFKC", key) for key in symbols))
+    leaves = {key.rsplit(".", 1)[-1] for key in symbols}
+    found: dict[str, Definition] = {}
+    paths = sources([], scope, python_only=True)
+    if len(paths) > FILE_COUNT:
+        raise ValueError("incomplete Python scan: narrow --scope")
+    remaining = SCAN_LIMIT
+    for path in paths:
+        try:
+            data = source(path)
+            remaining -= len(data)
+            if remaining < 0 or len(data) > FILE_LIMIT or b"\0" in data:
+                raise ValueError
+            text = data.decode("utf-8")
+            # Python normalizes identifiers. The prefilter must not conceal a
+            # second definition written with a compatibility character.
+            if not any(k in text for k in leaves):
+                if text.isascii():
+                    continue
+                normalized = unicodedata.normalize("NFKC", text)
+                if not any(k in normalized for k in leaves):
+                    continue
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+            matches = python_spans(ast.parse(text), symbols, None)
+        except (OSError, ValueError, SyntaxError, RecursionError):
+            message = f"incomplete Python scan at {str(path)!a}; narrow --scope or use show"
+            raise ValueError(bounded(message, budget - 1).decode()) from None
+        rows = None
+        for key, spans in matches.items():
+            for span in sorted(spans):
+                if key in found:
+                    message = (f"ambiguous {key}: {found[key].header}, {ascii(str(path))[1:-1]}:{span[0]} {span[2]}; "
+                               "qualify the name, narrow --scope or use show")
+                    raise ValueError(bounded(message, budget - 1).decode())
+                if rows is None:
+                    rows = text.split("\n")
+                found[key] = excerpt(path, rows, span, line, limit)
+    for key in symbols:
+        if key not in found:
+            raise ValueError(bounded(f"no matching Python definition: {key}", budget - 1).decode())
+    return render_definitions([found[key] for key in symbols], limit, budget)
 
 
 def file_hits(path: Path, text: str, mode: str, target: Path | None, keys: tuple[str, ...],
@@ -493,11 +553,9 @@ def scan(mode: str, query: str, scope: Path, limit: int,
     groups = {k: ([], [], []) for k in keys}  # definitions, tests, other references
     total = skipped = scanned = 0
     capped = False
-    paths = sources([target] if target else [], scope if mode != "outline" else None)
-    if mode == "callers":
-        paths = [p for p in paths if p.suffix == ".py"]
+    paths = sources([target] if target else [], scope if mode != "outline" else None, python_only=mode == "callers")
     for index, path in enumerate(paths):
-        if index >= 1200 or scanned >= SCAN_LIMIT:
+        if index >= FILE_COUNT or scanned >= SCAN_LIMIT:
             capped = True
             break
         try:
@@ -539,16 +597,16 @@ def scan(mode: str, query: str, scope: Path, limit: int,
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("outline", "symbol", "callers", "impact", "show"))
-    parser.add_argument("query", help="relative source file, or identifier for symbol/callers")
-    parser.add_argument("definition", nargs="*", help="show: Python names or Markdown titles; symbol/callers: more names")
+    parser.add_argument("mode", choices=("outline", "symbol", "callers", "impact", "show", "resolve"))
+    parser.add_argument("query", help="relative file or identifier; resolve: Python name, optionally qualified")
+    parser.add_argument("definition", nargs="*", help="show: names or titles; symbol/callers/resolve: more names")
     parser.add_argument("--together", action="store_true", help="callers: require all names in the same owner")
     parser.add_argument("--definitions", action="store_true", help="symbol: only declarations and Python bindings")
     parser.add_argument("--also", action="append", nargs=2, metavar=("PATH", "NAME"), default=[],
                         help="show: add a Python definition or Markdown section (repeatable)")
-    parser.add_argument("--line", type=int, help="show: start at this absolute line inside the definition")
-    parser.add_argument("--scope", type=Path, default=Path("."), help="limit reference search to a subtree")
-    parser.add_argument("--limit", type=int, help="results (default 25), or total source lines for show (default 100)")
+    parser.add_argument("--line", type=int, help="show/resolve: start at this absolute line inside one definition")
+    parser.add_argument("--scope", type=Path, default=Path("."), help="limit search to a relative directory or file")
+    parser.add_argument("--limit", type=int, help="results (default 25), or source lines for show/resolve (default 100)")
     parser.add_argument("--max-bytes", type=int, default=3200, help="total output budget (default 3200)")
     args = parser.parse_args()
     if args.together and args.mode != "callers":
@@ -558,13 +616,20 @@ def main() -> int:
     if args.mode == "show":
         if not args.definition or args.scope != Path(".") or (args.line is not None and args.line < 1):
             parser.error("use show PATH NAME [NAME ...] [--also PATH NAME] or show PATH NAME --line N")
+    elif args.mode == "resolve":
+        if args.also or (args.line is not None and args.line < 1):
+            parser.error("use resolve NAME [NAME ...] [--scope PATH] or resolve NAME --line N")
     elif args.line is not None or args.also or (args.definition and args.mode not in ("callers", "symbol")):
-        parser.error("use additional names with show, callers or symbol; --also and --line require show")
+        parser.error("additional names require show, resolve, callers or symbol; --line needs show or resolve")
     if args.limit is None:
-        args.limit = 100 if args.mode == "show" else 25
+        args.limit = 100 if args.mode in ("show", "resolve") else 25
     if not 128 <= args.max_bytes <= 12000 or not 1 <= args.limit <= 200:
         parser.error("use 128–12000 bytes and 1–200 results")
     try:
+        if args.mode == "resolve":
+            sys.stdout.buffer.write(resolve([args.query, *args.definition], args.scope, args.line,
+                                            args.limit, args.max_bytes))
+            return 0
         if args.mode == "show":
             requests = [(Path(args.query), symbol) for symbol in args.definition]
             requests.extend((Path(path), symbol) for path, symbol in args.also)
