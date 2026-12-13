@@ -33,6 +33,7 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(main(["--cache"]), 0)
         get.assert_called_once_with("experimental/session/ses_fixture/context/usage?topItems=1&includeText=false")
         text = output.getvalue()
+        self.assertIn("Window uncached: 2,637; first 1,261", text)
         self.assertIn("0/1 follow-ups with reads", text)
         self.assertIn("1,376 = 115 growth + 1,261 prior-size gap", text)
         self.assertIn("gap 1,261 at step 2 (shell)", text)
@@ -58,9 +59,28 @@ class ContextTests(unittest.TestCase):
         self.assertIn("8,500 = 6,500 growth + 2,000 prior-size gap", text)
         self.assertIn("growth 5,500 at step 2 (files); gap 2,000 at step 3", text)
         self.assertNotIn("PRIVATE", text)
-        self.assertIn("no comparable follow-ups", cache_breakdown(steps[:1])[0])
+        self.assertIn("first unavailable", text)
+        self.assertIn("no comparable follow-ups", " ".join(cache_breakdown(steps[:1])))
         self.assertEqual(recent_growth(steps[2:5], 1600), ("", 0))
         self.assertEqual(recent_growth(steps[7:9], 2000), ("", 0))
+
+    def test_cache_window_counts_the_first_step_and_resets_without_charging_them_to_growth(self):
+        steps = [
+            {"primary": "compaction", "prompt": 70471, "cacheRead": 2304},
+            {"prompt": 75679, "cacheRead": 70912},
+            {"prompt": 5000, "cacheRead": 1000, "primary": "compaction"},
+            {"prompt": 5300, "cacheRead": 4920},
+        ]
+        self.assertIn("Window uncached: 68,167; first 68,167 (compaction)", cache_breakdown(steps[:1])[0])
+        text = "\n".join(cache_breakdown(steps))
+        self.assertIn("Window uncached: 77,314; first 68,167 (compaction); unpaired 4,000", text)
+        self.assertIn("5,147 = 5,067 growth + 80 prior-size gap", text)
+        self.assertIn("1 pair excluded", text)
+        del steps[0]["cacheRead"]
+        partial = cache_breakdown(steps)[0]
+        self.assertIn("Known uncached", partial)
+        self.assertIn("9,147; first unavailable", partial)
+        self.assertNotIn("Window uncached", partial)
 
     def test_brief_uses_one_text_free_request_and_warns_on_recent_peak(self):
         usage = {
