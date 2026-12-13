@@ -49,6 +49,40 @@ def cache_share(counts: dict) -> str:
     return f"{fields[1] / sum(fields):.1%}"
 
 
+def cache_diagnostics(usage: dict) -> list[str]:
+    """Separate prompt growth from possible loss of a previously warm prefix."""
+    counts = (usage.get("cache") or {}).get("session") or {}
+    if cache_share(counts) == "unavailable":
+        return []
+    lines = [f"Input excluding cache reads: {counts['input'] + counts['cacheWrite']:,} "
+             f"(includes {counts['cacheWrite']:,} cache writes)"]
+    if not counts["cacheRead"]:
+        return lines + ["No cache reads reported; reuse cannot be diagnosed."]
+    previous = None
+    pairs = drops = shrank = largest = 0
+    for step in usage.get("steps") or []:
+        prompt, read = step.get("prompt"), step.get("cacheRead")
+        if type(prompt) is not int or type(read) is not int or not 0 <= read <= prompt:
+            previous = None
+            continue
+        if previous is not None:
+            # Exclude new input, cold starts and short exchanges. A shorter
+            # prompt may signal a context reset rather than an evicted prefix.
+            overlap = min(previous, prompt)
+            if overlap >= 4096:
+                pairs += 1
+                gap = overlap - read
+                if gap >= 2048 and read * 4 < overlap * 3:
+                    drops += 1
+                    shrank += prompt < previous * 0.8
+                    largest = max(largest, gap)
+        previous = prompt
+    if pairs:
+        lines.append(f"Possible reuse gaps: {drops}/{pairs} recent long step pairs"
+                     + (f" (largest ~{largest:,} tokens; {shrank} after shrink)" if drops else ""))
+    return lines
+
+
 def skill_denied(skill_id: str, permissions: list[dict]) -> bool:
     # V2 uses only * and ? wildcards and the last matching rule. "ask"
     # still advertises the skill, so its description counts towards guidance.
@@ -132,6 +166,7 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
     if cache:
         lines.append(f"Cache read share: last {cache_share(cache.get('last') or {})}, "
                      f"session {cache_share(cache.get('session') or {})}")
+        lines.extend(cache_diagnostics(usage))
     buckets = sorted(
         ((b["tokens"], b["id"]) for b in usage.get("buckets", [])
          if b.get("id") in BUCKETS and type(b.get("tokens")) is int and b["tokens"] > 0),
@@ -163,8 +198,13 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
         if tokens > budget:
             warnings.append("context guidance exceeds budget")
     # The skill API lists registered skills, including ones hidden from the agent.
-    long = [label(skill["id"]) for skill in skills
-            if len(skill["description"]) > 800 and not skill_denied(skill["id"], permissions)]
+    visible = [s for s in skills if s.get("description") and s.get("autoinvoke") is not False
+               and not skill_denied(s["id"], permissions)]
+    long = [label(s["id"]) for s in visible if len(s["description"]) > 800]
+    adk = sum(len(s["description"]) for s in visible if s["id"].startswith("google-agents-cli-"))
+    if adk:
+        lines.append(f"ADK descriptions: {adk:,}/{sum(len(s['description']) for s in visible):,}"
+                     " permitted skill characters (check project opt-in)")
     if long:
         warnings.append("skill description >800 chars: " + ", ".join(long[:5]))
     lines.append(f"Skills: {len(skills)} registered; commands: {len(commands)} custom; "

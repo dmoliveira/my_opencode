@@ -8,6 +8,7 @@
   "permissions": [
     { "action": "external_directory", "resource": "*", "effect": "ask" },
     { "action": "external_directory", "resource": "~/Codes/Projects/**", "effect": "allow" },
+    { "action": "skill", "resource": "google-agents-cli-*", "effect": "deny" },
     { "action": "skill", "resource": "orca-cli", "effect": "deny" },
     { "action": "skill", "resource": "orca-computer-use", "effect": "deny" },
     { "action": "skill", "resource": "orchestration", "effect": "deny" }

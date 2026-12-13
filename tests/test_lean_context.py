@@ -3,11 +3,35 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from lean_context import report
+from lean_context import cache_diagnostics, report
 from render_lean_v2 import render
 
 
 class ContextTests(unittest.TestCase):
+    def test_cache_growth_cold_start_shrink_and_missing_counts(self):
+        usage = {"cache": {"session": {"input": 19000, "cacheRead": 8000, "cacheWrite": 25}},
+                 "steps": [{"prompt": p, "cacheRead": r, "label": "PRIVATE"}
+                           for p, r in [(8000, 0), (17000, 8000), (6000, 0), (None, 0), (8000, 0)]]}
+        text = " ".join(cache_diagnostics(usage))
+        self.assertIn("19,025", text)
+        self.assertIn("1/2 recent", text)
+        self.assertIn("1 after shrink", text)
+        self.assertNotIn("PRIVATE", text)
+        usage["cache"]["session"]["cacheRead"] = 0
+        self.assertIn("cannot be diagnosed", " ".join(cache_diagnostics(usage)))
+        del usage["cache"]["session"]["cacheRead"]
+        self.assertEqual(cache_diagnostics(usage), [])
+
+    def test_project_can_restore_adk_without_exposing_skill_contents(self):
+        skills = [{"id": "google-agents-cli-eval", "description": "PRIVATE"}]
+        rules = render()["permissions"]
+        agents = [{"id": "build", "mode": "primary", "permissions": rules}]
+        self.assertNotIn("ADK descriptions", str(report([], skills, [], [], {}, 500, agents)))
+        rules.append({"action": "skill", "resource": "google-agents-cli-*", "effect": "allow"})
+        result = str(report([], skills, [], [], {}, 500, agents))
+        self.assertIn("ADK descriptions: 7/7", result)
+        self.assertNotIn("PRIVATE", result)
+
     def test_budget_counts_loaded_guidance_once_and_excludes_tool_overhead(self):
         instruction = {"source": "core/instructions", "label": "AGENTS.md", "tokens": 140}
         system = [instruction, {"source": "core/skill-guidance", "tokens": 600},

@@ -44,6 +44,12 @@ for each ID you need, for example
 `{ "action": "skill", "resource": "orca-cli", "effect": "allow" }` in the
 project's `permissions` array. Rules match IDs regardless of the skill's source.
 
+The lean profile also scopes Google ADK skills to projects that need them.
+In an ADK project's `opencode.jsonc`, append
+`{ "action": "skill", "resource": "google-agents-cli-*", "effect": "allow" }`
+to `permissions`. A deny rule blocks explicit loads as well as advertisement.
+Keep this selection stable across turns.
+
 The profile uses the built-in agents, one short instruction file and a
 220-line / 12,000-byte tool output limit. Its four shortcuts are opt-in:
 
@@ -83,6 +89,18 @@ imply a zero hit rate. Before the first measured step, including after a
 compaction, the report labels any available estimate and omits headroom.
 `CONTEXT_BUDGET=3200` sets the default guidance threshold; exceeding it returns
 nonzero. Other warnings are informational.
+
+`make context` also reports input excluding cache reads, including writes.
+For adjacent available steps with at least 4,096 prompt tokens each, it
+flags reads below 75% of the **smaller** prompt with a gap of at least
+2,048 tokens. A shrink is a drop in prompt size over 20%. This is a
+diagnostic estimate, not lost billing credit or proof of eviction. The API
+may return only recent steps. Check resets and compaction first, then idle
+time, model switches and changes to instructions, skills and tools. Keep
+variable task data in the user request, after stable instructions. Compare
+uncached input on matched tasks; a growing thread can have a higher hit
+rate and still use more input. Warming makes extra provider calls and
+remains opt-in.
 
 ### Side questions
 
