@@ -144,19 +144,27 @@ def run(command: list[str]) -> int:
     import tempfile
 
     # Keep successes quiet. Retain the first diagnostic and failure summary of large logs.
-    with tempfile.TemporaryFile() as log:
-        status = subprocess.run(
-            command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-            env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
-        ).returncode
-        if status:
+    with tempfile.NamedTemporaryFile(prefix="opencode-check-", suffix=".log", delete=False) as log:
+        keep = False
+        try:
+            status = subprocess.run(
+                command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
+            ).returncode
+            if not status:
+                return status
             size = log.tell()
             log.seek(0)
             if size > 11000:
-                print(log.read(2000).decode(errors="replace"), "\n… rerun the command above for the full log …")
+                keep = True
+                print(f"Partial failure; full log: {log.name}")
+                print(log.read(2000).decode(errors="replace"), "\n…")
                 log.seek(-9000, os.SEEK_END)
             print(log.read().decode(errors="replace"), end="")
-        return status
+            return status
+        finally:
+            if not keep:
+                Path(log.name).unlink(missing_ok=True)
 
 
 def main() -> int:

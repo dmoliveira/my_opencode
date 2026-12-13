@@ -370,6 +370,24 @@
   },
   {
     "language": "python",
+    "file": "check_changed.py",
+    "function": "run",
+    "kind": "tempfile.NamedTemporaryFile",
+    "destination": "<missing>",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "check_changed.py",
+    "function": "run",
+    "kind": "path.unlink",
+    "destination": "Path(log.name)",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
     "file": "changes_command.py",
     "function": "command_explain",
     "kind": "path.open",

@@ -16,6 +16,23 @@ import check_changed
 
 
 class ChangedChecksTest(unittest.TestCase):
+    def test_only_clipped_failures_keep_a_private_log(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(tempfile, "tempdir", directory):
+            for status in (0, 3):
+                command = [sys.executable, "-c", f"print('x'*6000+'needle'+'y'*12000);exit({status})"]
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    self.assertEqual(check_changed.run(command), status)
+                logs = list(Path(directory).glob("opencode-check-*.log"))
+                if status:
+                    log, = logs
+                    self.assertIn(str(log), output.getvalue())
+                    self.assertNotIn("needle", output.getvalue())
+                    self.assertIn("needle", log.read_text())
+                    self.assertFalse(log.stat().st_mode & 0o077)
+                else:
+                    self.assertEqual(logs, [])
+
     def test_feature_commit_stage_reversal_and_untracked_test_are_all_seen(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)

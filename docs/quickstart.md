@@ -83,6 +83,25 @@ The profile uses the built-in agents, one short instruction file and a
 - `/check` requests targeted validation in the current session. `/check plan`
   previews the selection. Use `make check-changed` or
   `python3 scripts/check_changed.py --plan` directly without a model.
+  A clipped failure prints a private temporary log path. Search that file
+  for the missing diagnostic instead of repeating the check.
+
+### Filter large command results
+
+With the updated shared checkout, the portable runner supports opt-in
+output views. Resolve it once from the real `AGENTS.md` or set `shared`
+to a specific trusted checkout. Keep the cwd in the working repository.
+
+```sh
+shared=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent)')
+python3 "$shared/scripts/agent_bash.py" --view checks --max-bytes 2400 -- make validate
+python3 "$shared/scripts/agent_bash.py" --view auto -- rg -n --with-filename 'changed_files' scripts tests
+```
+
+Views keep the original local log and exit code. For longer runs a timeout
+returns a PID and log, not a pass. `--view checks --since-log PATH` shows
+diagnostic differences on an intentional rerun. See the shared execution
+contract for JSON and Git views.
 
 Use `make context` to see the measured model and variant, live subagent
 defaults, and compare commands, reviewer permissions and installed helper
