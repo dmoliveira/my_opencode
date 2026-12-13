@@ -10,7 +10,35 @@ requested parallel work.
 2. Leave the main project folder on `main`; do not edit task files there.
 3. Never `git checkout` or `git switch` the main project folder onto a task branch.
 4. Treat linked worktrees as the normal editing surface; only block them when that linked worktree itself is on a protected branch.
-## Optional parallel work
+
+## Explicit V2 parallel work
+
+Keep routine tasks in the parent. For a requested split, identify two
+independent deliverables. Readers can share a checkout. Give each writer
+a separate, clean task branch at the parent's HEAD. Reserve integration,
+shared docs, CI and config for the parent. Serialize overlapping work.
+
+From the parent Git root, with two existing writer worktrees:
+
+```sh
+shared=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent)')
+python3 "$shared/scripts/check_lanes.py" --lane ../worker-a src/parser --lane ../worker-b tests/parser --shared docs Makefile .github
+```
+
+Pass the base SHA, owned paths, objective and acceptance check to each
+requested host CLI in its own cwd. Require one short [handoff](codememory-workflow.md)
+per worker. No nested delegation. Reuse a worker for a scoped follow-up.
+After completion, repeat the same command with `--verify <full-base-sha>`.
+This checks ancestry and the committed, staged, unstaged and non-ignored
+new paths. It cannot prevent writes, see ignored files or detect reverted
+intermediate edits. The V1 gateway does not enforce V2 ownership.
+
+Inspect both diffs, reconcile unexpected changes and integrate once in
+the parent. Run `make check-changed` there. Use a focused review only for
+risks or unresolved questions. For a disposable comparison, see the
+[paired CLI benchmark](lean-harness.md#paired-flow-benchmark).
+
+## Optional V1 parallel work
 
 The examples below assume the [V1 command templates](command-handbook.md)
 and [specialist pack](agents-playbook.md) are installed. Split planned edits

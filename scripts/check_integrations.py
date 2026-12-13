@@ -51,9 +51,13 @@ def report_gaps(shared: Path) -> list[str]:
     for name, options in (
         ("evaluate_efficiency.py", ("--input", "--zero-cost-unknown")),
         ("slash_command_audit.py", ("--profile", "--json")),
+        ("agent_bash.py", ("--view", "--since-log")),
+        ("check_lanes.py", ("--lane", "--verify")),
     ):
         declared = declared_options(shared / "scripts" / name)
         missing.extend(f"{name} {option}" for option in options if option not in declared)
+    if not (shared / "scripts/output_views.py").is_file():
+        missing.append("output_views.py")
     return missing
 
 
@@ -128,10 +132,10 @@ def main() -> int:
         return 1
     print(f"OK: shared instructions and skills; {version}, bounded pickup/resume, {SCOPE}")
     if missing:
-        print("Optional reports: linked checkout missing " + ", ".join(missing)
+        print("Optional tools: linked checkout missing " + ", ".join(missing)
               + ". Check an updated checkout with SHARED_TOOLS=/path/to/agents_md.")
     else:
-        print("OK: shared benchmark and V2 audit options")
+        print("OK: shared benchmark, V2 audit, output views and lane checks")
     return 0
 
 

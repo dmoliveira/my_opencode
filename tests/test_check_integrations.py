@@ -47,6 +47,8 @@ class IntegrationChecks(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("evaluate_efficiency.py --zero-cost-unknown", output)
         self.assertIn("slash_command_audit.py --profile", output)
+        self.assertIn("agent_bash.py --view", output)
+        self.assertIn("check_lanes.py --verify", output)
         self.assertEqual(self.preflight(self.root)[0], 1)
 
     def test_alternate_checkout_is_inspected_without_loading_code_or_replacing_links(self):
@@ -60,6 +62,9 @@ class IntegrationChecks(unittest.TestCase):
         )
         audit = scripts / "slash_command_audit.py"
         audit.write_text('parser.add_argument("--profile")\nparser.add_argument("--json")\n')
+        (scripts / "output_views.py").touch()
+        (scripts / "agent_bash.py").write_text('p.add_argument("--view")\np.add_argument("--since-log")\n')
+        (scripts / "check_lanes.py").write_text('p.add_argument("--lane")\np.add_argument("--verify")\n')
         self.assertEqual(self.preflight(tools)[0], 0)
         self.assertFalse(marker.exists())
         (self.root / "AGENTS.md").unlink()

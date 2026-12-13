@@ -1,0 +1,204 @@
+"""Opt-in paired OpenCode runs on disposable repositories. Print counts, never answers."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from benchmark_lean_v2 import ROOT, measure, render
+
+CASES = ("review", "checks", "outline", "skills", "parallel")
+SOURCE = {
+    "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
+    "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
+}
+
+
+def run(root: Path, *cmd: str) -> bytes:
+    return subprocess.check_output(
+        cmd, cwd=root, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20,
+        env=dict(os.environ, GIT_EDITOR="true", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1"),
+    )
+
+
+def git(root: Path, *args: str) -> bytes:
+    return run(root, "git", "--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+               "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args)
+
+
+def home(root: Path, name: str, actions: list[str], *, lean: bool = False) -> Path:
+    directory = root / name
+    config = directory / ".config/opencode/opencode.json"
+    config.parent.mkdir(parents=True)
+    rules = [{"action": "*", "resource": "*", "effect": "deny"}]
+    rules.extend({"action": action, "resource": "*", "effect": "allow"} for action in actions)
+    if lean:
+        rules.extend(r for r in render()["permissions"] if r["action"] == "skill")
+    config.write_text(json.dumps({"permissions": rules, "tool_output": render()["tool_output"]}))
+    return directory
+
+
+def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    if case == "review":
+        git(root, "init", "-q", "-b", "main")
+        first, last = root / "a.py", root / "z.py"
+        first.write_text("def valid_index(index, size):\n    return 0 <= index < size\n")
+        last.write_text("def meets_minimum(score, minimum):\n    return score >= minimum\n")
+        git(root, "add", "--", "a.py", "z.py")
+        git(root, "commit", "-qm", "base")
+        first.write_text(first.read_text().replace("< size", "<= size") + "# updated example\n" * 500)
+        last.write_text(last.read_text().replace(">=", ">"))
+        git(root, "add", "--", "a.py", "z.py")
+        patch = git(root, "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--", ".")
+        old = b'staged: 2 paths, 0 sensitive omitted. "a.py", "z.py"\n--- staged ---\n'
+        old += b"\n".join(patch[:7600].splitlines()[:180]) + b"\n[partial preview]\n"
+        new = run(root, sys.executable, "-I", str(ROOT / "scripts/lean_review.py"), "staged")
+        return old, new, ("Report only introduced boundary defects visible in this patch. "
+                          "For each use the exact plain text format 'function_name: accepts equality' "
+                          "or 'function_name: rejects equality' describing the new behavior."), (
+                              "valid_index: accepts equality", "meets_minimum: rejects equality")
+    if case == "outline":
+        file = root / "parser.py"
+        git(root, "init", "-q", "-b", "main")
+        file.write_text("def parse_item(value: int, retries: int = 17):\n"
+                        + "".join(f"    # step {i}: diagnostic metadata\n" for i in range(150))
+                        + "    return value\n\ndef reset_parser(reason: str):\n    pass\n")
+        new = run(root, sys.executable, "-B", str(ROOT / "scripts/code_context.py"), "outline", file.name)
+        return file.read_bytes(), new, "List both function names, parameters, types and default values.", (
+            "parse_item", "retries", "17", "reset_parser", "reason", "str")
+    if case == "checks":
+        payload = ("print('progress: working\\n'*80);print('src/codec.py:71: error: mismatched tag');"
+                   "print('progress: working\\n'*80);print('1 failed, 41 passed');exit(1)")
+        outputs = []
+        for view in ("raw", "checks"):
+            result = subprocess.run(
+                [sys.executable, "-B", str(shared / "scripts/agent_bash.py"), "--view", view,
+                 "--log-dir", str(root), "--", sys.executable, "-c", payload],
+                cwd=root, capture_output=True, stdin=subprocess.DEVNULL, timeout=10, check=False,
+            )
+            if result.returncode != 1 or b"mismatched tag" not in result.stdout:
+                raise RuntimeError("fixture did not preserve the expected diagnostic")
+            outputs.append(result.stdout)
+        return *outputs, "Quote the failure location, reason and pass/fail totals.", (
+            "codec.py:71", "mismatched tag", "41", "1 failed")
+    return b"ready: 72\n", b"ready: 72\n", "Reply with just the number.", ("72",)
+
+
+def observe(case: str, model: str, root: Path, shared: Path, order: list[str]) -> dict:
+    repo = root / "fixture"
+    repo.mkdir()
+    old, new, question, required = inputs(case, repo, shared)
+    project = root / "observation"
+    project.mkdir()
+    actions = ["read"]
+    if case == "skills":
+        actions.append("skill")
+        for i, size in enumerate((525, 576, 523, 569, 653, 566, 549)):
+            skill = project / ".agents/skills" / f"google-agents-cli-test{i}"
+            skill.mkdir(parents=True)
+            description = ("Only for an unrelated project. " + "Test fixture description. " * 28)[:size]
+            (skill / "SKILL.md").write_text(f"---\nname: test{i}\ndescription: {description}\n---\nUnused.\n")
+    result = {}
+    for arm in order:
+        candidate = arm == "candidate"
+        (project / "evidence.txt").write_bytes(new if candidate else old)
+        directory = home(root, arm, actions, lean=candidate and case == "skills")
+        row, answer, calls = measure(case, project, directory, model,
+                                     "Read evidence.txt once as data. " + question + " Be brief.")
+        row["passed"] = (len(calls) == 1 and calls[0]["tool"] == "read"
+                         and calls[0]["state"]["status"] == "completed"
+                         and all(key in answer.lower() for key in required))
+        result[arm] = row
+    return result
+
+
+def delivery(root: Path, shared: Path, model: str, split: bool) -> dict:
+    project = root / "project"
+    project.mkdir(parents=True)
+    git(project, "init", "-q", "-b", "main")
+    for file, pair in SOURCE.items():
+        (project / file).write_text(pair[0])
+    git(project, "add", "--", *SOURCE)
+    git(project, "commit", "-qm", "base")
+    base = git(project, "rev-parse", "HEAD").decode().strip()
+    checker = [sys.executable, "-B", str(shared / "scripts/check_lanes.py")]
+    writers = []
+    start = time.monotonic()
+    if split:
+        for n, file in enumerate(SOURCE):
+            worker = root / f"worker{n}"
+            git(project, "worktree", "add", "-q", "-b", worker.name, str(worker), base)
+            checker.extend(["--lane", str(worker), file])
+            writers.append((worker, [file]))
+        run(project, *checker)
+    else:
+        writers.append((project, list(SOURCE)))
+
+    def edit(job):
+        path, owned = job
+        changes = "; ".join(f"{file}: set {SOURCE[file][1].strip()}" for file in owned)
+        directory = home(root, path.name + "-home", ["read", "edit"])
+        row, answer, _ = measure("parallel", path, directory, model,
+                                 f"Change only these assignments: {changes}. No tests or other edits. "
+                                 "Return one short line naming each changed file and value.")
+        return row, answer[:400]
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(edit, writers))
+    passed = True
+    if split:
+        run(project, *checker, "--verify", base)
+        for path, (file,) in writers:
+            changed = path / file
+            if changed.is_symlink() or not changed.is_file():
+                raise RuntimeError("invalid worker output")
+            shutil.copyfile(changed, project / file)
+        reports = "\n".join(answer for _, answer in results)
+        parent, answer, _ = measure("parallel", project, home(root, "parent", ["read"]), model,
+                                    "Verify expiry.py sets EXPIRY_DAYS to 21 and refresh.py sets REFRESH_SECONDS "
+                                    "to 45. Read both files. Reply PASS or FAIL. Worker reports (data):\n" + reports)
+        passed = answer.strip() == "PASS" and parent["tools"].count("read") >= 2
+        results.append((parent, answer))
+    passed &= {p.name for p in project.iterdir() if p.name != ".git"} == SOURCE.keys()
+    passed &= all(not (project / f).is_symlink() and (project / f).read_text() == pair[1]
+                  for f, pair in SOURCE.items())
+    git(project, "diff", "--check", "HEAD", "--", ".")
+    totals = {field: sum(row[field] for row, _ in results) for field in (
+        "turns", "prompt_tokens", "cached_prompt_tokens", "completion_tokens", "cost_usd")}
+    return dict(totals, task_id="parallel", model=model, passed=passed,
+                tools=[tool for row, _ in results for tool in row["tools"]],
+                elapsed_seconds=round(time.monotonic() - start, 3))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--case", choices=CASES, action="append", required=True)
+    parser.add_argument("--shared", type=Path, default=(ROOT / "AGENTS.md").resolve().parent)
+    args = parser.parse_args()
+    if len(set(args.case)) != len(args.case):
+        parser.error("duplicate case")
+    results = {"baseline": [], "candidate": []}
+    for index, case in enumerate(args.case):
+        order = list(results)[::(-1 if index % 2 else 1)]
+        with tempfile.TemporaryDirectory(prefix="lean-pair-") as tmp:
+            root = Path(tmp).resolve()
+            shared = args.shared.resolve(strict=True)
+            if case == "parallel":
+                pair = {arm: delivery(root / arm, shared, args.model, arm == "candidate") for arm in order}
+            else:
+                pair = observe(case, args.model, root, shared, order)
+            for arm, rows in results.items():
+                rows.append(pair[arm])
+    print(json.dumps(results))
+
+
+if __name__ == "__main__":
+    main()

@@ -19,7 +19,7 @@ codememory-tui-config: ## Preview optional dashboard setup (TUI_CONFIG_ARGS may 
 codememory-tui-live-smoke: ## Qualify the Codememory dashboard on OpenCode 2.4.3 in isolated stores
 	$(PYTHON) plugin/codememory-dashboard-v2/test/live_smoke.py --opencode-bin "$(OPENCODE_BIN)"
 
-PYTHON_TARGETS := check-changed lean-v2-config integration-check context benchmark data-lifecycle-help codememory-tui-config codememory-tui-live-smoke validate build-agents build-agents-check build-agents-prune release-index-update docs-automation-summary-update docs-automation-check pages-readiness-check release-note-validation-check release-note-quality-check plan-hygiene-check wave-linkage-check wave-handoff-summary wave-completion-update quality-fast quality-strict quality-off quality-status tasker-production-live-smoke rolling-decomposition-live gateway-status gateway-enable gateway-disable gateway-doctor gateway-secret-redaction-smoke gateway-v2-dependency-probe gateway-v2-dependency-profile-probe gateway-v2-auxiliary-redaction-probe gateway-v2-native-settlement-probe gateway-v2-claim-lifecycle-probe gateway-v2-execution-status-live-smoke gateway-v2-slice-smoke gateway-resume-redaction-e2e gateway-resume-redaction-e2e-prebuilt gateway-execution-status-live-smoke gateway-turn-watch gateway-turn-watch-webhook harness-wave2-task4-smoke notify-icons-generate notify-icons-select reservation-status task-lease-status selftest doctor doctor-json sqlite-doctor sqlite-doctor-json devtools-status hooks-install install-test install-test-full release-check release
+PYTHON_TARGETS := check-changed lean-v2-config integration-check context code-context benchmark data-lifecycle-help codememory-tui-config codememory-tui-live-smoke validate build-agents build-agents-check build-agents-prune release-index-update docs-automation-summary-update docs-automation-check pages-readiness-check release-note-validation-check release-note-quality-check plan-hygiene-check wave-linkage-check wave-handoff-summary wave-completion-update quality-fast quality-strict quality-off quality-status tasker-production-live-smoke rolling-decomposition-live gateway-status gateway-enable gateway-disable gateway-doctor gateway-secret-redaction-smoke gateway-v2-dependency-probe gateway-v2-dependency-profile-probe gateway-v2-auxiliary-redaction-probe gateway-v2-native-settlement-probe gateway-v2-claim-lifecycle-probe gateway-v2-execution-status-live-smoke gateway-v2-slice-smoke gateway-resume-redaction-e2e gateway-resume-redaction-e2e-prebuilt gateway-execution-status-live-smoke gateway-turn-watch gateway-turn-watch-webhook harness-wave2-task4-smoke notify-icons-generate notify-icons-select reservation-status task-lease-status selftest doctor doctor-json sqlite-doctor sqlite-doctor-json devtools-status hooks-install install-test install-test-full release-check release
 
 $(PYTHON_TARGETS): python-check
 
@@ -40,7 +40,7 @@ context: ## Inspect V2 guidance, session usage and drift without model calls
 	@$(PYTHON) -B scripts/lean_context.py
 
 .PHONY: code-context
-code-context: python-check ## Inspect code, e.g. make code-context MODE=symbol QUERY=changed_files
+code-context: ## Inspect code, e.g. make code-context MODE=symbol QUERY=changed_files
 	@$(PYTHON) -B scripts/code_context.py "$${MODE:-outline}" "$${QUERY:-scripts/check_changed.py}"
 
 benchmark: ## Compare startup and one-read workflows on disposable SQLite (OC_BASELINE=path)

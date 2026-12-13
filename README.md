@@ -30,6 +30,11 @@ checkout on `main` for inspection and sync. See the [worktree guide](docs/parall
 
 - [Codememory](docs/codememory-workflow.md) — `/pickup task_123`, `/pickup next`
   or `/pickup current` selects one read. Plain `/handoff` uses only the conversation.
+- [Code navigation](docs/quickstart.md#on-demand-code-navigation) — `make code-context`
+  for an outline or `make code-context MODE=symbol QUERY=changed_files`.
+- [Output views](docs/quickstart.md#filter-large-command-results) and
+  [parallel writer checks](docs/parallel-wt-playbook.md#explicit-v2-parallel-work)
+  use the shared checkout. `make integration-check` reports missing options.
 - `optional/commands.json` — legacy V1 template reference for the
   [command handbook](docs/command-handbook.md). Run the Python backends
   directly for deterministic output without a model turn.

@@ -89,13 +89,13 @@ The profile uses the built-in agents, one short instruction file and a
 ### Filter large command results
 
 With the updated shared checkout, the portable runner supports opt-in
-output views. Resolve it once from the real `AGENTS.md` or set `shared`
-to a specific trusted checkout. Keep the cwd in the working repository.
+output views. Resolve it once from the real `AGENTS.md` or set `shared_scripts`
+to the `scripts` directory of a trusted checkout. Keep the cwd in the working repository.
 
 ```sh
-shared=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent)')
-python3 "$shared/scripts/agent_bash.py" --view checks --max-bytes 2400 -- make validate
-python3 "$shared/scripts/agent_bash.py" --view auto -- rg -n --with-filename 'changed_files' scripts tests
+shared_scripts=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent / "scripts")')
+python3 "${shared_scripts}/agent_bash.py" --view checks --max-bytes 2400 -- make validate
+python3 "${shared_scripts}/agent_bash.py" --view auto -- rg -n --with-filename 'changed_files' scripts tests
 ```
 
 Views keep the original local log and exit code. For longer runs a timeout

@@ -1,5 +1,86 @@
 # Lean harness measurements
 
+## Paired flow benchmark
+
+Use the updated shared checkout (override `shared` for a separate worktree).
+The first command checks capabilities. Only the benchmark uses authenticated
+model calls. Specify cases explicitly. It runs archived standalone sessions,
+with isolated homes, existing OpenCode credential storage, disposable Git
+fixtures and task-specific tool permissions. Reports contain counts, not
+answers, code or commands.
+
+```sh
+shared=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent)')
+make integration-check SHARED_TOOLS="$shared"
+python3 tests/benchmark_lean_flow.py --shared "$shared" --model 'openai/gpt-6.3-astra#low' \
+  --case review --case checks --case outline --case skills --case parallel > flow.json
+python3 "$shared/scripts/evaluate_efficiency.py" --zero-cost-unknown --input flow.json
+```
+
+Review compares a sequential staged preview with the new helper on two
+seeded boundary errors. Checks and outline compare raw versus selected
+evidence; skills uses seven unrelated synthetic descriptions. These tasks
+measure model consumption of one evidence file; local preparation is
+outside the model timer. `parallel` explicitly launches two restricted
+writer CLIs in different worktrees, verifies their paths and uses a
+separate parent CLI for integration review. It sums all three sessions'
+usage once, and measures wall time including setup and integration against
+one direct implementation. Both must produce the exact expected files.
+The parallel fixture uses the same model in every role to isolate overhead.
+
+Prefer a new default only with no lost cases or unexplained extra turns
+and at least 15% less uncached input or 20% faster completion. Compare
+individual tasks, not just aggregate savings.
+
+### Local evidence (OpenCode 2.5.1, macOS, 2026-12-13)
+
+One alternating run on `openai/gpt-6.3-astra#low`, with `review`, `checks`,
+`outline`, `parallel` in that order. Uncached input includes writes. Prices
+were unavailable. Each row is a small fixture, not an average across projects.
+
+| Case | Pass | Turns | Total tokens | Uncached input | Seconds |
+| --- | --- | --- | --- | --- | --- |
+| Two boundary defects | no → yes | 2 → 2 | 3,864 → 2,775 | 2,684 → 1,587 | 5.037 → 4.848 |
+| Failure surrounded by progress | yes → yes | 2 → 2 | 3,498 → 2,544 | 2,422 → 1,464 | 4.410 → 5.366 |
+| Python signature lookup | yes → yes | 2 → 2 | 4,203 → 2,561 | 4,144 → 1,475 | 5.223 → 4.795 |
+| Two constant edits vs parallel writers + review | yes → yes | 3 → 8 | 5,943 → 14,047 | 2,339 → 5,772 | 8.220 → 13.274 |
+
+The first three together used 11,565 → 7,880 total tokens, with six
+turns on either side. Elapsed time increased 0.339 s. Including parallel
+work, the evaluator flagged five extra turns, three extra calls, 4,419 more
+tokens and 5.393 s more elapsed. Keep direct work as the default. The
+parallel flow is for explicitly requested independent work, not tiny edits.
+
+With `7f53c4b1` as the tip, replaying the last 50 first-parent commit
+previews showed at least one changed line in 160 → 295 of 440 eligible
+file/commit pairs. All eligible files had such a line in 17 → 49 commits;
+combined preview bytes fell from 380,702 to 312,031. The 40-path cap still
+matters. This measures breadth, not completeness or general defect recall.
+
+In separate disposable fixtures with 400 repeated lines and a final marker
+in a second file, raw Git diff / search output was 5,422 / 9,517 bytes.
+RTK 1.3.0 returned 1,607 / 682 and the shared views returned 152 / 113
+stdout bytes. All retained the marker. The shared Python CLI was slower:
+44 / 41 ms vs RTK 21 / 12 ms (three warm median samples). These are
+different previews, not interchangeable full results. No RTK dependency
+or command interception is required.
+
+### Prompt reuse
+
+In two separate matched `skills` trials (reversed order on the second),
+scoping seven synthetic ADK descriptions reduced prompt tokens from
+9,738 to 6,242. All four answers passed with a single read each. Uncached
+input fell from 7,434 to 3,426, but one baseline run had no reported cache
+reads. The reduction in prompt size is more repeatable than that cache delta.
+
+In two three-turn synthetic sessions, changing a revision in `AGENTS.md`
+between requests still produced cache reads on both follow-ups. They used
+293 non-read input tokens vs 104 with stable guidance and the revision in
+the request. This does not establish how often the host reloads guidance
+or prove eviction. Follow [prompt prefix guidance](https://developers.openai.com/api/docs/guides/prompt-caching/)
+and use `make context` to investigate rather than forcing cache warming.
+Session warming makes additional requests even when the user never returns.
+
 ## Matched coding tasks
 
 OpenCode 2.5.1 on macOS, `openai/gpt-6.3-astra#low`, baseline `0eb16bbd`.
