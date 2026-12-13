@@ -130,6 +130,22 @@ class ChangedChecksTest(unittest.TestCase):
                     self.assertNotEqual(check_changed.run(test), 0)
                 self.assertIn("expected diagnostic", output.getvalue())
 
+    def test_local_plan_ignores_inherited_base_and_explains_without_running_checks(self):
+        changes = check_changed.Changes("a" * 40, {"profiles/lean-v2.json", "private.env"}, [])
+        output = io.StringIO()
+        with (patch.object(sys, "argv", ["check_changed.py", "--base", "HEAD", "--plan"]),
+              patch.dict(check_changed.os.environ, {"CHECK_BASE": "main"}),
+              patch.object(check_changed, "changed_files", return_value=changes) as changed,
+              patch.object(check_changed, "run") as run, redirect_stdout(output)):
+            self.assertEqual(check_changed.main(), 0)
+        changed.assert_called_once_with("HEAD")
+        run.assert_not_called()
+        self.assertIn("Local only", output.getvalue())
+        self.assertIn("build or runtime input: 1", output.getvalue())
+        self.assertIn("unmapped or removed path: 1", output.getvalue())
+        self.assertIn("+ make selftest", output.getvalue())
+        self.assertNotIn("private.env", output.getvalue())
+
     def test_unmapped_and_plugin_edits_keep_both_validation_lanes(self) -> None:
         plan = check_changed.checks({"scripts/deleted.py", "plugin/gateway-core/src/index.ts"})
         self.assertTrue(any(cmd[:2] == ["make", "validate"] for cmd in plan))

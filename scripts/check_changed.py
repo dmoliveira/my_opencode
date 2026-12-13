@@ -9,12 +9,14 @@ import os
 import shlex
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
 PLUGINS = {"gateway-core", "gateway-sidebar", "gateway-sidebar-v2", "codememory-dashboard-v2"}
+RUNTIME_INPUTS = {"opencode.json", "profiles/lean-v2.json", "optional/commands.json", "install.sh", "scripts/selftest.py"}
 
 
 class Changes(NamedTuple):
@@ -126,8 +128,8 @@ def importing_tests(sources: set[str]) -> set[str] | None:
     return found
 
 
-def checks(paths: set[str]) -> list[list[str]]:
-    full = False
+def checks(paths: set[str], *, explain: bool = False) -> list[list[str]]:
+    full: Counter[str] = Counter()
     docs: set[str] = set()
     tests: set[str] = set()
     sources: set[str] = set()
@@ -146,21 +148,25 @@ def checks(paths: set[str]) -> list[list[str]]:
             tests.add(path)
         elif file.parent == Path("scripts") and file.suffix == ".py" and (ROOT / file).is_file():
             test = f"tests/test_{file.stem}.py"
-            if (ROOT / test).is_file() and not any(
-                word in file.stem for word in ("config", "security", "install", "gateway", "runtime", "safety")
-            ):
+            if any(word in file.stem for word in ("config", "security", "install", "gateway", "runtime", "safety")):
+                full["cross-cutting script"] += 1
+            elif not (ROOT / test).is_file():
+                full["script without a matching test"] += 1
+            else:
                 sources.add(path)
                 tests.add(test)
-            else:
-                full = True
+        elif path in RUNTIME_INPUTS or path == "Makefile":
+            full["build or runtime input"] += 1
         else:
-            full = True
+            full["unmapped or removed path"] += 1
 
     if sources and not full:
         consumers = importing_tests(sources)
         if consumers is None:
-            full = True
+            full["incomplete test import scan"] += 1
         else:
+            if explain and consumers - tests:
+                print(f"Additional direct test consumers: {len(consumers - tests)}")
             tests.update(consumers)
 
     plan: list[list[str]] = []
@@ -172,6 +178,8 @@ def checks(paths: set[str]) -> list[list[str]]:
             plan.append([*npm, "run", "lint" if package == "gateway-core" else "typecheck"])
         plan.append([*npm, "test"])
     if full:
+        if explain:
+            print("Full validation: " + "; ".join(f"{key}: {full[key]}" for key in sorted(full)))
         plan.append(["make", "validate", f"PYTHON={PYTHON}"])
     else:
         for check in sorted(docs):
@@ -180,7 +188,9 @@ def checks(paths: set[str]) -> list[list[str]]:
             plan.append([PYTHON, "-m", "py_compile", *sorted(sources)])
         if tests:
             plan.append([PYTHON, "scripts/isolated_unittest.py", *sorted(tests)])
-    if paths & {"opencode.json", "profiles/lean-v2.json", "optional/commands.json", "install.sh", "scripts/selftest.py"}:
+    if paths & RUNTIME_INPUTS:
+        if explain:
+            print("Self-test: runtime or profile input changed")
         plan.append(["make", "selftest", f"PYTHON={PYTHON}"])
     return plan
 
@@ -220,10 +230,11 @@ def main() -> int:
     args = parser.parse_args()
     try:
         base, paths, whitespace_checks = changed_files(args.base)
-        print(f"{len(paths)} changed files since {base[:10]}")
+        scope = "Local only (HEAD): " if args.base == "HEAD" else ""
+        print(f"{scope}{len(paths)} changed files since {base[:10]}")
         if not paths:
             return 0
-        for command in [*whitespace_checks, *checks(paths)]:
+        for command in [*whitespace_checks, *checks(paths, explain=args.plan)]:
             print("+", shlex.join(command), flush=True)
             if not args.plan and run(command):
                 return 1

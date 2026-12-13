@@ -82,9 +82,13 @@ The profile uses the built-in agents, one short instruction file and a
   [bounded pickup](codememory-workflow.md) in the current session.
 - `/pickup task_123`, `/pickup next` or `/pickup current` requests one read
   from the configured Codememory scope. No new session or tracking writes.
-- `/check` requests targeted validation in the current session. `/check plan`
-  previews the selection. Use `make check-changed` or
-  `python3 scripts/check_changed.py --plan` directly without a model.
+- `/check` validates branch and local changes. `/check plan` explains
+  broad checks without running them. On a long-running branch use
+  `/check local` or `/check local plan` for **uncommitted edits only**,
+  then run the branch check before delivery. Without a model, use
+  `make check-changed CHECK_BASE=HEAD` or
+  `python3 -B scripts/check_changed.py --base HEAD --plan` locally.
+  Omit the base override to include committed branch changes.
   A clipped failure prints a private temporary log path. Use it with
   `--from-log` below to see the diagnostics without repeating the check.
 

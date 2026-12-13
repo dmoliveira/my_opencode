@@ -232,6 +232,15 @@ its same-named test but failed a client test importing the script under
 an alias. The expanded plan caught the failure. A real Git merge fixture
 also rejected an unmerged index after conflict markers had been removed.
 
+On this branch, four uncommitted Python/test/doc edits took 0.572 s with
+`make check-changed CHECK_BASE=HEAD PYTHON=python3.12`. The full 22-file
+branch plan also selected validation and self-test. These scopes are
+different; the local run is an iteration aid. In disposable standalone
+sessions (`openai/gpt-6.3-astra#low`) the first local-plan prompt needed
+three calls. With explicit single-command instructions both `local plan`
+and `local` took one successful shell call each. The former only printed
+the plan. An invalid selector produced usage without a tool call.
+
 ## Model routing
 
 To change only the model, use `--candidate-model` instead of `--baseline`.
