@@ -26,7 +26,8 @@ and a file outline with a batch of caller lookups. Substitute `--case together`
 for `--case callers` to use `--together` on the same question. These are two
 presentations of one task, not independent accuracy samples. Skills uses seven
 unrelated synthetic descriptions. `--case cache` compares the compact JSON
-and brief text verdicts for the same strict cache regression. `--case ci`
+and brief text verdicts for the same strict cache regression. `--case reuse`
+compares those views when one run saves a turn. `--case ci`
 and `--case matches` replay an entire saved log versus a job summary or
 file index. These tasks measure model consumption of
 one evidence file; local preparation is outside the model timer. The
@@ -761,6 +762,49 @@ prompts fell by 236 tokens in **each** pair. Uncached input fell from
 pair only. Elapsed time increased from 10.035 to 10.540 s, so strict
 evaluation flagged latency. These samples support a smaller diagnostic
 view, not a claim of faster model responses.
+
+### Matched request positions
+
+`benchmark_lean_v2.py` and `benchmark_lean_flow.py` record `session_prompts`:
+one list of `[prompt tokens, cache reads]` pairs per session, including
+the first request. Prompt totals include writes. No prompt text is needed.
+Use the shared evaluator from `5f63348` or newer:
+
+```sh
+python3 tests/benchmark_lean_flow.py --case resolve --both-orders --model 'openai/gpt-6.3-astra#low' > resolve.json
+python3 "$shared/scripts/evaluate_efficiency.py" --brief --strict-tasks --zero-cost-unknown --input resolve.json
+```
+
+The evaluator pairs follow-ups by position **within each task**, then
+reports trailing requests on the longer side as `extra`. A request
+counts as having reads when the provider reports a positive number.
+`multi_session` keeps the follow-ups from direct versus delegated tasks
+separate from positional comparisons. Every worker and the parent
+contribute their own initial request.
+
+On a second balanced `resolve` run with OpenCode v2.5.1, the same four
+answers passed, with the same prompt lengths, total tokens and tool calls
+as the [first run](#finding-and-reading-python-definitions). Both candidate
+follow-ups now read 1,280 tokens instead of zero. The strict verdict passed:
+
+```text
+Follow-ups with reads: paired 2/2 -> 2/2 (reads -256, uncached +310); extra 1/2 -> none (reads -1408, uncached -2042)
+```
+
+The skipped turns accounted for 1,408 of the 1,664 fewer reads. The
+remaining follow-ups each used 155 more uncached tokens. Including 74
+fewer initial tokens, uncached input fell 5,354 → 3,548 (33.7%). Elapsed
+time fell 12.100 → 9.983 s. The opposite uncached result in the first
+run shows the effect of variable cache reads. The earlier counters lack
+the individual baseline requests needed for a positional breakdown.
+
+`--case reuse` replays the second run's counts and asks for the four
+signed changes shown above. In both orders, the compact JSON and brief
+text gave exact answers with one read and two turns each. Evidence shrank
+1,563 → 353 bytes. Initial prompts matched. Both follow-ups saved 275
+prompt tokens; one also read 128 more cached tokens. Uncached input fell
+3,692 → 3,014 (18.4%). Strict evaluation **flagged latency**: 3.895 →
+4.104 s and 4.255 → 4.363 s.
 
 ## Long sessions
 
