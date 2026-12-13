@@ -1,8 +1,8 @@
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 HELPER = Path(__file__).resolve().parents[1] / "scripts/lean_review.py"
 
@@ -66,7 +66,7 @@ class ReviewTest(unittest.TestCase):
             self.assertIn("+second change", output)
             self.assertNotIn("uncommitted change", output)
         result = subprocess.run([sys.executable, "-I", str(HELPER), "commit", "--output=unsafe"],
-                                cwd=self.repo, timeout=10, capture_output=True)
+                                cwd=self.repo, timeout=10, capture_output=True, check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.repo / "unsafe").exists())
 
@@ -141,8 +141,58 @@ class ReviewTest(unittest.TestCase):
         self.assertIn("files without excerpts", result)
         self.assertLessEqual(len(result.splitlines()), 220)
         self.assertLessEqual(len(result.encode()), 12000)
+        self.assertIn("next: page 2", result)
+        page = self.view("page", "2")
+        self.assertIn('#41 "f40"', page)
+        self.assertNotIn("distinct 39", page)
+        self.assertNotIn("next:", page)
         self.assertIn("distinct 44", self.view("file", "45"))
-        for selector in (["file", "0"], ["file", "46"], ["file", "1", "hunk", "--output=x"]):
+        for selector in (["file", "0"], ["file", "46"], ["file", "1", "hunk", "--output=x"],
+                         ["page", "0"], ["page", "3"], ["page", "2", "file", "1"],
+                         ["page", "1;echo"], ["page", "٢"]):
             with self.assertRaises(subprocess.CalledProcessError):
                 subprocess.check_output([sys.executable, "-I", str(HELPER), *selector], cwd=self.repo,
                                         stderr=subprocess.PIPE, timeout=8)
+
+    def test_paging_preserves_scope_numbers_and_filters_before_slicing(self):
+        for i in range(42):
+            (self.repo / f"f{i:02d}").write_text(f"change {i}\n" * 80)
+        (self.repo / ".env").write_text("private marker\n")
+        (self.repo / "build").mkdir()
+        (self.repo / "build/a").write_text("generated last\n")
+        self.git("add", "--", ".")
+        first = self.view("staged")
+        self.assertIn("page 1/2", first)
+        self.assertIn("+change 39", first)
+        self.assertNotIn("+change 40", first)
+        self.assertNotIn("private marker", first)
+        self.assertLessEqual(len(first.splitlines()), 220)
+        self.assertLessEqual(len(first.encode()), 12000)
+        second = self.view("staged", "page", "2")
+        self.assertIn('#41 "f40"', second)
+        self.assertIn('#43 "build/a"', second)
+        self.assertNotIn("private marker", second)
+        self.assertNotIn("+change 39", second)
+        for i in range(41):
+            (self.repo / f"new{i:02d}").write_text(f"local {i}\n")
+        local = self.view("page", "2")
+        self.assertIn('#41 "new40"', local)
+        self.assertIn('#82 "f40"', local)
+        self.assertIn("+change 40", self.view("file", "82"))
+        self.git("commit", "-qm", "large commit")
+        sha = self.git("rev-parse", "HEAD")
+        self.assertIn("+change 40", self.view("commit", sha, "page", "2"))
+
+    def test_batches_follow_git_path_order_and_survive_an_oversized_first_patch(self):
+        (self.repo / "a").write_text("very large\n" * 60000)
+        (self.repo / "build").mkdir()
+        (self.repo / "build/b").write_text("generated\n" * 300)
+        (self.repo / "c\ntab").write_text("diff --git a/fake b/fake\n" * 300)
+        (self.repo / "z").write_text("last file\n" * 300)
+        self.git("add", "--", ".")
+        output = self.view("staged")
+        for header, change in ((r'#2 "c\ntab"', "+diff --git a/fake b/fake"),
+                               ('#3 "z"', "+last file"), ('#4 "build/b"', "+generated")):
+            sample = output.split(header + " hunk 1", 1)[1].split("\n#", 1)[0]
+            self.assertIn(change, sample)
+        self.assertIn("scan capped", output)

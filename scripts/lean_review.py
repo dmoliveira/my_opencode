@@ -18,14 +18,17 @@ GIT = ["git", "--no-pager", "--no-optional-locks", "--literal-pathspecs",
        "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
 ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1")
 PATH_LIMIT = 2_000_000
+PAGE_SIZE = 40
+SAMPLE_LIMIT = 16 * 1024
 SENSITIVE = re.compile(
     r"(?i)(?:\.env|(?:^|/)(?:\.ssh|\.gnupg|\.npmrc|\.netrc|\.pypirc|id_rsa|id_ed25519|"
     r"credentials?|secrets?)(?:[./_-]|$)|\.(?:pem|p12|pfx|key|sqlite3?|db)$)"
 )
 GENERATED = re.compile(r"(^|/)(dist/|build/|vendor/|generated/|package-lock\.json$|"
                        r"pnpm-lock\.yaml$|yarn\.lock$|Cargo\.lock$)|\.(min\.js|map|generated\.\w+)$")
-SELECTOR = (r"(?:(?:commit|since) [a-fA-F0-9]{7,64}(?: file [1-9]\d{0,5}(?: hunk [1-9]\d{0,5})?)?"
-            r"|(?:(?:staged|branch) )?file [1-9]\d{0,5}(?: hunk [1-9]\d{0,5})?)")
+REVISION = r"(?:commit|since) [a-fA-F0-9]{7,64}"
+SELECTION = r"(?:page [1-9]\d{0,5}|file [1-9]\d{0,5}(?: hunk [1-9]\d{0,5})?)"
+SELECTOR = rf"(?:{REVISION}|(?:(?:staged|branch|{REVISION}) )?{SELECTION})"
 
 
 def git(*args: str, limit: int = PATH_LIMIT) -> bytes:
@@ -76,7 +79,7 @@ def selected_revision() -> list[str]:
         request.strip(), re.ASCII,
     )
     if not match:
-        raise ValueError("Expected a revision or file selector.")
+        raise ValueError("Expected a revision, page or file selector.")
     return match[1].split()
 
 
@@ -147,12 +150,41 @@ def new_file(path: str) -> bytes:
     return data
 
 
+def batch_patches(diff: list[str], paths: list[str]) -> tuple[bytes, dict[str, bytes]]:
+    """Read one bounded patch with Git's actual path order, including quoted names."""
+    limit = min(384 * 1024, len(paths) * SAMPLE_LIMIT)
+    raw = git(*diff, "--unified=1", "--raw", "-z", "--patch", "--", *paths, limit=limit)
+    # Git separates the NUL-delimited raw records from the unified patch
+    # with an extra NUL. A pathspec list does not dictate the output order.
+    records, sep, patch = raw.partition(b"\0\0")
+    if not sep or (len(raw) > limit and len(patch) <= 7600):
+        return git(*diff, "--unified=1", "--patch", "--", *paths, limit=7600), {}
+    fields = records.split(b"\0")
+    ordered = [os.fsdecode(name) for name in fields[1::2]]
+    # Type changes can emit two patches and conflicts use combined diffs.
+    # Fall back to individual reads whenever attribution would be ambiguous.
+    if (len(fields) != 2 * len(paths) or set(ordered) != set(paths)
+            or any(field[-2:] not in (b" A", b" D", b" M") for field in fields[::2])):
+        return patch, {}
+    prefix, *parts = re.split(rb"(?m)(?=^diff --git )", patch)
+    if prefix or len(parts) > len(paths) or (len(raw) <= limit and len(parts) != len(paths)):
+        return patch, {}
+    if len(raw) > limit and parts and len(parts[-1]) <= SAMPLE_LIMIT:
+        parts.pop()  # incomplete even for a sample; fetch it separately
+    return patch, dict(zip(ordered, parts, strict=False))
+
+
 def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: int,
-             hunk: int | None) -> list[str]:
+             hunk: int | None, cached: dict[str, bytes]) -> list[str]:
     """Sample each file before spending the remaining budget on later hunks."""
     blocks: list[list[tuple[str, list[str]]]] = []
     incomplete = False
     deadline = time.monotonic() + 10
+    # A very large leading file can consume the batch. Give the remaining
+    # paths one more shared read before falling back to per-file samples.
+    if cached and len(files) - len(cached) > 1:
+        _, extra = batch_patches(diff, [p for _, p in files if p not in cached])
+        cached.update(extra)
     for number, path in files:
         if time.monotonic() >= deadline:
             incomplete = True
@@ -160,8 +192,10 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
         label = f"#{number} {json.dumps(path)}"
         if diff:
             # Bound even an explicit expansion. Never read an entire giant diff.
-            limit = 262144 if hunk else 16384
-            raw = git(*diff, "--unified=1", "--patch", "--", path, limit=limit)
+            limit = 262144 if hunk else SAMPLE_LIMIT
+            raw = cached.get(path)
+            if raw is None:
+                raw = git(*diff, "--unified=1", "--patch", "--", path, limit=limit)
             incomplete |= len(raw) > limit
             text = raw[:limit].decode(errors="replace")
             parts = re.split(r"(?m)(?=^@@ -\d)", text)
@@ -193,10 +227,24 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
             header, lines = group[turn]
             room = min(budget, 1200) if len(files) > 1 else budget
             height = min(count, 14) if len(files) > 1 else count
+            if turn == 0:
+                # Reserve a share for the first hunk of every remaining file.
+                remaining = len(blocks) - index
+                room = min(room, budget // remaining)
+                height = min(height, count // remaining)
             if len(header) + 12 >= room or height < 2:
                 continue
             body = "\n".join(lines[:height - 1]).encode()
-            if len(body) + len(header) + 2 > room or len(lines) >= height:
+            too_wide = len(body) + len(header) + 2 > room
+            if too_wide or len(lines) >= height:
+                if diff and lines and lines[0].startswith("@@ ") and (height <= 4 or too_wide):
+                    # Keep the range when it fits, but put actual edits ahead
+                    # of verbose function names and the leading context line.
+                    span = lines[0].partition(" @@")[0] + " @@"
+                    if len(header) + len(span) + 32 < room:
+                        header += " " + span
+                    start = 2 if len(lines) > 1 and lines[1].startswith(" ") else 1
+                    body = "\n".join(lines[start:start + height - 1]).encode()
                 body = body[:room - len(header) - 6]
                 clipped += 1
                 header += " ..."
@@ -217,37 +265,46 @@ def preview(args: list[str]) -> str:
     if args == ["selected"]:
         args = selected_revision()
     target = hunk = None
-    if "file" in args:
+    page = 1
+    if "file" in args or "page" in args:
         if not re.fullmatch(SELECTOR, " ".join(args), re.ASCII):
-            raise ValueError("Expected [scope] file N [hunk M].")
-        pos = args.index("file")
-        target = int(args[pos + 1])
-        if len(args) > pos + 2:
-            hunk = int(args[pos + 3])
-        args = args[:pos]
+            raise ValueError("Expected [scope] page N or [scope] file N [hunk M].")
+        if "page" in args:
+            page = int(args[-1])
+            args = args[:-2]
+        else:
+            pos = args.index("file")
+            target = int(args[pos + 1])
+            if len(args) > pos + 2:
+                hunk = int(args[pos + 3])
+            args = args[:pos]
     os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel").removesuffix(b"\n")))
     sections = []
     local = local_paths() if not args else None
     if local is not None:
         sections.append(("untracked", [], local["untracked"]))
     for label, diff in scopes(args):
-        diff += ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=dirty"]
+        diff += ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
+                 "--ignore-submodules=dirty", "--submodule=short"]
         paths = local[label] if local is not None else names(*diff, "--name-only", "-z", "--", ".")
         sections.append((label, diff, paths))
 
     summary, patches = [], []
     offset = 0
+    start = (page - 1) * PAGE_SIZE
+    pages = 1
     for label, diff, paths in sections:
         if not paths:
             continue
         safe = sorted((p for p in paths if not SENSITIVE.search(p)), key=lambda p: bool(GENERATED.search(p)))
         ordered = sorted(paths)
         leaves = [p for p in safe if not diff or not overlaps_directory(p, ordered)]
-        selected = list(enumerate(leaves[:40], offset + 1))
+        pages = max(pages, (len(leaves) + PAGE_SIZE - 1) // PAGE_SIZE)
+        selected = list(enumerate(leaves[start:start + PAGE_SIZE], offset + start + 1))
         if target:
             selected = [(target, leaves[target - offset - 1])] if offset < target <= offset + len(leaves) else []
         offset += len(leaves)
-        if target and not selected:
+        if (target or page > 1) and not selected:
             continue
         index = ", ".join(f"#{i} {json.dumps(p)}" for i, p in selected)
         summary.append(f"{label}: {len(paths)} paths, {len(paths) - len(safe)} sensitive omitted. "
@@ -260,6 +317,11 @@ def preview(args: list[str]) -> str:
             patches.append((label, diff, selected))
     if target and not patches:
         raise ValueError("File number not in scope.")
+    if page > pages:
+        raise ValueError("Page number not in scope.")
+    if pages > 1 and not target:
+        next_page = f"; next: page {page + 1}" if page < pages else ""
+        summary.insert(0, f"[page {page}/{pages} per section{next_page}]")
     if not summary:
         return "No changes in scope."
 
@@ -269,9 +331,12 @@ def preview(args: list[str]) -> str:
         count = 180 // len(patches)
         summary.append(f"--- {label} ---")
         if hunk:
-            summary.extend(excerpts(diff, selected, budget, count, hunk))
+            summary.extend(excerpts(diff, selected, budget, count, hunk, {}))
             continue
-        if diff:
+        cached = {}
+        if diff and len(selected) > 1:
+            data, cached = batch_patches(diff, [p for _, p in selected])
+        elif diff:
             data = git(*diff, "--unified=1", "--patch", "--", *(p for _, p in selected), limit=budget)
         else:
             data = b""
@@ -286,7 +351,7 @@ def preview(args: list[str]) -> str:
         lines = data[:budget].decode(errors="replace").splitlines()
         if len(data) > budget or len(lines) > count:
             if len(selected) > 1:
-                summary.extend(excerpts(diff, selected, budget, count, None))
+                summary.extend(excerpts(diff, selected, budget, count, None, cached))
                 continue
             summary.extend(lines[:count])
             summary.append("[partial preview: remaining lines or hunks omitted]")

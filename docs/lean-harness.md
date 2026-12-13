@@ -57,6 +57,31 @@ file/commit pairs. All eligible files had such a line in 17 → 49 commits;
 combined preview bytes fell from 380,702 to 312,031. The 40-path cap still
 matters. This measures breadth, not completeness or general defect recall.
 
+### Offline review replay
+
+Run from the repository root with local history. The first command measures
+the default preview; the second follows up to four pages of one large commit.
+Neither calls a model.
+
+```sh
+python3.12 -B tests/benchmark_review.py --tip 7f53c4b1
+python3.12 -B tests/benchmark_review.py --tip 0629111ee --count 1 --pages 4
+```
+
+On the same 50 first-parent commits, comparing `a02530ca` to batched Git
+reads on macOS reduced Git calls from 499 to 202 (worst preview 44 → 5).
+Median in-process preview time was 47.6 → 21.7 ms, maximum 268.9 → 32.0 ms.
+First-page output was nearly flat (312,031 → 312,179 bytes). The replay
+counts file sections with a visible `+` or `-` line, excluding `+++ ` and
+`--- ` headers. Using that same counter on both versions gave 294 → 320
+file/commit pairs and 3,485 → 3,495 changed lines. This counter differs
+from the earlier exploratory comparison above.
+
+The four-page run showed changed lines for all 160 eligible files in
+`0629111ee`, with 16 Git calls and 35,252 bytes across four bounded results.
+A disposable OpenCode 2.5.1 service with a local test provider also confirmed
+`/review staged page 2` returned only file 41 from a 41-file fixture.
+
 In separate disposable fixtures with 400 repeated lines and a final marker
 in a second file, raw Git diff / search output was 5,422 / 9,517 bytes.
 RTK 1.3.0 returned 1,607 / 682 and the shared views returned 152 / 113

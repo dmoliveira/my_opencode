@@ -68,8 +68,10 @@ The profile uses the built-in agents, one short instruction file and a
   skip untracked symlinks and binary files. File/directory replacements can
   omit an overlapping path to avoid expanding a directory into excluded files.
   For large patches the helper samples files before later hunks. Generated
-  paths and lockfiles sort last. Each section selects up to 40 safe paths,
-  numbered across sections. Use `/review staged file 2 hunk 3` to expand
+  paths and lockfiles sort last. Each page takes up to 40 safe paths **per
+  section**. When prompted, repeat the same scope with `page N`, e.g.
+  `/review page 2` locally or `/review commit <sha> page 2` for history.
+  File numbers span all sections and pages. Use `/review staged file 2 hunk 3` to expand
   one excerpt, `/review file 2` for a local file or `/review commit <sha>
   file 2` for history. Numbers refer to the current selection, not stable IDs:
   verify the path again after edits. Hunks use one line of Git context.
