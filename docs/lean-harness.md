@@ -34,7 +34,22 @@ evidence and `related` pairs reuse the same project and home paths,
 rebuilding the private home for each arm. `related` compares three individual `show`
 commands with one batch, timing the actual tool calls and checking that
 both return identical source. Runs alternate which side goes first;
-`--candidate-first` reverses that order. `parallel` explicitly launches two restricted
+`--candidate-first` reverses that order.
+
+For a balanced comparison, `--both-orders` on `benchmark_lean_flow.py` or
+`benchmark_lean_v2.py` runs each pair again in the opposite order. This
+doubles the model calls. A single report contains distinct `:baseline-first`
+and `:candidate-first` task IDs, ready for strict evaluation. Each task
+reuses the same absolute paths with fresh runtime state. Evidence cases
+generate their inputs once across all four calls. The two observations
+are repeats of one task, not two independent accuracy samples.
+
+For `callers`, `traceback`, `cache` and `matches`, one balanced run built
+four evidence fixtures instead of eight. Five alternating local trials
+after warm-up took 922 → 479 ms median for preparation and grading with
+model calls stubbed out. The number of model calls stays the same.
+
+`parallel` explicitly launches two restricted
 writer CLIs in different worktrees, verifies their paths and uses a
 separate parent CLI for integration review. It sums all three sessions'
 usage once, and measures wall time including setup and integration against

@@ -1,0 +1,59 @@
+"""Exercise evidence generation and grading without contacting a provider."""
+
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import benchmark_lean_flow as flow
+
+
+class FlowBenchmarkTests(unittest.TestCase):
+    def test_both_orders_freeze_one_fixture_and_preserve_each_grade(self):
+        visits = []
+
+        def prepare(case, root, shared):
+            return b"original", b"short", "Which tests?", ("two tests",)
+
+        def simulate(task, project, home, model, prompt):
+            visits.append(((project / "evidence.txt").read_bytes(), project, home, prompt))
+            self.assertFalse((home / "residue").exists())
+            (home / "residue").touch()
+            answer = "two tests" if len(visits) != 3 else "two tests EXTRA"
+            calls = [{"tool": "read", "state": {"status": "completed"}}]
+            return {"task_id": task}, answer, calls
+
+        with patch.object(flow, "inputs", side_effect=prepare) as inputs, patch.object(flow, "measure", simulate):
+            report = flow.compare(["callers", "matches"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual(inputs.call_count, 2)
+        self.assertEqual([v[0] for v in visits], [b"original", b"short", b"short", b"original",
+                                                 b"short", b"original", b"original", b"short"])
+        for group in (visits[:4], visits[4:]):
+            self.assertEqual(len({v[1:] for v in group}), 1)
+            self.assertFalse(group[0][1].exists())
+        self.assertNotEqual(visits[0][1], visits[4][1])
+        for rows in report.values():
+            self.assertEqual([r["task_id"] for r in rows], [
+                "callers:baseline-first", "callers:candidate-first", "matches:candidate-first", "matches:baseline-first",
+            ])
+        self.assertTrue(all(row["passed"] for row in report["baseline"]))
+        self.assertEqual([r["passed"] for r in report["candidate"]], [True, False, True, True])
+
+    def test_default_run_uses_real_definition_evidence_and_requires_one_successful_read(self):
+        observations = []
+
+        def simulate(task, project, home, model, prompt):
+            data = (project / "evidence.txt").read_bytes()
+            observations.append(data)
+            status = "error" if len(observations) == 1 else "completed"
+            return {"task_id": task}, "false true false", [{"tool": "read", "state": {"status": status}}]
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["definition"], "fixture", Path.cwd())
+        self.assertEqual(report["baseline"], [{"task_id": "definition", "passed": False}])
+        self.assertEqual(report["candidate"], [{"task_id": "definition", "passed": True}])
+        self.assertIn(b"ColdWindow", observations[0])
+        self.assertNotIn(b"ColdWindow", observations[1])
+        for data in observations:
+            self.assertIn(b"size >= 4096 and hits * 4 >= size * 3", data)

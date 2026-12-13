@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from benchmark_lean_v2 import ROOT, measure, render
+from benchmark_lean_v2 import ROOT, measure, order_options, orders, record_pair, render
 
 CASES = ("review", "checks", "traceback", "outline", "definition", "related", "callers", "together",
          "cache", "ci", "matches", "skills", "parallel")
@@ -267,10 +267,9 @@ def skill_fixtures(project: Path) -> list[str]:
     return names
 
 
-def observe(case: str, model: str, root: Path, shared: Path, order: list[str]) -> dict:
-    repo = root / "fixture"
-    repo.mkdir()
-    old, new, question, required = inputs(case, repo, shared)
+def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str, tuple[str, ...]],
+            order: list[str]) -> dict:
+    old, new, question, required = evidence
     project = root / "observation"
     project.mkdir()
     actions = ["read"]
@@ -401,32 +400,46 @@ def delivery(root: Path, shared: Path, model: str, split: bool) -> dict:
                 elapsed_seconds=round(time.monotonic() - start, 3))
 
 
+def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool = False,
+            both_orders: bool = False) -> dict:
+    results = {"baseline": [], "candidate": []}
+    for index, case in enumerate(cases):
+        with tempfile.TemporaryDirectory(prefix="lean-pair-") as tmp:
+            root = Path(tmp).resolve()
+            # Reuse the same evidence in both directions. Even a local test
+            # log can differ between runs (timings, temp paths, Git IDs).
+            evidence = None
+            if case not in {"parallel", "related"}:
+                fixture = root / "fixture"
+                fixture.mkdir()
+                evidence = inputs(case, fixture, shared)
+            for order in orders(index, candidate_first, both_orders):
+                work = root / "run" if both_orders else root
+                if both_orders:
+                    work.mkdir(mode=0o700)
+                if evidence is not None:
+                    pair = observe(case, model, work, evidence, order)
+                elif case == "parallel":
+                    pair = {arm: delivery(work / arm, shared, model, arm == "candidate") for arm in order}
+                else:
+                    pair = related(work, model, order)
+                record_pair(results, pair, order, both_orders)
+                if both_orders:
+                    shutil.rmtree(work)
+    return results
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True)
     parser.add_argument("--case", choices=CASES, action="append", required=True)
-    parser.add_argument("--candidate-first", action="store_true", help="reverse the alternating run order")
+    order_options(parser)
     parser.add_argument("--shared", type=Path, default=(ROOT / "AGENTS.md").resolve().parent)
     args = parser.parse_args()
     if len(set(args.case)) != len(args.case):
         parser.error("duplicate case")
-    results = {"baseline": [], "candidate": []}
-    for index, case in enumerate(args.case):
-        order = list(results)
-        if bool(index % 2) != args.candidate_first:
-            order.reverse()
-        with tempfile.TemporaryDirectory(prefix="lean-pair-") as tmp:
-            root = Path(tmp).resolve()
-            shared = args.shared.resolve(strict=True)
-            if case == "parallel":
-                pair = {arm: delivery(root / arm, shared, args.model, arm == "candidate") for arm in order}
-            elif case == "related":
-                pair = related(root, args.model, order)
-            else:
-                pair = observe(case, args.model, root, shared, order)
-            for arm, rows in results.items():
-                rows.append(pair[arm])
-    print(json.dumps(results))
+    print(json.dumps(compare(args.case, args.model, args.shared.resolve(strict=True),
+                             candidate_first=args.candidate_first, both_orders=args.both_orders)))
 
 
 if __name__ == "__main__":
