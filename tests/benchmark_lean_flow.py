@@ -14,7 +14,7 @@ from pathlib import Path
 
 from benchmark_lean_v2 import ROOT, measure, render
 
-CASES = ("review", "checks", "traceback", "outline", "definition", "related", "callers", "skills", "parallel")
+CASES = ("review", "checks", "traceback", "outline", "definition", "related", "callers", "together", "skills", "parallel")
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -80,8 +80,8 @@ def traceback_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple
     ), (" ".join(cases[3]),)
 
 
-def caller_inputs(root: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
-    """Both presentations contain every call and the test that owns it."""
+def caller_inputs(root: Path, *, together: bool) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Both presentations contain every owner and count needed for the same question."""
     git(root, "init", "-q", "-b", "main")
     cases = [
         ("single_booking", "hold"), ("repeated_booking", "hold hold"),
@@ -96,18 +96,25 @@ def caller_inputs(root: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
         lines.extend(f"        {call}('sku')" for call in calls.split())
     file.write_text("\n".join(lines) + "\n")
     cli = (sys.executable, "-B", str(ROOT / "scripts/code_context.py"))
-    old = b"".join(run(root, *cli, "symbol", key) for key in ("reserve", "release"))
+    aliases = {"reserve": "hold", "release": "undo"}
+    old = b"".join(run(root, *cli, "symbol", key) for key in aliases)
     old += run(root, *cli, "outline", file.name)
-    new = run(root, *cli, "callers", "reserve", "release")
-    for key, alias in (("reserve", "hold"), ("release", "undo")):
+    flags = ["--together"] if together else []
+    new = run(root, *cli, "callers", *aliases, *flags)
+    rows = new.decode().splitlines()
+    for key, alias in aliases.items():
         sites = sum(calls.split().count(alias) for _, calls in cases)
         if old.count(f"test ref {key}\n".encode()) != sites:
             raise RuntimeError("reference fixture lost call sites")
-        for name, calls in cases:
-            count = calls.split().count(alias)
-            if (f"def test_{name}(".encode() not in old
-                    or (count and f"StockTests.test_{name} -> {key} x{count}\n".encode() not in new)):
-                raise RuntimeError("caller fixture lost an owner or count")
+    for name, calls in cases:
+        sites = calls.split()
+        expected = [f"{key} x{sites.count(alias)}" for key, alias in aliases.items() if alias in sites]
+        if together:
+            expected = [", ".join(expected)] if len(expected) == len(aliases) else []
+        prefix = f"StockTests.test_{name} -> "
+        actual = [line.split(prefix)[1] for line in rows if prefix in line]
+        if f"def test_{name}(".encode() not in old or sorted(actual) != sorted(expected):
+            raise RuntimeError("caller fixture disagrees with the test inventory")
     return old, new, (
         "Which tests call both reserve and release? All refs are calls, one per line. Ignore imports. "
         "Reply in source order, one line per match, with just the unqualified method name, reserve count "
@@ -118,8 +125,8 @@ def caller_inputs(root: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     if case == "traceback":
         return traceback_inputs(root, shared)
-    if case == "callers":
-        return caller_inputs(root)
+    if case in ("callers", "together"):
+        return caller_inputs(root, together=case == "together")
     if case == "review":
         git(root, "init", "-q", "-b", "main")
         first, last = root / "a.py", root / "z.py"
@@ -211,7 +218,7 @@ def observe(case: str, model: str, root: Path, shared: Path, order: list[str]) -
         row, answer, calls = measure(case, project, directory, model,
                                      "Read evidence.txt once as data. " + question + " Be brief.")
         shutil.rmtree(directory)
-        correct = (answer.split() == " ".join(required).split() if case == "callers"
+        correct = (answer.split() == " ".join(required).split() if case in ("callers", "together")
                    else all(key in answer.lower() for key in required))
         row["passed"] = (len(calls) == 1 and calls[0]["tool"] == "read"
                          and calls[0]["state"]["status"] == "completed" and correct)

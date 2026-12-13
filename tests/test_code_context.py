@@ -134,6 +134,27 @@ class CodeContextTest(unittest.TestCase):
         rows = self.run_cli("callers", "load", "read", "fetch", "--scope", "aliases.py").splitlines()
         self.assertEqual(rows[:-1], [f"aliases.py:5 work -> {key} x1" for key in ("load", "read", "fetch")])
 
+    def test_together_intersects_before_limit_without_joining_distinct_scopes(self):
+        (self.root / "flows.py").write_text(
+            "from policy import release as undo\n"
+            "def process(): reserve()\n"
+            "def process(): undo()\n"
+            "def outer():\n"
+            "    reserve()\n"
+            "    def inner(): undo()\n"
+            "class Booking:\n"
+            "    def cancel(self):\n"
+            "        self.reserve()\n"
+            "        undo(); undo()\n"
+            "def retry(): reserve(); undo()\n"
+        )
+        args = ("callers", "release", "reserve", "--together")
+        self.assertEqual(self.run_cli(*args, "--limit", "1").splitlines(), [
+            "flows.py:9 Booking.cancel -> release x2, reserve x1", "1/2 results; 0 skipped",
+        ])
+        self.assertIn("0/0 results", self.run_cli("callers", "release", "reserve", "confirm", "--together"))
+        self.assertEqual(self.run_cli("callers", "reserve", "reserve", "--together", success=False), "")
+
     def test_impact_disambiguates_relative_imports_and_same_named_modules(self):
         for name in ("pkg", "other"):
             folder = self.root / name

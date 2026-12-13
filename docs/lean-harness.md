@@ -21,7 +21,9 @@ Review compares a sequential staged preview with the new helper on two
 seeded boundary errors. Checks, outline and definition compare raw versus selected
 evidence. `traceback` compares a seven-failure unittest log with the fourth
 block replayed from that same log. `callers` compares two reference lists
-and a file outline with the callers of both names. Skills uses seven
+and a file outline with a batch of caller lookups. Substitute `--case together`
+for `--case callers` to use `--together` on the same question. These are two
+presentations of one task, not independent accuracy samples. Skills uses seven
 unrelated synthetic descriptions. These tasks measure model consumption of
 one evidence file; local preparation is outside the model timer. The
 evidence and `related` pairs reuse the same project and home paths,
@@ -198,6 +200,17 @@ reads matched within each pair. Times were 6.257 → 5.706 s and 5.329 →
 5.358 s. The second trial failed strict evaluation by 29 ms. The batch
 improves local lookup time; the model trials alone do not meet the
 threshold for changing defaults.
+
+With `--case together`, the candidate returned only the three owners with
+both operations. Evidence fell from 1,091 to 244 bytes. All four answers
+were exact, with one read and two turns per arm. The follow-up prompt was
+275 tokens smaller in each trial. The first candidate lost 1,152 cache
+reads and **failed strict evaluation** by 877 uncached tokens. In reverse
+order, cache reads matched and uncached input fell by 275. Across these
+two trials total tokens fell from 5,922 to 5,372, elapsed time from 10.397
+to 9.599 s, and uncached input **rose** from 3,524 to 4,126. Use the filter
+when the caller intersection is the question; prompt size alone does not
+predict cache reuse.
 
 ### Related definitions
 

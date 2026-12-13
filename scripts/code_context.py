@@ -118,7 +118,7 @@ def scope_nodes(scope: ast.AST, selected: frozenset[type]):
 
 
 def python_symbols(scope: ast.AST, keys: tuple[str, ...], inherited: dict[str, set[str]] | None = None,
-                   *, owner: str = "", calls: dict[str, list[int]] | None = None):
+                   *, owner: str = "", calls: dict[str, list[int]] | None = None, together: bool = False):
     """Resolve import aliases locally, never across sibling functions."""
     key = keys[0]  # Ordinary symbol lookups have exactly one key.
     nested, reads = [], []
@@ -179,12 +179,20 @@ def python_symbols(scope: ast.AST, keys: tuple[str, ...], inherited: dict[str, s
     for child in nested:
         if calls is not None and isinstance(child, DEFINITIONS):
             name = f"{owner}.{child.name}" if owner else child.name
-            yield from python_symbols(child, keys, outer, owner=name, calls={})
+            yield from python_symbols(child, keys, outer, owner=name, calls={}, together=together)
         else:
-            yield from python_symbols(child, keys, outer, owner=owner, calls=calls)
+            yield from python_symbols(child, keys, outer, owner=owner, calls=calls, together=together)
     if calls and isinstance(scope, (ast.Module, *DEFINITIONS)):
-        for name, lines in calls.items():
-            yield Hit(min(lines), f"{owner or '<module>'} -> {name} x{len(lines)}", callee=name)
+        # Intersect inside the actual AST scope, before ranking or clipping.
+        # Joining printed names would combine distinct same-named definitions.
+        label = owner or "<module>"
+        if together:
+            if len(calls) == len(keys):
+                counts = ", ".join(f"{k} x{len(calls[k])}" for k in keys)
+                yield Hit(min(map(min, calls.values())), f"{label} -> {counts}", callee=keys[0])
+        else:
+            for name, lines in calls.items():
+                yield Hit(min(lines), f"{label} -> {name} x{len(lines)}", callee=name)
 
 
 def text_hits(path: Path, text: str, mode: str, key: str, word: re.Pattern[str]):
@@ -341,7 +349,8 @@ def show(requests: list[tuple[Path, str]], line: int | None, limit: int, budget:
                     for item, count, portion in zip(items, counts, budgets, strict=True))
 
 
-def file_hits(path: Path, text: str, mode: str, target: Path | None, keys: tuple[str, ...], word: re.Pattern[str]):
+def file_hits(path: Path, text: str, mode: str, target: Path | None, keys: tuple[str, ...],
+              word: re.Pattern[str], together: bool):
     tree = ast.parse(text) if path.suffix == ".py" else None
     if path == target and mode == "impact":
         return [Hit(1, "source", True)]
@@ -352,7 +361,7 @@ def file_hits(path: Path, text: str, mode: str, target: Path | None, keys: tuple
     if mode == "symbol":
         return sorted(set(python_symbols(tree, keys)))
     if mode == "callers":
-        return sorted(python_symbols(tree, keys, calls={}))
+        return sorted(python_symbols(tree, keys, calls={}, together=together))
     line = min((node.lineno for node, _ in statements(tree)
                 if isinstance(node, (ast.Import, ast.ImportFrom)) and imports_target(node, path, target)),
                default=None)
@@ -360,7 +369,7 @@ def file_hits(path: Path, text: str, mode: str, target: Path | None, keys: tuple
 
 
 def scan(mode: str, query: str, scope: Path, limit: int,
-         extra: tuple[str, ...] = ()) -> tuple[list[str], int, int, bool]:
+         extra: tuple[str, ...] = (), *, together: bool = False) -> tuple[list[str], int, int, bool]:
     target = Path(query) if mode not in ("symbol", "callers") else None
     key = target.stem if target else query
     if target and target.name == "__init__.py" and target.parent.name:
@@ -368,6 +377,9 @@ def scan(mode: str, query: str, scope: Path, limit: int,
     keys = tuple(dict.fromkeys((key, *extra)))
     if target is None and (len(extra) >= 8 or not all(k.isidentifier() for k in keys)):
         raise ValueError("expected 1–8 identifiers")
+    if together and len(keys) < 2:
+        raise ValueError("--together requires at least two distinct names")
+    present = all if together else any
     word = re.compile(r"\b(?:" + "|".join(map(re.escape, keys)) + r")\b")
     groups = {k: ([], [], []) for k in keys}  # definitions, tests, other references
     total = skipped = scanned = 0
@@ -386,12 +398,12 @@ def scan(mode: str, query: str, scope: Path, limit: int,
                 raise ValueError("unsupported file")
             text = data.decode("utf-8")
             nearby = mode == "impact" and path.stem in (f"test_{key}", f"{key}_test", f"{key}.test", f"{key}.spec")
-            if path != target and not nearby and (not any(k in text for k in keys) or not word.search(text)):
+            if path != target and not nearby and (not present(k in text for k in keys) or not word.search(text)):
                 continue
             test = (nearby or "tests" in path.parts or "test" in path.parts or path.name.startswith("test_")
                     or path.stem.endswith(("_test", ".test", ".spec")))
             found = False
-            for hit in file_hits(path, text, mode, target, keys, word):
+            for hit in file_hits(path, text, mode, target, keys, word, together):
                 found = True
                 group = groups[hit.callee or key][0 if hit.definition else 1 if test else 2]
                 if len(group) < limit:
@@ -420,6 +432,7 @@ def main() -> int:
     parser.add_argument("mode", choices=("outline", "symbol", "callers", "impact", "show"))
     parser.add_argument("query", help="relative source file, or identifier for symbol/callers")
     parser.add_argument("definition", nargs="*", help="show: Python names, optionally qualified; callers: more names")
+    parser.add_argument("--together", action="store_true", help="callers: require all names in the same owner")
     parser.add_argument("--also", action="append", nargs=2, metavar=("PATH", "NAME"), default=[],
                         help="show: add a definition from another Python file (repeatable)")
     parser.add_argument("--line", type=int, help="show: start at this absolute line inside the definition")
@@ -427,6 +440,8 @@ def main() -> int:
     parser.add_argument("--limit", type=int, help="results (default 25), or total source lines for show (default 100)")
     parser.add_argument("--max-bytes", type=int, default=3200, help="total output budget (default 3200)")
     args = parser.parse_args()
+    if args.together and args.mode != "callers":
+        parser.error("--together requires callers")
     if args.mode == "show":
         if not args.definition or args.scope != Path(".") or (args.line is not None and args.line < 1):
             parser.error("use show PATH NAME [NAME ...] [--also PATH NAME] or show PATH NAME --line N")
@@ -442,7 +457,8 @@ def main() -> int:
             requests.extend((Path(path), symbol) for path, symbol in args.also)
             sys.stdout.buffer.write(show(requests, args.line, args.limit, args.max_bytes))
             return 0
-        rows, total, skipped, capped = scan(args.mode, args.query, args.scope, args.limit, tuple(args.definition))
+        rows, total, skipped, capped = scan(args.mode, args.query, args.scope, args.limit, tuple(args.definition),
+                                            together=args.together)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(str(exc) if isinstance(exc, ValueError) else "Git source scan unavailable", file=sys.stderr)
         return 1
