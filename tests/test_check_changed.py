@@ -35,6 +35,11 @@ class ChangedChecksTest(unittest.TestCase):
             (repo / "README.md").write_text("Original\n")
             git("add", "README.md", "scripts", "tests")
             git("commit", "-m", "base")
+            with patch.object(check_changed, "ROOT", repo):
+                clean = check_changed.changed_files(None)
+                self.assertFalse(clean.paths)
+                self.assertEqual(clean, check_changed.changed_files("HEAD"))
+                self.assertEqual(clean, check_changed.changed_files(clean.base))
             git("switch", "-c", "feature")
             (repo / "scripts/example.py").write_text("VALUE = 1\n")
             git("add", "scripts/example.py")
@@ -61,6 +66,9 @@ class ChangedChecksTest(unittest.TestCase):
                 git("rm", "-q", "--", "scripts/example.py")
                 (repo / "new\nname").touch()
                 self.assertEqual(check_changed.changed_files(None).paths, paths | {"new\nname"})
+                git("mv", "--", "README.md", "  leading \tspace.md")
+                self.assertEqual(check_changed.changed_files(None).paths,
+                                 paths | {"new\nname", "  leading \tspace.md"})
                 output = io.StringIO()
                 with redirect_stdout(output):
                     self.assertNotEqual(check_changed.run(test), 0)
