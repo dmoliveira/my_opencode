@@ -148,7 +148,16 @@ make code-context MODE=symbol QUERY=changed_files
 python3 scripts/code_context.py outline scripts/lean_review.py
 python3 scripts/code_context.py impact scripts/check_changed.py --scope tests
 python3 scripts/code_context.py symbol changed_files --limit 6 --max-bytes 1200
+python3 scripts/code_context.py show scripts/check_changed.py changed_files --max-bytes 4096
+python3 scripts/code_context.py show tests/test_code_context.py CodeContextTest.run_cli
 ```
+
+When you know the Python file and name, `show` skips the search and prints
+only that function, method or class, including decorators and source line
+numbers. It never imports the target. Use `Class.method` or `--line N` to
+resolve a duplicate name. For a large body, repeat with the suggested
+absolute `--line N` to continue. The default is 100 source lines and 3,200
+bytes. A clipped single line is marked; use a larger byte budget to see more.
 
 Python uses the AST for signatures, module and class bindings, imports and
 possible references. Import aliases follow nested functions and respect

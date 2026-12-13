@@ -13,12 +13,12 @@ answers, code or commands.
 shared=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent)')
 make integration-check SHARED_TOOLS="$shared"
 python3 tests/benchmark_lean_flow.py --shared "$shared" --model 'openai/gpt-6.3-astra#low' \
-  --case review --case checks --case outline --case skills --case parallel > flow.json
+    --case review --case checks --case outline --case definition --case skills --case parallel > flow.json
 python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --compact --input flow.json
 ```
 
 Review compares a sequential staged preview with the new helper on two
-seeded boundary errors. Checks and outline compare raw versus selected
+seeded boundary errors. Checks, outline and definition compare raw versus selected
 evidence; skills uses seven unrelated synthetic descriptions. These tasks
 measure model consumption of one evidence file; local preparation is
 outside the model timer. `parallel` explicitly launches two restricted
@@ -109,6 +109,21 @@ real importers and removed three false positives: a parameter called
 `engine` and two imports of `unrelated.engine`. The outline kept 25 of
 34 signatures in view; adding return types grew it from 1,827 to 2,120
 bytes. These are local CLI times, not model latencies.
+
+For a known Python definition, `show PATH NAME --max-bytes 4096` returned
+all 153 source lines across these five requests in 8,272 bytes, including
+headers and line numbers: `lean_review.batch_patches`, `check_changed.changed_files`,
+`selftest.run_script`, `lsp_command._extract_symbols` and
+`lean_context.cache_diagnostics` under `scripts/`. The default 3,200-byte
+budget split `changed_files` across two reads. Following the suggested
+line reproduced the larger result without gaps or repeated source.
+
+In a separate `--case definition` pair on `openai/gpt-6.3-astra#low`,
+the prompt asked for three boundary outcomes of `WarmWindow.accepts` in
+a synthetic module with a similarly named method. Both answers passed
+using one read and two turns. The evidence file shrank from 6,018 to
+153 bytes. Total tokens were 4,893 → 2,600, uncached input 3,715 → 1,422
+and elapsed time 5.131 → 4.558 s. One pair cannot establish typical savings.
 
 ### Command output size
 

@@ -44,11 +44,13 @@ def signature(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> Hi
 
 def statements(tree: ast.Module):
     # Outlines and imports don't need to visit expression trees.
-    stack = [tree]
+    stack = [(tree, "")]
     while stack:
-        node = stack.pop()
-        yield node
-        stack.extend(child for child in ast.iter_child_nodes(node)
+        node, name = stack.pop()
+        if isinstance(node, DEFINITIONS):
+            name = f"{name}.{node.name}" if name else node.name
+        yield node, name
+        stack.extend((child, name) for child in ast.iter_child_nodes(node)
                      if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)))
 
 
@@ -146,7 +148,7 @@ def sources(mode: str, target: Path | None, scope: Path) -> list[Path]:
         raise ValueError("expected a relative source path")
     # Restrict Git itself so a small lookup also works in a very large checkout.
     specs = [str(target)] if target else []
-    if mode != "outline":
+    if mode in {"symbol", "impact"}:
         specs.append(str(scope))
     candidates = set()
     for name in names("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *specs):
@@ -159,9 +161,69 @@ def sources(mode: str, target: Path | None, scope: Path) -> list[Path]:
     if target is not None and target not in candidates:
         raise ValueError("expected an eligible Git source path relative to the working directory")
     paths = [target] if target else []
-    if mode != "outline":
+    if mode in {"symbol", "impact"}:
         paths.extend(p for p in sorted(candidates) if p != target and p.is_relative_to(scope))
     return paths
+
+
+def bounded(text: str, budget: int) -> bytes:
+    raw = text.encode()
+    if len(raw) <= budget:
+        return raw
+    return raw[:budget - 3].decode(errors="ignore").encode() + b"..."
+
+
+def show(path: Path, symbol: str, line: int | None, limit: int, budget: int) -> bytes:
+    """Read precisely one Python definition, including its decorators, without importing it."""
+    if path.suffix != ".py" or not all(part.isidentifier() for part in symbol.split(".")):
+        raise ValueError("expected a Python file and a name such as Parser.parse")
+    sources("show", path, Path("."))
+    try:
+        data = source(path)
+        if len(data) > FILE_LIMIT:
+            raise ValueError
+        text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        tree = ast.parse(text)
+    except (OSError, ValueError, SyntaxError, RecursionError):
+        raise ValueError("target unavailable, oversized or invalid") from None
+
+    matches = []
+    for node, name in statements(tree):
+        if not isinstance(node, DEFINITIONS) or symbol not in (node.name, name):
+            continue
+        first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+        if line is None or first <= line <= node.end_lineno:
+            matches.append((first, node.end_lineno, name))
+    if not matches:
+        raise ValueError("no matching definition at this location")
+    if len(matches) > 1:
+        options = ", ".join(f"{name}:{start}" for start, _, name in sorted(matches)[:6])
+        message = f"ambiguous; use a qualified name or --line N: {options}"
+        raise ValueError(bounded(message, budget - 1).decode())
+
+    first, last, name = matches[0]
+    start = line or first
+    header = f"{ascii(str(path))[1:-1]}:{first}-{last} {name}"
+    output = bytearray(bounded(header, budget // 3) + b"\n")
+    rows = text.split("\n")
+    for number in range(start, min(start + limit, last + 1)):
+        row = f"{number}: {rows[number - 1]}"
+        remaining = budget - len(output) - 1
+        available = remaining if number == last else remaining - 48
+        if len(row.encode()) > available:
+            if number != start:
+                output.extend(f"[more: --line {number}]\n".encode())
+                break
+            # A single oversized line must not send the caller back to itself.
+            output.extend(bounded(row, remaining - 48) + b"\n")
+            more = f"; more: --line {number + 1}" if number < last else ""
+            output.extend(f"[line clipped{more}]\n".encode())
+            break
+        output.extend(row.encode() + b"\n")
+    else:
+        if start + limit <= last:
+            output.extend(f"[more: --line {start + limit}]\n".encode())
+    return bytes(output)
 
 
 def file_hits(path: Path, text: str, mode: str, target: Path | None, key: str, word: re.Pattern[str]):
@@ -171,10 +233,10 @@ def file_hits(path: Path, text: str, mode: str, target: Path | None, key: str, w
     if tree is None:
         return text_hits(path, text, mode, key, word)
     if mode == "outline":
-        return sorted(signature(node) for node in statements(tree) if isinstance(node, DEFINITIONS))
+        return sorted(signature(node) for node, _ in statements(tree) if isinstance(node, DEFINITIONS))
     if mode == "symbol":
         return sorted(set(python_symbols(tree, key)))
-    line = min((node.lineno for node in statements(tree)
+    line = min((node.lineno for node, _ in statements(tree)
                 if isinstance(node, (ast.Import, ast.ImportFrom)) and imports_target(node, path, target)),
                default=None)
     return [Hit(line, "import")] if line else []
@@ -228,15 +290,27 @@ def scan(mode: str, query: str, scope: Path, limit: int) -> tuple[list[str], int
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("outline", "symbol", "impact"))
-    parser.add_argument("query", help="relative file for outline/impact, identifier for symbol")
+    parser.add_argument("mode", choices=("outline", "symbol", "impact", "show"))
+    parser.add_argument("query", help="relative source file, or identifier for symbol")
+    parser.add_argument("definition", nargs="?", help="show: Python name or qualified name")
+    parser.add_argument("--line", type=int, help="show: start at this absolute line inside the definition")
     parser.add_argument("--scope", type=Path, default=Path("."), help="limit reference search to a subtree")
-    parser.add_argument("--limit", type=int, default=25)
+    parser.add_argument("--limit", type=int, help="result limit (default 25), or source lines for show (default 100)")
     parser.add_argument("--max-bytes", type=int, default=3200)
     args = parser.parse_args()
+    if args.mode == "show":
+        if not args.definition or args.scope != Path(".") or (args.line is not None and args.line < 1):
+            parser.error("use show PATH NAME [--line N] with a positive line number")
+    elif args.definition is not None or args.line is not None:
+        parser.error("only show accepts a definition name or --line")
+    if args.limit is None:
+        args.limit = 100 if args.mode == "show" else 25
     if not 128 <= args.max_bytes <= 12000 or not 1 <= args.limit <= 200:
         parser.error("use 128–12000 bytes and 1–200 results")
     try:
+        if args.mode == "show":
+            sys.stdout.buffer.write(show(Path(args.query), args.definition, args.line, args.limit, args.max_bytes))
+            return 0
         rows, total, skipped, capped = scan(args.mode, args.query, args.scope, args.limit)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(str(exc) if isinstance(exc, ValueError) else "Git source scan unavailable", file=sys.stderr)
@@ -251,7 +325,7 @@ def main() -> int:
         if len(raw) >= available:
             if shown:
                 break
-            raw = raw[:available - 4].decode(errors="ignore").encode() + b"..."
+            raw = bounded(row, available - 1)
         output.extend(raw + b"\n")
         shown += 1
     output.extend(f"{shown}/{total} results; {skipped} skipped{'; scan capped' if capped else ''}\n".encode())

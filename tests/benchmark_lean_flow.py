@@ -14,7 +14,7 @@ from pathlib import Path
 
 from benchmark_lean_v2 import ROOT, measure, render
 
-CASES = ("review", "checks", "outline", "skills", "parallel")
+CASES = ("review", "checks", "outline", "definition", "skills", "parallel")
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -73,6 +73,21 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         new = run(root, sys.executable, "-B", str(ROOT / "scripts/code_context.py"), "outline", file.name)
         return file.read_bytes(), new, "List both function names, parameters, types and default values.", (
             "parse_item", "retries", "17", "reset_parser", "reason", "str")
+    if case == "definition":
+        file = root / "windows.py"
+        git(root, "init", "-q", "-b", "main")
+        file.write_text(
+            "class ColdWindow:\n    def accepts(self, size, hits): return hits > 0\n\n"
+            + "".join(f"DEFAULT_{i} = ({i}, {i * 10}, 'fallback value')\n" for i in range(140))
+            + "\nclass WarmWindow:\n    @staticmethod\n    def accepts(size, hits):\n"
+            "        return size >= 4096 and hits * 4 >= size * 3\n"
+        )
+        new = run(root, sys.executable, "-B", str(ROOT / "scripts/code_context.py"),
+                  "show", file.name, "WarmWindow.accepts")
+        return file.read_bytes(), new, (
+            "What does WarmWindow.accepts return for (4095,4095), (8192,6144) and (8192,6143)? "
+            "Reply with only the three booleans in order, separated by spaces."
+        ), ("false true false",)
     if case == "checks":
         payload = ("print('progress: working\\n'*80);print('src/codec.py:71: error: mismatched tag');"
                    "print('progress: working\\n'*80);print('1 failed, 41 passed');exit(1)")

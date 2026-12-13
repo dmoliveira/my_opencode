@@ -90,6 +90,41 @@ class CodeContextTest(unittest.TestCase):
         self.assertNotIn("fake", outline)
         self.assertIn("typed.py:5 def real() -> list[int]", outline)
 
+    def test_show_disambiguates_qualified_names_and_reads_only_the_decorated_definition(self):
+        (self.root / "logic.py").write_text(
+            "raise RuntimeError('must never import this file')\n"
+            "class First:\n    def parse(self): return 'other'\n"
+            "class Second:\n    @staticmethod\n    async def parse(x):\n"
+            "        def nested(): return x\n        return nested()\n"
+            "    def unrelated(self): return 'private'\n"
+        )
+        self.run_cli("show", "logic.py", "parse", success=False)
+        shown = self.run_cli("show", "logic.py", "Second.parse")
+        self.assertIn("logic.py:5-8 Second.parse", shown)
+        self.assertIn("5:     @staticmethod", shown)
+        self.assertIn("8:         return nested()", shown)
+        for outside in ("private", "other", "RuntimeError"):
+            self.assertNotIn(outside, shown)
+        nested = self.run_cli("show", "logic.py", "Second.parse.nested")
+        self.assertIn("logic.py:7-7", nested)
+        self.assertNotIn("return nested()", nested)
+        self.assertIn("First.parse", self.run_cli("show", "logic.py", "parse", "--line", "3"))
+        self.run_cli("show", "logic.py", "Second.parse", "--line", "9", success=False)
+
+    def test_show_can_continue_after_a_long_unicode_line_without_leaving_the_body(self):
+        (self.root / "wide.py").write_text(
+            "def wide():\n    value = '" + "🍒" * 2000 + "'\n    return value\noutside = 99\n"
+        )
+        first = self.run_cli("show", "wide.py", "wide", "--limit", "1")
+        self.assertIn("more: --line 2", first)
+        second = self.run_cli("show", "wide.py", "wide", "--line", "2", "--max-bytes", "128")
+        self.assertLessEqual(len(second.encode()), 128)
+        self.assertIn("line clipped; more: --line 3", second)
+        last = self.run_cli("show", "wide.py", "wide", "--line", "3")
+        self.assertIn("3:     return value", last)
+        self.assertNotIn("outside", last)
+        self.assertNotIn("more:", last)
+
     def test_limits_and_repository_boundary(self):
         (self.root / "bad.py").write_text("def parse_item(")
         (self.root / "secrets.py").write_text("def parse_item(PRIVATE): pass")
@@ -98,5 +133,8 @@ class CodeContextTest(unittest.TestCase):
         self.assertLessEqual(len(result.encode()), 128)
         self.assertIn("skipped", result)
         self.assertNotIn("PRIVATE", self.run_cli("symbol", "parse_item"))
-        for path in ("bad.py", "other.py", "secrets.py", "../outside.py"):
+        (self.root / ".gitignore").write_text("ignored.py\n")
+        (self.root / "ignored.py").write_text("def parse_item(): pass\n")
+        for path in ("bad.py", "other.py", "secrets.py", "../outside.py", "ignored.py"):
             self.run_cli("outline", path, success=False)
+            self.run_cli("show", path, "parse_item", success=False)
