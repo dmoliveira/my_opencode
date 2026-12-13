@@ -7,11 +7,61 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from lean_context import cache_diagnostics, main, recent_growth, report, usage_report
+from lean_context import (
+    cache_breakdown,
+    cache_diagnostics,
+    main,
+    recent_growth,
+    report,
+    usage_report,
+)
 from render_lean_v2 import render
 
 
 class ContextTests(unittest.TestCase):
+    def test_cache_view_counts_short_zero_read_followups_in_one_request(self):
+        usage = {"steps": [
+            {"prompt": 1261, "cacheRead": 0, "seq": 11},
+            {"prompt": 1376, "cacheRead": 0, "cacheWrite": 256, "delta": 115,
+             "seq": 37, "primary": "shell", "label": "PRIVATE"},
+        ]}
+        output = io.StringIO()
+        with (patch.dict(os.environ, OPENCODE_SESSION_ID="ses_fixture"),
+              patch("lean_context.get", return_value=usage) as get,
+              patch("lean_context.render", side_effect=AssertionError("unexpected config read")),
+              redirect_stdout(output)):
+            self.assertEqual(main(["--cache"]), 0)
+        get.assert_called_once_with("experimental/session/ses_fixture/context/usage?topItems=1&includeText=false")
+        text = output.getvalue()
+        self.assertIn("0/1 follow-ups with reads", text)
+        self.assertIn("1,376 = 115 growth + 1,261 prior-size gap", text)
+        self.assertIn("gap 1,261 at step 2 (shell)", text)
+        self.assertNotIn("PRIVATE", text)
+
+    def test_cache_view_credits_reads_above_previous_size_and_excludes_resets(self):
+        steps = [
+            {"prompt": 8000, "seq": 1},
+            {"prompt": 14000, "cacheRead": 8500, "primary": "files", "seq": 2},
+            {"prompt": 15000, "cacheRead": 12000, "primary": "PRIVATE", "seq": 7},
+            {"prompt": 1200, "cacheRead": 0},
+            {"prompt": 1600, "cacheRead": 0, "primary": "compaction"},
+            {"prompt": 1700, "cacheRead": 1800},
+            {"prompt": 1800, "cacheRead": False},
+            {"prompt": 1900, "cacheRead": 500, "delta": 1, "seq": 10},
+            {"prompt": 2000, "cacheRead": 500, "seq": 9},
+            None,
+            {"prompt": 2100, "cacheRead": 0},
+            {"prompt": 2200, "cacheRead": 2200},
+        ]
+        text = " ".join(cache_breakdown(steps))
+        self.assertIn("3/3 follow-ups with reads; 22,700 tokens read; 8 pairs excluded", text)
+        self.assertIn("8,500 = 6,500 growth + 2,000 prior-size gap", text)
+        self.assertIn("growth 5,500 at step 2 (files); gap 2,000 at step 3", text)
+        self.assertNotIn("PRIVATE", text)
+        self.assertIn("no comparable follow-ups", cache_breakdown(steps[:1])[0])
+        self.assertEqual(recent_growth(steps[2:5], 1600), ("", 0))
+        self.assertEqual(recent_growth(steps[7:9], 2000), ("", 0))
+
     def test_brief_uses_one_text_free_request_and_warns_on_recent_peak(self):
         usage = {
             "window": {"measured": 8900, "limit": 12000, "compactionTrigger": 9500},

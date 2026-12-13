@@ -101,6 +101,67 @@ def cache_diagnostics(usage: dict) -> list[str]:
     return lines
 
 
+def growth_between(before: dict, after: dict) -> int | None:
+    """Ignore resets, incomplete measurements and inconsistent adjacent counters."""
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return None
+    previous, current = before.get("prompt"), after.get("prompt")
+    if (type(previous) is not int or type(current) is not int or not 0 < previous <= current
+            or after.get("primary") == "compaction"):
+        return None
+    # Sequence numbers count events, not model calls. Jumps are normal.
+    if ("seq" in before and "seq" in after and
+            (type(before["seq"]) is not int or type(after["seq"]) is not int or after["seq"] <= before["seq"])):
+        return None
+    delta = after.get("delta", current - previous)
+    return delta if type(delta) is int and delta == current - previous else None
+
+
+def cache_breakdown(steps: list[dict]) -> list[str]:
+    """Account for non-read input without assuming the previous prefix was cacheable."""
+    if not isinstance(steps, list):
+        raise TypeError
+    pairs = hits = reads = growth = gap = 0
+    peak_growth = peak_gap = (0, "")
+    for number, (before, after) in enumerate(pairwise(steps), 2):
+        delta = growth_between(before, after)
+        if delta is None:
+            continue
+        read = after.get("cacheRead")
+        if type(read) is not int or not 0 <= read <= after["prompt"]:
+            continue
+        pairs += 1
+        hits += read > 0
+        reads += read
+        # Reads can exceed the prior prompt (e.g. cached assistant output).
+        # Count each non-read token exactly once, including cache writes.
+        uncached = after["prompt"] - read
+        added = min(delta, uncached)
+        shortfall = uncached - added
+        growth += added
+        gap += shortfall
+        primary = after.get("primary")
+        where = f"step {number}"
+        if isinstance(primary, str) and primary in BUCKETS:
+            where += f" ({primary})"
+        if added > peak_growth[0]:
+            peak_growth = added, where
+        if shortfall > peak_gap[0]:
+            peak_gap = shortfall, where
+    excluded = max(len(steps) - 1, 0) - pairs
+    if not pairs:
+        return [f"Cache: no comparable follow-ups; {excluded} pairs excluded."]
+    lines = [
+        f"Cache: {hits}/{pairs} follow-ups with reads; {reads:,} tokens read; {excluded} pairs excluded",
+        f"Uncached input: {growth + gap:,} = {growth:,} growth + {gap:,} prior-size gap",
+    ]
+    peaks = [f"{name} {amount:,} at {where}" for name, (amount, where)
+             in (("growth", peak_growth), ("gap", peak_gap)) if amount]
+    if peaks:
+        lines.append("Peaks: " + "; ".join(peaks))
+    return lines
+
+
 def recent_growth(steps: list[dict], measured: int) -> tuple[str, int]:
     """Measure up to eight adjacent prompt increases ending at the current window."""
     recent = steps[-9:]
@@ -108,14 +169,11 @@ def recent_growth(steps: list[dict], measured: int) -> tuple[str, int]:
     category = ""
     complete_cache = True
     for after, before in pairwise(reversed(recent)):
-        previous, current = before.get("prompt"), after.get("prompt")
-        if (type(previous) is not int or type(current) is not int
-                or current != measured or not 0 < previous <= current):
+        delta = growth_between(before, after)
+        if delta is None or after["prompt"] != measured:
             break
-        delta = current - previous
-        if "delta" in after and (type(after["delta"]) is not int or after["delta"] != delta):
-            break
-        measured = previous
+        current = after["prompt"]
+        measured = before["prompt"]
         pairs += 1
         growth += delta
         if delta > peak:
@@ -319,19 +377,24 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--brief", action="store_true", help="only the current session's usage; one service read")
+    view = parser.add_mutually_exclusive_group()
+    view.add_argument("--brief", action="store_true", help="only the current session's usage; one service read")
+    view.add_argument("--cache", action="store_true", help="split follow-up input into growth and gaps; one service read")
     args = parser.parse_args(argv)
     session = os.getenv("OPENCODE_SESSION_ID", "")
     usage_path = (f"experimental/session/{quote(session, safe='')}/context/usage?topItems=1&includeText=false"
                   if re.fullmatch(r"ses_[A-Za-z0-9_-]+", session) else None)
-    if args.brief:
+    if args.brief or args.cache:
         if not usage_path:
-            print("Context unavailable: --brief requires an active OPENCODE_SESSION_ID.")
+            print("Context unavailable: session views require an active OPENCODE_SESSION_ID.")
             return 1
         try:
             snapshot = get(usage_path)
             if not isinstance(snapshot, dict) or not snapshot:
                 raise ValueError
+            if args.cache:
+                print(*cache_breakdown(snapshot["steps"]), sep="\n")
+                return 0
             lines, warnings = usage_report(snapshot, brief=True)
         except (TypeError, KeyError, AttributeError, ValueError):
             print("Context unavailable: check the current session and OpenCode V2 service.")

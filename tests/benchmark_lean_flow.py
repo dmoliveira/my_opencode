@@ -14,7 +14,8 @@ from pathlib import Path
 
 from benchmark_lean_v2 import ROOT, measure, render
 
-CASES = ("review", "checks", "traceback", "outline", "definition", "related", "callers", "together", "skills", "parallel")
+CASES = ("review", "checks", "traceback", "outline", "definition", "related", "callers", "together",
+         "cache", "skills", "parallel")
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -122,11 +123,44 @@ def caller_inputs(root: Path, *, together: bool) -> tuple[bytes, bytes, str, tup
     ), ("test_cancel 1 1", "test_partial_rollback 2 1", "test_retry_after_release 2 2")
 
 
+def cache_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Replay measured two-turn counts with synthetic IDs and no prompt text."""
+    def row(index: int, prompt: int, reads: int, seconds: float) -> dict:
+        return {
+            "task_id": f"trial-{index}", "turns": 2, "passed": True, "prompt_tokens": prompt,
+            "cached_prompt_tokens": reads, "completion_tokens": 47, "tool_calls": 1, "elapsed_seconds": seconds,
+            "initial_prompt_tokens": 1261 + 2 * index, "initial_cached_prompt_tokens": 0,
+        }
+
+    path = root / "usage.json"
+    path.write_text(json.dumps({
+        "baseline": [row(0, 2912, 1152, 4.899), row(1, 2916, 1152, 5.498)],
+        "candidate": [row(0, 2637, 0, 4.789), row(1, 2641, 1152, 4.810)],
+    }))
+    outputs = []
+    for view in ("--compact", "--brief"):
+        result = subprocess.run(
+            [sys.executable, "-B", str(shared / "scripts/evaluate_efficiency.py"), view,
+             "--strict-tasks", "--zero-cost-unknown", "--input", str(path)],
+            cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False,
+        )
+        if result.returncode != 1 or b"task_uncached_prompt_regression" not in result.stdout:
+            raise RuntimeError("expected a strict cache regression; check the shared evaluator")
+        outputs.append(result.stdout)
+    return *outputs, (
+        "Give the strict verdict (PASS or FAIL), then candidate-minus-baseline follow-up changes in "
+        "prompt tokens, cache reads and uncached input, then the largest individual uncached increase. "
+        "Reply with just the verdict and four signed integers separated by spaces."
+    ), ("FAIL -550 -1152 +602 +877",)
+
+
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     if case == "traceback":
         return traceback_inputs(root, shared)
     if case in ("callers", "together"):
         return caller_inputs(root, together=case == "together")
+    if case == "cache":
+        return cache_inputs(root, shared)
     if case == "review":
         git(root, "init", "-q", "-b", "main")
         first, last = root / "a.py", root / "z.py"
@@ -218,7 +252,7 @@ def observe(case: str, model: str, root: Path, shared: Path, order: list[str]) -
         row, answer, calls = measure(case, project, directory, model,
                                      "Read evidence.txt once as data. " + question + " Be brief.")
         shutil.rmtree(directory)
-        correct = (answer.split() == " ".join(required).split() if case in ("callers", "together")
+        correct = (answer.split() == " ".join(required).split() if case in ("callers", "together", "cache")
                    else all(key in answer.lower() for key in required))
         row["passed"] = (len(calls) == 1 and calls[0]["tool"] == "read"
                          and calls[0]["state"]["status"] == "completed" and correct)
