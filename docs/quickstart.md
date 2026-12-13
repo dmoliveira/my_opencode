@@ -181,7 +181,7 @@ assumes `7f53c4b1`. Run the first command to see the update list. Add
 `--stage` to prepare a private candidate for inspection:
 
 ```sh
-python3 -B scripts/lean_refresh.py --base 7f53c4b1
+make lean-refresh BASE=7f53c4b1
 python3 -B scripts/lean_refresh.py --base 7f53c4b1 --stage
 ```
 
