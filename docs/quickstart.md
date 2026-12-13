@@ -243,6 +243,7 @@ python3 scripts/code_context.py outline scripts/lean_review.py
 python3 scripts/code_context.py impact scripts/check_changed.py --scope tests
 python3 scripts/code_context.py symbol changed_files --limit 6 --max-bytes 1200
 python3 scripts/code_context.py callers changed_files --scope tests
+python3 scripts/code_context.py callers recent_growth cache_diagnostics usage_report
 python3 scripts/code_context.py show scripts/check_changed.py changed_files --max-bytes 4096
 python3 scripts/code_context.py show tests/test_code_context.py CodeContextTest.run_cli
 python3 scripts/code_context.py show scripts/selftest.py run_script run_script_layered run_oc_json
@@ -265,7 +266,10 @@ results in request order, collapsing duplicate definitions. If any name
 is ambiguous or unavailable, the whole batch fails before printing source.
 Use `--line` with a single name to resolve or continue just that result.
 
-Use `callers NAME` to find Python functions and tests that call a name.
+Use `callers NAME [NAME ...]` to find Python functions and tests that call
+up to eight names. One pass over eligible Python files shares the result
+and byte limits. Duplicate names collapse. Rows alternate between names
+in request order, with tests first for each name.
 Each row gives the first call line, qualified owner and number of static
 call sites, including repeated calls on one line. Pass a named owner to
 `show` to inspect its body. Calls in lambdas and comprehensions count

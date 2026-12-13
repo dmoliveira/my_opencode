@@ -102,6 +102,38 @@ class CodeContextTest(unittest.TestCase):
         rows = self.run_cli("symbol", "parse_item", "--scope", "bindings.py").splitlines()
         self.assertEqual([int(line.split()[0].split(":")[1]) for line in rows[:-1]], [1, 2, 3, 5, 7, 10])
 
+    def test_batched_callers_keep_rare_names_and_separate_import_aliases(self):
+        (self.root / "a.py").write_text(
+            "from policy import allowed as check, wait_for as wait\n"
+            "def first(): return check(1), check(2)\n"
+            "def second(): return check(3), wait(4)\n"
+            "def third(wait): return check(5), wait(6)\n"
+        )
+        (self.root / "b.py").write_text("def last(): return client.flush()\n")
+        (self.root / "bad.py").write_text("allowed(wait_for(flush(\n")
+        keys = ("allowed", "flush", "wait_for")
+        rows = self.run_cli("callers", *keys, "allowed").splitlines()
+        self.assertEqual(rows[:3], [
+            "a.py:2 first -> allowed x2", "b.py:1 last -> flush x1", "a.py:3 second -> wait_for x1",
+        ])
+        self.assertEqual(rows[-1], "5/5 results; 1 skipped")
+        individual = [row for k in keys for row in self.run_cli("callers", k).splitlines()[:-1]]
+        self.assertCountEqual(rows[:-1], individual)
+        limited = self.run_cli("callers", *keys, "--limit", "3")
+        self.assertEqual(limited.splitlines(), [*rows[:3], "3/5 results; 1 skipped"])
+        self.assertLessEqual(len(self.run_cli("callers", *keys, "--max-bytes", "128").encode()), 128)
+        for invalid in [("allowed", "not.valid"), ("allowed",) * 9]:
+            self.assertEqual(self.run_cli("callers", *invalid, success=False), "")
+
+    def test_callers_keep_both_requested_spellings_of_an_alias(self):
+        (self.root / "aliases.py").write_text(
+            "try:\n    from fast import load as fetch\n"
+            "except ImportError:\n    from slow import read as fetch\n"
+            "def work(): return fetch()\n"
+        )
+        rows = self.run_cli("callers", "load", "read", "fetch", "--scope", "aliases.py").splitlines()
+        self.assertEqual(rows[:-1], [f"aliases.py:5 work -> {key} x1" for key in ("load", "read", "fetch")])
+
     def test_impact_disambiguates_relative_imports_and_same_named_modules(self):
         for name in ("pkg", "other"):
             folder = self.root / name

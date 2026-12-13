@@ -8,6 +8,7 @@ import re
 import stat
 import subprocess
 import sys
+from itertools import zip_longest
 from pathlib import Path
 from typing import NamedTuple
 
@@ -28,6 +29,7 @@ class Hit(NamedTuple):
     line: int
     label: str
     definition: bool = False
+    callee: str = ""
 
 
 def source(path: Path) -> bytes:
@@ -115,11 +117,13 @@ def scope_nodes(scope: ast.AST, selected: frozenset[type]):
             stack.append(node.generators[0].iter)
 
 
-def python_symbols(scope: ast.AST, key: str, inherited: frozenset[str] = frozenset(),
-                   *, owner: str = "", calls: list[int] | None = None):
+def python_symbols(scope: ast.AST, keys: tuple[str, ...], inherited: dict[str, set[str]] | None = None,
+                   *, owner: str = "", calls: dict[str, list[int]] | None = None):
     """Resolve import aliases locally, never across sibling functions."""
+    key = keys[0]  # Ordinary symbol lookups have exactly one key.
     nested, reads = [], []
-    aliases, bound = set(), set()
+    aliases: dict[str, set[str]] = {}
+    bound = set()
     for node in scope_nodes(scope, SYMBOL_NODES if calls is None else CALL_NODES):
         if isinstance(node, ast.Name):
             if not isinstance(node.ctx, ast.Load):
@@ -138,42 +142,49 @@ def python_symbols(scope: ast.AST, key: str, inherited: frozenset[str] = frozens
                 yield Hit(node.lineno, "import")
             for alias in node.names:
                 bound.add(alias.asname or alias.name.split(".")[0])
-                if alias.name.split(".")[-1] == key:
+                name = alias.name.split(".")[-1]
+                if name in keys:
                     if calls is None:
                         yield Hit(alias.lineno, "import")
-                    if alias.asname:
-                        aliases.add(alias.asname)
+                    if alias.asname and alias.asname != name:
+                        aliases.setdefault(alias.asname, set()).add(name)
         elif isinstance(node, ast.arg):
             bound.add(node.arg)
-        elif isinstance(node, ast.Call):
+        elif calls is not None and isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name):
                 reads.append(node.func)
-            elif isinstance(node.func, ast.Attribute) and node.func.attr == key:
-                calls.append(node.lineno)
+            elif isinstance(node.func, ast.Attribute) and node.func.attr in keys:
+                calls.setdefault(node.func.attr, []).append(node.lineno)
         elif isinstance(node, ast.Attribute) and node.attr == key and isinstance(node.ctx, ast.Load):
             yield Hit(node.lineno, "ref")
         elif isinstance(scope, (ast.Module, ast.ClassDef)) and isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             if any(isinstance(t, ast.Name) and t.id == key for t in targets):
                 yield Hit(node.lineno, f"binding {key}", True)
-    visible = (inherited - bound) | aliases
+    visible = {k: v for k, v in (inherited or {}).items() if k not in bound} | aliases
     for node in reads:
-        if node.id == key or node.id in visible:
-            if calls is None:
+        if calls is None:
+            if node.id == key or node.id in visible:
                 yield Hit(node.lineno, "ref")
-            else:
-                calls.append(node.lineno)
+        else:
+            # A batch may request both the spelling at the call site and the
+            # imported name. Keep the same matches as each standalone lookup.
+            if node.id in keys:
+                calls.setdefault(node.id, []).append(node.lineno)
+            for name in visible.get(node.id, ()):
+                calls.setdefault(name, []).append(node.lineno)
     # Methods don't close over a class's local names. Anonymous scopes have
     # their own bindings, but their calls belong to the nearest named owner.
     outer = inherited if isinstance(scope, ast.ClassDef) else visible
     for child in nested:
         if calls is not None and isinstance(child, DEFINITIONS):
             name = f"{owner}.{child.name}" if owner else child.name
-            yield from python_symbols(child, key, outer, owner=name, calls=[])
+            yield from python_symbols(child, keys, outer, owner=name, calls={})
         else:
-            yield from python_symbols(child, key, outer, owner=owner, calls=calls)
+            yield from python_symbols(child, keys, outer, owner=owner, calls=calls)
     if calls and isinstance(scope, (ast.Module, *DEFINITIONS)):
-        yield Hit(min(calls), f"{owner or '<module>'} -> {key} x{len(calls)}")
+        for name, lines in calls.items():
+            yield Hit(min(lines), f"{owner or '<module>'} -> {name} x{len(lines)}", callee=name)
 
 
 def text_hits(path: Path, text: str, mode: str, key: str, word: re.Pattern[str]):
@@ -330,33 +341,35 @@ def show(requests: list[tuple[Path, str]], line: int | None, limit: int, budget:
                     for item, count, portion in zip(items, counts, budgets, strict=True))
 
 
-def file_hits(path: Path, text: str, mode: str, target: Path | None, key: str, word: re.Pattern[str]):
+def file_hits(path: Path, text: str, mode: str, target: Path | None, keys: tuple[str, ...], word: re.Pattern[str]):
     tree = ast.parse(text) if path.suffix == ".py" else None
     if path == target and mode == "impact":
         return [Hit(1, "source", True)]
     if tree is None:
-        return text_hits(path, text, mode, key, word)
+        return text_hits(path, text, mode, keys[0], word)
     if mode == "outline":
         return sorted(signature(node) for node, _ in statements(tree) if isinstance(node, DEFINITIONS))
     if mode == "symbol":
-        return sorted(set(python_symbols(tree, key)))
+        return sorted(set(python_symbols(tree, keys)))
     if mode == "callers":
-        return sorted(python_symbols(tree, key, calls=[]))
+        return sorted(python_symbols(tree, keys, calls={}))
     line = min((node.lineno for node, _ in statements(tree)
                 if isinstance(node, (ast.Import, ast.ImportFrom)) and imports_target(node, path, target)),
                default=None)
     return [Hit(line, "import")] if line else []
 
 
-def scan(mode: str, query: str, scope: Path, limit: int) -> tuple[list[str], int, int, bool]:
+def scan(mode: str, query: str, scope: Path, limit: int,
+         extra: tuple[str, ...] = ()) -> tuple[list[str], int, int, bool]:
     target = Path(query) if mode not in ("symbol", "callers") else None
-    if target is None and not query.isidentifier():
-        raise ValueError("expected an identifier")
     key = target.stem if target else query
     if target and target.name == "__init__.py" and target.parent.name:
         key = target.parent.name
-    word = re.compile(rf"\b{re.escape(key)}\b")
-    groups = ([], [], [])  # definitions, tests, other references
+    keys = tuple(dict.fromkeys((key, *extra)))
+    if target is None and (len(extra) >= 8 or not all(k.isidentifier() for k in keys)):
+        raise ValueError("expected 1–8 identifiers")
+    word = re.compile(r"\b(?:" + "|".join(map(re.escape, keys)) + r")\b")
+    groups = {k: ([], [], []) for k in keys}  # definitions, tests, other references
     total = skipped = scanned = 0
     capped = False
     paths = sources([target] if target else [], scope if mode != "outline" else None)
@@ -373,29 +386,32 @@ def scan(mode: str, query: str, scope: Path, limit: int) -> tuple[list[str], int
                 raise ValueError("unsupported file")
             text = data.decode("utf-8")
             nearby = mode == "impact" and path.stem in (f"test_{key}", f"{key}_test", f"{key}.test", f"{key}.spec")
-            if path != target and not nearby and (key not in text or not word.search(text)):
+            if path != target and not nearby and (not any(k in text for k in keys) or not word.search(text)):
                 continue
             test = (nearby or "tests" in path.parts or "test" in path.parts or path.name.startswith("test_")
                     or path.stem.endswith(("_test", ".test", ".spec")))
             found = False
-            for hit in file_hits(path, text, mode, target, key, word):
+            for hit in file_hits(path, text, mode, target, keys, word):
                 found = True
-                group = groups[0 if hit.definition else 1 if test else 2]
+                group = groups[hit.callee or key][0 if hit.definition else 1 if test else 2]
                 if len(group) < limit:
                     label = hit.label
-                    if not hit.definition and mode != "callers":
+                    if not hit.definition and not hit.callee:
                         label = f"{'test ' if test else ''}{label} {key}"
-                    group.append(f"{ascii(str(path))[1:-1]}:{hit.line} {label if mode == 'callers' else label[:180]}")
+                    group.append(f"{ascii(str(path))[1:-1]}:{hit.line} {label if hit.callee else label[:180]}")
                 total += 1
             if nearby and not found:
-                if len(groups[1]) < limit:
-                    groups[1].append(f"{ascii(str(path))[1:-1]}:1 test candidate")
+                tests = groups[key][1]
+                if len(tests) < limit:
+                    tests.append(f"{ascii(str(path))[1:-1]}:1 test candidate")
                 total += 1
         except (OSError, ValueError, SyntaxError, RecursionError):
             if path == target:
                 raise ValueError("target unavailable, oversized or invalid") from None
             skipped += 1
-    rows = [row for group in groups for row in group]
+    # Round-robin across requested names so a common one cannot crowd out a rare one.
+    ranked = [[row for group in buckets for row in group] for buckets in groups.values()]
+    rows = [row for batch in zip_longest(*ranked) for row in batch if row is not None]
     return rows[:limit], total, skipped, capped
 
 
@@ -403,7 +419,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("outline", "symbol", "callers", "impact", "show"))
     parser.add_argument("query", help="relative source file, or identifier for symbol/callers")
-    parser.add_argument("definition", nargs="*", help="show: 1–8 Python names, optionally qualified")
+    parser.add_argument("definition", nargs="*", help="show: Python names, optionally qualified; callers: more names")
     parser.add_argument("--also", action="append", nargs=2, metavar=("PATH", "NAME"), default=[],
                         help="show: add a definition from another Python file (repeatable)")
     parser.add_argument("--line", type=int, help="show: start at this absolute line inside the definition")
@@ -414,8 +430,8 @@ def main() -> int:
     if args.mode == "show":
         if not args.definition or args.scope != Path(".") or (args.line is not None and args.line < 1):
             parser.error("use show PATH NAME [NAME ...] [--also PATH NAME] or show PATH NAME --line N")
-    elif args.definition or args.line is not None or args.also:
-        parser.error("only show accepts definition names, --also or --line")
+    elif args.line is not None or args.also or (args.definition and args.mode != "callers"):
+        parser.error("use additional names with show or callers; --also and --line require show")
     if args.limit is None:
         args.limit = 100 if args.mode == "show" else 25
     if not 128 <= args.max_bytes <= 12000 or not 1 <= args.limit <= 200:
@@ -426,7 +442,7 @@ def main() -> int:
             requests.extend((Path(path), symbol) for path, symbol in args.also)
             sys.stdout.buffer.write(show(requests, args.line, args.limit, args.max_bytes))
             return 0
-        rows, total, skipped, capped = scan(args.mode, args.query, args.scope, args.limit)
+        rows, total, skipped, capped = scan(args.mode, args.query, args.scope, args.limit, tuple(args.definition))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(str(exc) if isinstance(exc, ValueError) else "Git source scan unavailable", file=sys.stderr)
         return 1
