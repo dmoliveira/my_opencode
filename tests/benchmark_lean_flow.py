@@ -107,6 +107,18 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
     return b"ready: 72\n", b"ready: 72\n", "Reply with just the number.", ("72",)
 
 
+def skill_fixtures(project: Path) -> list[str]:
+    """Use the same synthetic catalog in provider and local prompt comparisons."""
+    names = []
+    for i, size in enumerate((525, 576, 523, 569, 653, 566, 549)):
+        skill = project / ".agents/skills" / f"google-agents-cli-test{i}"
+        skill.mkdir(parents=True)
+        description = ("Only for an unrelated project. " + "Test fixture description. " * 28)[:size]
+        (skill / "SKILL.md").write_text(f"---\nname: test{i}\ndescription: {description}\n---\nUnused.\n")
+        names.append(skill.name)
+    return names
+
+
 def observe(case: str, model: str, root: Path, shared: Path, order: list[str]) -> dict:
     repo = root / "fixture"
     repo.mkdir()
@@ -116,11 +128,7 @@ def observe(case: str, model: str, root: Path, shared: Path, order: list[str]) -
     actions = ["read"]
     if case == "skills":
         actions.append("skill")
-        for i, size in enumerate((525, 576, 523, 569, 653, 566, 549)):
-            skill = project / ".agents/skills" / f"google-agents-cli-test{i}"
-            skill.mkdir(parents=True)
-            description = ("Only for an unrelated project. " + "Test fixture description. " * 28)[:size]
-            (skill / "SKILL.md").write_text(f"---\nname: test{i}\ndescription: {description}\n---\nUnused.\n")
+        skill_fixtures(project)
     result = {}
     for arm in order:
         candidate = arm == "candidate"

@@ -193,6 +193,21 @@ review helper also returned the expected marker from a staged Git change.
 
 These are character counts for the catalog, not billed prompt tokens.
 
+### Local prompt replay
+
+Run `python3.12 -B tests/benchmark_lean_prompt.py` with OpenCode V2 on
+`PATH`. Four standalone sessions use a disposable project, independent
+runtime stores, the seven synthetic descriptions from `--case skills`
+and a loopback provider. The report contains counts and comparisons only.
+
+On OpenCode 2.5.1, two requests with the same instruction path had
+identical system messages. The scoped catalog exposed zero fixture
+skills (7,641 system text bytes); the project opt-in exposed all seven
+(12,392 bytes). All four tool lists matched, including schema order.
+Moving the home changed only the instruction path, ending the common
+system-text prefix at byte 6,141. Paths affect the exact sizes. This
+measures request content, not provider cache keys, reads or billing.
+
 ### Prompt reuse
 
 In two separate matched `skills` trials (reversed order on the second),
