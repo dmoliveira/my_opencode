@@ -137,6 +137,11 @@ def may_import(data: bytes, name: bytes) -> bool:
     return False
 
 
+def python_entrypoint(path: Path) -> bool:
+    return (path.parent == Path("scripts") and path.suffix == ".py"
+            or path.parent == Path("tests") and path.match("benchmark_*.py"))
+
+
 def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
     """Walk reverse imports, parsing each candidate at most once. None requests full validation."""
     from code_context import imports_target, statements
@@ -165,7 +170,7 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
                 consumers.add(path)
                 if path.parts[0] == "tests" and path.match("test_*.py"):
                     layer_tests.add(str(path))
-                elif path.parent == Path("scripts"):
+                elif python_entrypoint(path):
                     # CLI tests often launch the consumer rather than importing it.
                     named = Path("tests") / f"test_{path.name}"
                     if named in files:
@@ -196,7 +201,7 @@ def checks(paths: set[str], *, explain: bool = False) -> list[list[str]]:
                 docs.update(("plan_hygiene_check", "wave_linkage_check", "release_note_validation_check"))
         elif file.parent == Path("tests") and file.match("test_*.py") and (ROOT / file).is_file():
             tests.add(path)
-        elif file.parent == Path("scripts") and file.suffix == ".py" and (ROOT / file).is_file():
+        elif python_entrypoint(file) and (ROOT / file).is_file():
             test = f"tests/test_{file.stem}.py"
             if any(word in file.stem for word in ("config", "security", "install", "gateway", "runtime", "safety")):
                 full["cross-cutting script"] += 1

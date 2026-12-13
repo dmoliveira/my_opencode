@@ -16,6 +16,37 @@ import check_changed
 
 
 class ChangedChecksTest(unittest.TestCase):
+    def test_benchmark_edit_runs_its_offline_tests_and_transitive_cli_consumers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            subprocess.run(["git", "--no-pager", "init", "-q"], cwd=repo, check=True, timeout=8)
+            tests = repo / "tests"
+            tests.mkdir()
+            (tests / "benchmark_usage.py").write_text("LIMIT = 0\n")
+            (tests / "benchmark_client.py").write_text("from benchmark_usage import LIMIT\nprint(1 / LIMIT)\n")
+            (tests / "test_benchmark_client.py").write_text(
+                "import subprocess, sys, unittest\n"
+                "class Reader(unittest.TestCase):\n"
+                "    def test_client(self):\n"
+                "        subprocess.run([sys.executable, 'tests/benchmark_client.py'], check=True, timeout=5)\n"
+            )
+            changes = {"tests/benchmark_usage.py"}
+            with patch.object(check_changed, "ROOT", repo):
+                self.assertEqual(check_changed.checks(changes)[0][:2], ["make", "validate"])
+                (tests / "test_benchmark_usage.py").write_text(
+                    "import unittest, benchmark_usage\n"
+                    "class Usage(unittest.TestCase):\n"
+                    "    def test_count(self): self.assertIsInstance(benchmark_usage.LIMIT, int)\n"
+                )
+                plan = check_changed.checks(changes)
+            self.assertIn([sys.executable, "-m", "py_compile", *changes], plan)
+            command = next(cmd for cmd in plan if "scripts/isolated_unittest.py" in cmd)
+            command[1] = str(ROOT / command[1])
+            failure = subprocess.run(command, cwd=repo, capture_output=True, timeout=12, check=False)
+            self.assertEqual(failure.returncode, 1, failure.stderr)
+            self.assertIn(b"ZeroDivisionError", failure.stderr)
+            self.assertIn(b"Ran 2 tests", failure.stderr)
+
     def test_indirect_consumers_include_cli_siblings_and_follow_helpers_through_cycles(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory).resolve()

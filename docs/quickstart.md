@@ -110,6 +110,8 @@ For a targeted Python script, the checker follows direct and indirect
 imports through `scripts/` and `tests/`, including relative imports,
 aliases and imports inside functions. It runs affected `test_*.py` files
 and same-named tests of affected top-level scripts, including CLI tests.
+This includes `tests/benchmark_*.py` entry points that have a matching
+offline `test_benchmark_*.py`. Others still trigger full validation.
 After editing a widely shared module, preview the extra direct and
 indirect test counts with `/check local plan`.
 

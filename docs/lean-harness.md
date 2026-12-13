@@ -481,6 +481,15 @@ checkout now failed in 1.31 s; a syntax error in `benchmark_lean_prompt.py`
 failed in 0.45 s (medians of three runs each, no test discovery). This
 shortens feedback for invalid builds; passing builds still run the suite.
 
+`make check-changed` can also select offline tests for a top-level
+`tests/benchmark_*.py` with a corresponding `test_benchmark_*.py`.
+The two matched-run entry points previously triggered full validation.
+Selecting those two files, compiling them and running their seven offline
+tests took 276 ms median after warm-up in three local trials. A disposable
+benchmark with a passing direct test still failed validation when a
+downstream CLI divided by zero. Benchmarks without named tests retain the
+full fallback. Selection never launches a paid benchmark.
+
 Replaying one changed script at a time against 92 test files in the
 `35d6d0a5` checkout yielded 26 targeted plans. Adding direct importers
 increased script/test pairs from 26 to 44 across the same plans. Nine
