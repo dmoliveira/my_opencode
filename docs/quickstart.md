@@ -181,6 +181,8 @@ python3 scripts/code_context.py impact scripts/check_changed.py --scope tests
 python3 scripts/code_context.py symbol changed_files --limit 6 --max-bytes 1200
 python3 scripts/code_context.py show scripts/check_changed.py changed_files --max-bytes 4096
 python3 scripts/code_context.py show tests/test_code_context.py CodeContextTest.run_cli
+python3 scripts/code_context.py show scripts/selftest.py run_script run_script_layered run_oc_json
+python3 scripts/code_context.py show scripts/code_context.py imports_target --also scripts/check_changed.py importing_tests
 ```
 
 When you know the Python file and name, `show` skips the search and prints
@@ -189,6 +191,15 @@ numbers. It never imports the target. Use `Class.method` or `--line N` to
 resolve a duplicate name. For a large body, repeat with the suggested
 absolute `--line N` to continue. The default is 100 source lines and 3,200
 bytes. A clipped single line is marked; use a larger byte budget to see more.
+
+For related definitions, list names from the first file together and add
+`--also PATH NAME` for each other lookup. Up to eight names share the
+line and byte budgets. Short results return spare room to longer ones;
+allow at least one source line and 128 bytes per distinct definition.
+The helper lists eligible paths once, parses each file once and returns
+results in request order, collapsing duplicate definitions. If any name
+is ambiguous or unavailable, the whole batch fails before printing source.
+Use `--line` with a single name to resolve or continue just that result.
 
 Python uses the AST for signatures, module and class bindings, imports and
 possible references. Import aliases follow nested functions and respect

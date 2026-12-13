@@ -32,8 +32,8 @@ checkout on `main` for inspection and sync. See the [worktree guide](docs/parall
   or `/pickup current` selects one read. Plain `/handoff` uses only the conversation.
 - [Code navigation](docs/quickstart.md#on-demand-code-navigation) — `make code-context`
   for an outline, `make code-context MODE=symbol QUERY=changed_files` for
-  references or `python3 scripts/code_context.py show scripts/selftest.py run_script`
-  for a bounded definition.
+  references or `python3 scripts/code_context.py show scripts/selftest.py run_script run_script_layered`
+  for related definitions under one output budget.
 - [Output views](docs/quickstart.md#filter-large-command-results) and
   [parallel writer checks](docs/parallel-wt-playbook.md#explicit-v2-parallel-work)
   use the shared checkout. `make integration-check` reports missing options.

@@ -13,7 +13,7 @@ answers, code or commands.
 shared=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent)')
 make integration-check SHARED_TOOLS="$shared"
 python3 tests/benchmark_lean_flow.py --shared "$shared" --model 'openai/gpt-6.3-astra#low' \
-    --case review --case checks --case outline --case definition --case skills --case parallel > flow.json
+    --case review --case checks --case outline --case definition --case related --case skills --case parallel > flow.json
 python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --compact --input flow.json
 ```
 
@@ -21,7 +21,10 @@ Review compares a sequential staged preview with the new helper on two
 seeded boundary errors. Checks, outline and definition compare raw versus selected
 evidence; skills uses seven unrelated synthetic descriptions. These tasks
 measure model consumption of one evidence file; local preparation is
-outside the model timer. `parallel` explicitly launches two restricted
+outside the model timer. `related` compares three individual `show`
+commands with one batch, timing the actual tool calls and checking that
+both return identical source. Runs alternate which side goes first;
+`--candidate-first` reverses that order. `parallel` explicitly launches two restricted
 writer CLIs in different worktrees, verifies their paths and uses a
 separate parent CLI for integration review. It sums all three sessions'
 usage once, and measures wall time including setup and integration against
@@ -124,6 +127,32 @@ a synthetic module with a similarly named method. Both answers passed
 using one read and two turns. The evidence file shrank from 6,018 to
 153 bytes. Total tokens were 4,893 → 2,600, uncached input 3,715 → 1,422
 and elapsed time 5.131 → 4.558 s. One pair cannot establish typical savings.
+
+### Related definitions
+
+Five alternating local CLI trials per group after warm-up, comparing
+three sequential calls from `a7e355c8` with one batch (Python 3.12,
+macOS). Output was byte-identical, including headers and line numbers.
+
+| Definitions | Source lines | Bytes | Median, separate → batch |
+| --- | ---: | ---: | ---: |
+| `selftest`: `run_script`, `run_script_layered`, `run_oc_json` | 49 | 2,123 | 544.5 → 193.5 ms |
+| `lean_review`: `names`, `local_paths`, `new_file` | 30 | 1,718 | 159.2 → 54.0 ms |
+| `lean_context`: `cache_share`, `cache_diagnostics` plus `ContextTests.test_growth_excludes_resets_stale_snapshots_and_unknown_cache_counts` | 51 | 3,144 | 166.9 → 55.3 ms |
+
+Two `--case related` pairs (`openai/gpt-6.3-astra#low`), one per run
+order. Both sides answered all four retry-policy cases correctly in two
+turns, using three calls versus one. Each returned the same 338 bytes.
+
+| First side | Total tokens | Cache reads | Uncached input | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 3,235 → 3,063 | 1,408 → 1,280 | 1,722 → 1,736 | 12.174 → 9.122 |
+| Candidate | 3,239 → 3,067 | 1,408 → 0 | 1,726 → 3,020 | 7.548 → 6.177 |
+
+Both batches sent 114 fewer prompt tokens. **Both failed the strict
+uncached-input check**: cache reads fell by 128 and 1,408 tokens, more
+than the prompt savings. These results support an optional shortcut for
+related lookups; they do not establish cache or billing savings.
 
 ### Command output size
 

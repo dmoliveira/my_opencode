@@ -125,6 +125,56 @@ class CodeContextTest(unittest.TestCase):
         self.assertNotIn("outside", last)
         self.assertNotIn("more:", last)
 
+    def test_show_batch_shares_space_across_files_and_deduplicates_in_request_order(self):
+        (self.root / "logic.py").write_text(
+            "def tiny(): return 42\n"
+            "def unrelated(): return 'PRIVATE'\n"
+            "class Example:\n    @staticmethod\n    def big():\n"
+            + "".join(f"        # step {i}\n" for i in range(32))
+            + "        return 7\n"
+        )
+        (self.root / "other.py").write_text("def tiny(): return 99\n")
+        args = ["show", "logic.py", "Example.big", "tiny", "--also", "other.py", "tiny", "--also", "logic.py", "big"]
+        result = self.run_cli(*args)
+        self.assertEqual(result.count("def big("), 1)
+        self.assertNotIn("PRIVATE", result)
+        self.assertLess(result.index("return 7"), result.index("return 42"))
+        self.assertLess(result.index("return 42"), result.index("return 99"))
+        # The first definition needs more than its equal share of either limit.
+        self.assertEqual(self.run_cli(*args, "--limit", "37", "--max-bytes", str(len(result.encode()))), result)
+        clipped = self.run_cli(*args, "--limit", "4")
+        self.assertIn("5:     def big():\n[more: --line 6]", clipped)
+        self.assertIn("return 42", clipped)
+        self.assertIn("return 99", clipped)
+        self.assertNotIn("step 0", clipped)
+
+    def test_show_batch_keeps_each_start_and_independent_continuations_under_byte_pressure(self):
+        (self.root / "wide.py").write_text(
+            "def first():\n    x = '" + "🍒" * 3000 + "'\n    return x\n"
+            "def second():\n" + "    # more\n" * 80 + "    return True\n"
+        )
+        output = self.run_cli("show", "wide.py", "first", "second", "--max-bytes", "256")
+        self.assertLessEqual(len(output.encode()), 256)
+        self.assertIn("1: def first():\n[more: --line 2]", output)
+        self.assertIn("4: def second():", output)
+        self.assertEqual(output.count("[more:"), 2)
+        continuation = output.strip().rsplit("--line ", 1)[1].rstrip("]")
+        tail = self.run_cli("show", "wide.py", "second", "--line", continuation)
+        self.assertTrue(tail.splitlines()[1].startswith(f"{continuation}:"))
+        self.assertIn("return True", tail)
+
+    def test_show_batch_rejects_invalid_selections_before_emitting_any_source(self):
+        (self.root / "extra.py").write_text("def a(): pass\ndef a(): pass\n")
+        (self.root / "link.py").symlink_to("parser.py")
+        args = ["show", "parser.py", "Parser.parse_item"]
+        for extra in (
+            ["missing"], ["--also", "extra.py", "a"], ["--also", "link.py", "parse_item"],
+            ["--also", "../outside.py", "parse_item"], ["Parser", "--line", "2"],
+            ["Parser", "--max-bytes", "255"], ["Parser", "--limit", "1"], ["Parser"] * 8,
+        ):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.run_cli(*args, *extra, success=False), "")
+
     def test_limits_and_repository_boundary(self):
         (self.root / "bad.py").write_text("def parse_item(")
         (self.root / "secrets.py").write_text("def parse_item(PRIVATE): pass")

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from benchmark_lean_v2 import ROOT, measure, render
 
-CASES = ("review", "checks", "outline", "definition", "skills", "parallel")
+CASES = ("review", "checks", "outline", "definition", "related", "skills", "parallel")
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -33,12 +33,13 @@ def git(root: Path, *args: str) -> bytes:
                "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args)
 
 
-def home(root: Path, name: str, actions: list[str], *, lean: bool = False) -> Path:
+def home(root: Path, name: str, actions: list[str], *, lean: bool = False, commands: tuple[str, ...] = ()) -> Path:
     directory = root / name
     config = directory / ".config/opencode/opencode.json"
     config.parent.mkdir(parents=True)
     rules = [{"action": "*", "resource": "*", "effect": "deny"}]
     rules.extend({"action": action, "resource": "*", "effect": "allow"} for action in actions)
+    rules.extend({"action": "shell", "resource": cmd, "effect": "allow"} for cmd in commands)
     if lean:
         rules.extend(r for r in render()["permissions"] if r["action"] == "skill")
     config.write_text(json.dumps({"permissions": rules, "tool_output": render()["tool_output"]}))
@@ -134,6 +135,52 @@ def observe(case: str, model: str, root: Path, shared: Path, order: list[str]) -
     return result
 
 
+def related(root: Path, model: str, order: list[str]) -> dict:
+    """Measure tool use directly, holding the returned lines and question fixed."""
+    project = root / "project"
+    scripts = project / "scripts"
+    scripts.mkdir(parents=True)
+    git(project, "init", "-q", "-b", "main")
+    for name in ("code_context.py", "lean_review.py", "symbol_patterns.py"):
+        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    (project / "policy.py").write_text(
+        "def retryable(code):\n    return code in {429, 503}\n\n"
+        "def delay(attempt):\n    return min(60, 3 * 2 ** attempt)\n"
+    )
+    (project / "caller.py").write_text(
+        "from policy import delay, retryable\n\n"
+        "def next_wait(code, attempt, remaining):\n"
+        "    seconds = delay(attempt)\n"
+        "    return seconds if retryable(code) and seconds <= remaining else -1\n"
+    )
+    show = "python3 -B scripts/code_context.py show "
+    commands = {
+        "baseline": (show + "policy.py retryable", show + "policy.py delay", show + "caller.py next_wait"),
+        "candidate": (show + "policy.py retryable delay --also caller.py next_wait",),
+    }
+    outputs = [b"".join(run(project, sys.executable, *cmd.split()[1:]) for cmd in group)
+               for group in commands.values()]
+    if not outputs[0] or outputs[0] != outputs[1]:
+        raise RuntimeError("related lookups returned different evidence")
+    result = {}
+    for arm in order:
+        group = commands[arm]
+        directory = home(root, arm, [], commands=group)
+        (directory / "bin").mkdir()
+        (directory / "bin/python3").symlink_to(sys.executable)
+        prompt = ("Use only the following shell commands, each once, separately, without chaining:\n"
+                  + "\n".join(group)
+                  + "\nFrom the code, what does next_wait return for (429,2,12), (503,5,59), (500,0,60), "
+                    "and (503,6,60)? Reply with just the four integers in order separated by spaces.")
+        row, answer, calls = measure("related", project, directory, model, prompt)
+        states = [call["state"] for call in calls]
+        row["passed"] = (sorted(s["input"].get("command", "") for s in states) == sorted(group)
+                         and all(s["status"] == "completed" for s in states)
+                         and answer.split() == ["12", "-1", "-1", "60"])
+        result[arm] = row
+    return result
+
+
 def delivery(root: Path, shared: Path, model: str, split: bool) -> dict:
     project = root / "project"
     project.mkdir(parents=True)
@@ -196,18 +243,23 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True)
     parser.add_argument("--case", choices=CASES, action="append", required=True)
+    parser.add_argument("--candidate-first", action="store_true", help="reverse the alternating run order")
     parser.add_argument("--shared", type=Path, default=(ROOT / "AGENTS.md").resolve().parent)
     args = parser.parse_args()
     if len(set(args.case)) != len(args.case):
         parser.error("duplicate case")
     results = {"baseline": [], "candidate": []}
     for index, case in enumerate(args.case):
-        order = list(results)[::(-1 if index % 2 else 1)]
+        order = list(results)
+        if bool(index % 2) != args.candidate_first:
+            order.reverse()
         with tempfile.TemporaryDirectory(prefix="lean-pair-") as tmp:
             root = Path(tmp).resolve()
             shared = args.shared.resolve(strict=True)
             if case == "parallel":
                 pair = {arm: delivery(root / arm, shared, args.model, arm == "candidate") for arm in order}
+            elif case == "related":
+                pair = related(root, args.model, order)
             else:
                 pair = observe(case, args.model, root, shared, order)
             for arm, rows in results.items():
