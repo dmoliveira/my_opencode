@@ -508,6 +508,7 @@ def delivery(root: Path, shared: Path, model: str, split: bool) -> dict:
         "turns", "prompt_tokens", "cached_prompt_tokens", "initial_prompt_tokens",
         "initial_cached_prompt_tokens", "completion_tokens", "cost_usd")}
     return dict(totals, task_id="parallel", model=model, passed=passed,
+                session_prompts=[session for row, _ in results for session in row["session_prompts"]],
                 tools=[tool for row, _ in results for tool in row["tools"]],
                 elapsed_seconds=round(time.monotonic() - start, 3))
 
