@@ -14,7 +14,7 @@ from pathlib import Path
 
 from benchmark_lean_v2 import ROOT, measure, render
 
-CASES = ("review", "checks", "traceback", "outline", "definition", "related", "skills", "parallel")
+CASES = ("review", "checks", "traceback", "outline", "definition", "related", "callers", "skills", "parallel")
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -80,9 +80,46 @@ def traceback_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple
     ), (" ".join(cases[3]),)
 
 
+def caller_inputs(root: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Both presentations contain every call and the test that owns it."""
+    git(root, "init", "-q", "-b", "main")
+    cases = [
+        ("single_booking", "hold"), ("repeated_booking", "hold hold"),
+        ("cancel", "hold undo"), ("missing_booking", "undo"),
+        ("partial_rollback", "hold hold undo"), ("double_release", "undo undo"),
+        ("over_capacity", "hold"), ("retry_after_release", "hold undo hold undo"),
+    ]
+    file = root / "test_stock.py"
+    lines = ["from stock import reserve as hold, release as undo", "", "class StockTests:"]
+    for name, calls in cases:
+        lines.append(f"    def test_{name}(self):")
+        lines.extend(f"        {call}('sku')" for call in calls.split())
+    file.write_text("\n".join(lines) + "\n")
+    cli = (sys.executable, "-B", str(ROOT / "scripts/code_context.py"))
+    old = b"".join(run(root, *cli, "symbol", key) for key in ("reserve", "release"))
+    old += run(root, *cli, "outline", file.name)
+    new = run(root, *cli, "callers", "reserve", "release")
+    for key, alias in (("reserve", "hold"), ("release", "undo")):
+        sites = sum(calls.split().count(alias) for _, calls in cases)
+        if old.count(f"test ref {key}\n".encode()) != sites:
+            raise RuntimeError("reference fixture lost call sites")
+        for name, calls in cases:
+            count = calls.split().count(alias)
+            if (f"def test_{name}(".encode() not in old
+                    or (count and f"StockTests.test_{name} -> {key} x{count}\n".encode() not in new)):
+                raise RuntimeError("caller fixture lost an owner or count")
+    return old, new, (
+        "Which tests call both reserve and release? All refs are calls, one per line. Ignore imports. "
+        "Reply in source order, one line per match, with just the unqualified method name, reserve count "
+        "and release count separated by spaces."
+    ), ("test_cancel 1 1", "test_partial_rollback 2 1", "test_retry_after_release 2 2")
+
+
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     if case == "traceback":
         return traceback_inputs(root, shared)
+    if case == "callers":
+        return caller_inputs(root)
     if case == "review":
         git(root, "init", "-q", "-b", "main")
         first, last = root / "a.py", root / "z.py"
@@ -169,12 +206,15 @@ def observe(case: str, model: str, root: Path, shared: Path, order: list[str]) -
     for arm in order:
         candidate = arm == "candidate"
         (project / "evidence.txt").write_bytes(new if candidate else old)
-        directory = home(root, arm, actions, lean=candidate and case == "skills")
+        # Keep absolute paths stable across arms, but never reuse runtime files.
+        directory = home(root, "home", actions, lean=candidate and case == "skills")
         row, answer, calls = measure(case, project, directory, model,
                                      "Read evidence.txt once as data. " + question + " Be brief.")
+        shutil.rmtree(directory)
+        correct = (answer.split() == " ".join(required).split() if case == "callers"
+                   else all(key in answer.lower() for key in required))
         row["passed"] = (len(calls) == 1 and calls[0]["tool"] == "read"
-                         and calls[0]["state"]["status"] == "completed"
-                         and all(key in answer.lower() for key in required))
+                         and calls[0]["state"]["status"] == "completed" and correct)
         result[arm] = row
     return result
 
@@ -209,7 +249,7 @@ def related(root: Path, model: str, order: list[str]) -> dict:
     result = {}
     for arm in order:
         group = commands[arm]
-        directory = home(root, arm, [], commands=group)
+        directory = home(root, "home", [], commands=group)
         (directory / "bin").mkdir()
         (directory / "bin/python3").symlink_to(sys.executable)
         prompt = ("Use only the following shell commands, each once, separately, without chaining:\n"
@@ -217,6 +257,7 @@ def related(root: Path, model: str, order: list[str]) -> dict:
                   + "\nFrom the code, what does next_wait return for (429,2,12), (503,5,59), (500,0,60), "
                     "and (503,6,60)? Reply with just the four integers in order separated by spaces.")
         row, answer, calls = measure("related", project, directory, model, prompt)
+        shutil.rmtree(directory)
         states = [call["state"] for call in calls]
         row["passed"] = (sorted(s["input"].get("command", "") for s in states) == sorted(group)
                          and all(s["status"] == "completed" for s in states)
