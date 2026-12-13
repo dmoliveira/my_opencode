@@ -39,6 +39,19 @@ class ContextTests(unittest.TestCase):
         self.assertIn("Context: ~5,200 tokens (estimate; no measured step)", lines)
         self.assertNotIn("tokens to trigger", str(lines))
 
+    def test_followup_reads_separate_prompt_growth_from_a_cold_start(self):
+        steps = [
+            {"prompt": 4000, "cacheRead": 0},
+            {"prompt": 4800, "cacheRead": 0},
+            {"prompt": 12000, "cacheRead": 4864, "label": "PRIVATE"},
+        ]
+        lines, _ = report([], [], [], [], {"steps": steps}, 800)
+        self.assertIn("Follow-ups with cache reads: 1/2; last read 4,864 tokens, prompt 4,800 → 12,000", lines)
+        self.assertNotIn("PRIVATE", str(lines))
+        for partial in (steps[:1], [steps[0], {"prompt": 5000}], [steps[0], {"prompt": 0, "cacheRead": 0}]):
+            lines, _ = report([], [], [], [], {"steps": partial}, 800)
+            self.assertNotIn("Follow-ups", str(lines))
+
     def test_effective_child_defaults_show_pins_and_inheritance(self):
         usage = {"window": {"model": {"providerID": "p", "id": "main", "variant": "max"}}}
         agents = [
