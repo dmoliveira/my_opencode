@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
-from fnmatch import fnmatchcase
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from fnmatch import fnmatchcase
+from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from check_integrations import check_shared
@@ -54,8 +54,8 @@ def cache_diagnostics(usage: dict) -> list[str]:
     counts = (usage.get("cache") or {}).get("session") or {}
     if cache_share(counts) == "unavailable":
         return []
-    lines = [f"Input excluding cache reads: {counts['input'] + counts['cacheWrite']:,} "
-             f"(includes {counts['cacheWrite']:,} cache writes)"]
+    non_reads = counts["input"] + counts["cacheWrite"]
+    lines = [f"Input excluding cache reads: {non_reads:,} (includes {counts['cacheWrite']:,} cache writes)"]
     if not counts["cacheRead"]:
         return lines + ["No cache reads reported; reuse cannot be diagnosed."]
     previous = None

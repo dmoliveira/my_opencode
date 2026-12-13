@@ -3,16 +3,16 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left
 import json
 import os
-from pathlib import Path
 import re
 import select
 import stat
 import subprocess
 import sys
 import time
+from bisect import bisect_left
+from pathlib import Path
 
 GIT = ["git", "--no-pager", "--no-optional-locks", "--literal-pathspecs",
        "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
@@ -67,7 +67,7 @@ def selected_revision() -> list[str]:
     try:
         request = json.loads(result.stdout)["data"][0]["text"]
         if not isinstance(request, str):
-            raise ValueError
+            raise TypeError
     except (ValueError, IndexError, KeyError, TypeError):
         raise ValueError("Review selector unavailable.") from None
     match = re.fullmatch(
