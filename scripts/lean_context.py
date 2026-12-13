@@ -51,6 +51,22 @@ def cache_share(counts: dict) -> str:
     return f"{fields[1] / sum(fields):.1%}"
 
 
+def cache_followups(steps: list[dict]) -> str | None:
+    # The first request may be cold. On later requests a large tool result
+    # can lower the read share even if the entire prior prompt was reused.
+    if not isinstance(steps, list) or len(steps) < 2:
+        return None
+    for step in steps:
+        if not isinstance(step, dict) or type(step.get("prompt")) is not int or step["prompt"] <= 0:
+            return None
+        if type(step.get("cacheRead")) is not int or not 0 <= step["cacheRead"] <= step["prompt"]:
+            return None
+    hits = sum(step["cacheRead"] > 0 for step in steps[1:])
+    previous, last = steps[-2:]
+    return (f"Follow-ups with cache reads: {hits}/{len(steps) - 1}; "
+            f"last read {last['cacheRead']:,} tokens, prompt {previous['prompt']:,} → {last['prompt']:,}")
+
+
 def cache_diagnostics(usage: dict) -> list[str]:
     """Separate prompt growth from possible loss of a previously warm prefix."""
     counts = (usage.get("cache") or {}).get("session") or {}
@@ -148,6 +164,8 @@ def usage_report(usage: dict, *, brief: bool = False) -> tuple[list[str], list[s
                      f"session {cache_share(cache.get('session') or {})}")
         if not brief:
             lines.extend(cache_diagnostics(usage))
+    if not brief and (followups := cache_followups(usage.get("steps", []))):
+        lines.append(followups)
     buckets = sorted(
         ((b["tokens"], b["id"]) for b in usage.get("buckets", [])
          if b.get("id") in BUCKETS and type(b.get("tokens")) is int and b["tokens"] > 0),

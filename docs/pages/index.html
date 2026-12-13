@@ -135,32 +135,90 @@
         color: #94a3b8;
         font-size: 0.92rem;
       }
+      body { background: #09121c; line-height: 1.55; }
+      .wrap { width: min(1140px, 92vw); }
+      .mast { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+      .mast strong { font: 700 1.15rem ui-monospace, monospace; }
+      .mast strong span { color: #7ce8c9; }
+      .mast a, a.support { color: #afeeda; font-weight: 600; }
+      .hero {
+        background: linear-gradient(90deg, #0d202b 31%, #0d202ba1 58%, transparent 93%),
+          url("my_opencode.webp") right center / 72% auto no-repeat, #0d202b;
+        padding: clamp(1.35rem, 4.5vw, 4.2rem); box-shadow: none;
+      }
+      .hero h1 { font-size: clamp(2.7rem, 5.3vw, 4.65rem); line-height: .98; letter-spacing: -.055em; max-width: 12ch; }
+      .hero p { max-width: min(44%, 40ch); margin: 1.25rem 0; color: #e0ebf2; }
+      .start { display: inline-flex; align-items: center; min-height: 46px; padding: .7rem 1.15rem; font-weight: 700; background: #8af1ce; color: #071e21; border-radius: .65rem; text-decoration: none; }
+      a.support { padding-inline: 0; background: none; margin: .6rem 0 0 1rem; }
+      .grid { gap: 1rem; margin-top: 1.25rem; counter-reset: guide; }
+      .grid .card { padding: 1.3rem; display: flex; flex-direction: column; background: #101e2b; border-radius: 1rem; position: relative; }
+      .grid .card::before { counter-increment: guide; content: "0" counter(guide) " /"; font: 600 .84rem ui-monospace, monospace; color: #efbc85; }
+      .grid .card h2 { font-size: 1.24rem; margin: .8rem 0 0; }
+      .grid .card p { color: #bdcdd8; margin-bottom: 1.5rem; }
+      .grid .card a { margin-top: auto; }
+      .grid .card a::after { content: ""; position: absolute; inset: 0; }
+      .grid .card:is(:hover,:focus-within) { border-color: #7ce8c9; background: #142939; }
+      :focus-visible { outline: 3px solid #ffbc76; outline-offset: 4px; }
+      @media (max-width: 760px) {
+        .hero { background: linear-gradient(transparent, #0d202b 36vw), url("my_opencode.webp") center -6vw / 100% auto no-repeat, #0d202b; padding-top: 34vw; }
+        .hero p { max-width: 100%; }
+        a.support { margin-left: 0; display: block; }
+        .wrap { padding-top: 1rem; }
+      }
+      .command-desk {
+        position: relative; width: 92%; margin: -2rem auto 2rem; padding: 1.25rem;
+        background: #08131f; border: 1px solid #34645e; border-radius: 1rem;
+        box-shadow: 0 1rem 2.8rem #050b1655;
+      }
+      .command-desk h2 { margin: 0; font-size: 1.15rem; }
+      .command-desk p { margin: .35rem 0 1rem; color: #b6cbd9; font-size: .95rem; }
+      .command-desk .modes, .command-desk .line { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+      .command-desk button { cursor: pointer; padding: .6rem .85rem; min-height: 42px; color: #cbdae5; background: #162638; font: 600 .93rem "Space Grotesk", sans-serif; border: 1px solid #31475a; border-radius: .5rem; }
+      .command-desk button[aria-pressed=true] { color: #a1fadd; background: #133836; border-color: #6bdab9; }
+      .command-desk .line { margin-block: 1rem .5rem; padding: .5rem .6rem .5rem 1rem; justify-content: space-between; background: #020a11; border-radius: .65rem; }
+      .command-desk code { color: #90f3d5; font: 600 clamp(.93rem, 2vw, 1.16rem) ui-monospace, monospace; }
+      .command-desk code::before { content: "› "; color: #f5b673; }
+      .command-desk small { color: #d9e6ee; font-size: .9rem; }
+      .command-desk .copy { background: #8af1ce; color: #092221; font-weight: 700; }
+      .command-desk button:hover { border-color: #96ffe2; }
+      .badges { justify-content: center; margin-top: 2rem; }
+      .hero { padding-bottom: 4rem; }
+      @media (max-width: 620px) {
+        .command-desk { width: 96%; padding: 1rem; }
+        .command-desk .modes { display: grid; grid-template-columns: 1fr 1fr; }
+        .command-desk .line { padding: .7rem; }
+        .command-desk .copy { flex: 1 0 auto; }
+        .hero { padding-bottom: 2.7rem; }
+      }
     </style>
   </head>
   <body>
     <main class="wrap">
+      <header class="mast">
+        <strong><span aria-hidden="true">&gt;_</span> my_opencode</strong>
+        <a href="https://github.com/dmoliveira/my_opencode">GitHub ↗</a>
+      </header>
       <section class="hero">
-        <h1>my_opencode docs hub</h1>
+        <h1>OpenCode field guide.</h1>
         <p>
-          Fast path to install, command reference, and automation docs for day-to-day flow work.
-          If this project saves you time, support keeps improvements shipping.
+          Set up the tools, find a slash command or follow a workflow from the project wiki.
         </p>
 
-        <div class="badges" aria-label="project badges">
-          <img alt="CI" src="https://img.shields.io/github/actions/workflow/status/dmoliveira/my_opencode/ci.yml?branch=main&label=CI" />
-          <img alt="Release" src="https://img.shields.io/github/v/release/dmoliveira/my_opencode?label=latest%20release" />
-          <img alt="License" src="https://img.shields.io/github/license/dmoliveira/my_opencode" />
-          <img alt="Repo size" src="https://img.shields.io/github/repo-size/dmoliveira/my_opencode" />
-        </div>
+        <a class="start" href="https://github.com/dmoliveira/my_opencode/blob/main/docs/quickstart.md">Start setup →</a>
+        <a class="support" href="https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00" target="_blank" rel="noopener noreferrer">Support this project</a>
+      </section>
 
-        <a
-          class="support"
-          href="https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Support this project
-        </a>
+      <section class="command-desk" aria-labelledby="desk-title" hidden>
+        <h2 id="desk-title">Find a slash command</h2>
+        <p>For installs with the optional V1 templates enabled. Choose a task to see the command.</p>
+        <div class="modes">
+          <button data-command="/mcp status" data-note="Check which MCP servers are configured." aria-pressed="true">MCP status</button>
+          <button data-command="/plugin status" data-note="See which plugins are enabled." aria-pressed="false">Plugins</button>
+          <button data-command="/digest show" data-note="Read the latest session digest." aria-pressed="false">Last session</button>
+          <button data-command="/memory recall --json" data-note="View recalled notes in JSON format." aria-pressed="false">Memory</button>
+        </div>
+        <div class="line"><code></code><button class="copy" aria-live="polite">Copy</button></div>
+        <small aria-live="polite"></small>
       </section>
 
       <section class="grid" aria-label="documentation links">
@@ -189,7 +247,34 @@
         </article>
       </section>
 
-      <p class="foot">Generated and published by the docs automation workflow on pushes to <code>main</code>.</p>
+      <div class="badges" aria-label="project badges">
+        <img alt="CI" src="https://img.shields.io/github/actions/workflow/status/dmoliveira/my_opencode/ci.yml?branch=main&label=CI" />
+        <img alt="Release" src="https://img.shields.io/github/v/release/dmoliveira/my_opencode?label=latest%20release" />
+        <img alt="License" src="https://img.shields.io/github/license/dmoliveira/my_opencode" />
+        <img alt="Repo size" src="https://img.shields.io/github/repo-size/dmoliveira/my_opencode" />
+      </div>
     </main>
+    <script type="module">
+      const desk = document.querySelector('.command-desk');
+      const choices = desk.querySelectorAll('[data-command]');
+      const line = desk.querySelector('code');
+      const copy = desk.querySelector('.copy');
+      function select(choice) {
+        choices.forEach(button => button.setAttribute('aria-pressed', String(button === choice)));
+        line.textContent = choice.dataset.command;
+        desk.querySelector('small').textContent = choice.dataset.note;
+        copy.textContent = 'Copy';
+      }
+      choices.forEach(button => button.onclick = () => select(button));
+      copy.onclick = async () => {
+        const value = line.textContent;
+        try {
+          await navigator.clipboard.writeText(value);
+          if (line.textContent === value) copy.textContent = 'Copied';
+        } catch { copy.textContent = 'Select text to copy'; }
+      };
+      select(choices[0]);
+      desk.hidden = false;
+    </script>
   </body>
 </html>

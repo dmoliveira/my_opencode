@@ -442,6 +442,50 @@ The Terra pair also had fewer cache hits. Input excluding cache reads went
 from 14,545 to 14,708 tokens; completion went from 708 to 544. The CLI supplied
 no useful pricing for these models; no dollar savings are inferred.
 
+## Prompt cache
+
+Run `make context` inside a session. The follow-up count excludes the first
+measured step and counts later steps with any reported cache read. The token
+counts show how much was read and how the prompt grew. In an OpenCode 2.5.1
+session on `openai/gpt-6.3-astra`, all 13 follow-ups sampled reported reads.
+One step read 8,448 tokens as the prompt grew from 8,447 to 20,614: only 41%
+of the current prompt, but about the size of the whole previous prompt.
+Reads can include prior output. These counts don't prove which tokens
+matched. Target large file reads and filter noisy logs first.
+
+In a disposable home with `opencode run --standalone` followed by `--continue`
+against a localhost provider, the system prompt and tools were identical
+across turns. The [built-in date](https://opencode.ai/docs/instructions/#ordering)
+contained no clock. Terminal timestamps don't enter this prompt. Changing
+models, tools or instructions can change the reusable prefix. The profile
+leaves [warming](https://opencode.ai/docs/warming) off: it sends extra model
+requests while idle.
+
+**Fresh OpenAI sessions.** On the local Responses API fixture, V2 supplied a
+different `prompt_cache_key` for each session even with identical tools and
+developer instructions. The V1 gateway's routing policy doesn't run on V2.
+For a personal GPT-6 API route where separate session accounting isn't needed,
+you can let [OpenAI group matching prefixes](https://developers.openai.com/api/docs/guides/prompt-caching/#separate-prompts-with-cache-keys).
+Merge this [model override](https://opencode.ai/docs/models/#compatibility)
+for your exact model ID:
+
+```json
+{
+  "providers": {
+    "openai": {
+      "models": {
+        "gpt-6-astra": { "compatibility": { "supportsPromptCacheKey": false } }
+      }
+    }
+  }
+}
+```
+
+This omitted the automatic session key in the fixture; an explicit
+`body.prompt_cache_key` still took precedence. Keep the default for separate
+accounting. Compare first-step reads in new sessions on the same model before
+adopting the override. The fixture didn't test ChatGPT sign-in or remote hits.
+
 ## Long sessions
 
 In a disposable OpenCode 2.5.1 service with a localhost provider, 33 synthetic

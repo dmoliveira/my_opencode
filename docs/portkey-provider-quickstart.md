@@ -107,10 +107,18 @@ For all providers, keep reusable instructions and tools at the start of the requ
 | Anthropic / Bedrock Claude | Explicit cache breakpoints (`cache_control`) cache tools, system blocks, and message prefixes. | Keep stable rules and local instructions before session-specific context; configure breakpoints in the provider adapter, not the generic Portkey response-cache header. |
 | Gemini / Vertex | Gemini 2.5+ can implicitly cache repeated prefixes; explicit cached content has its own TTL. | Reuse stable leading instructions and avoid per-turn context duplication. |
 
-Before claiming savings, collect provider usage fields for input, cache-read, and cache-write tokens. Portkey response-cache hits alone are not evidence of prompt-cache savings.
+The [native V2 profile](quickstart.md#native-v2-profile) sets
+`providers.portkey-claude.compatibility.cacheFormat` to `anthropic`. The
+OpenAI-compatible endpoint otherwise hides the need for
+[Claude breakpoints](https://opencode.ai/docs/models/#prompt-caching).
+On OpenCode 2.5.1 a localhost Sonnet 4.6 fixture went from zero to four
+`cache_control` markers: one on tools, two in the system message and one
+on the latest message. [Bedrock limits](https://docs.portkey.ai/docs/integrations/llms/bedrock/prompt-caching)
+vary by model. Check `make context` for actual read counts; marker placement
+alone doesn't establish savings.
 
-The implementation evidence and dynamic-hook review are recorded in
-`docs/prompt-cache-dynamic-injection-audit-2026-07-28.md`.
+See [V2 prompt-cache measurements](lean-harness.md#prompt-cache) and the
+[V1 gateway audit](prompt-cache-dynamic-injection-audit-2026-07-28.md).
 
 ## Rate-limit mitigation for OpenAI route
 
@@ -160,7 +168,7 @@ If you also define `contextInjector` in repo-root `opencode.json`, root config v
 - Set `minDeltaChars: 0` to only skip exact duplicates.
 - Keep `dedupeNormalizeWhitespace: true` (default) to treat formatting-only drift as duplicate.
 
-### Stable OpenAI cache routing (default)
+### Stable OpenAI cache routing (V1 gateway)
 
 The gateway replaces only OpenCode's session-scoped default
 `prompt_cache_key`. Custom, absent, non-string, conflicting-provider, and

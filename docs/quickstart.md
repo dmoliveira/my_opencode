@@ -36,6 +36,12 @@ exception for `~/Codes/Projects/**`. OpenCode reloads config changes live;
 use `/reload` to refresh explicitly. Check from a neutral directory as well
 as your project, since project settings layer over the global profile.
 
+To update just the prompt-cache settings, merge
+`"compatibility": { "cacheFormat": "anthropic" }` into
+`providers.portkey-claude` in the native profile. If you copied `lean-shell.md`,
+compare it with `instructions/shell_strategy.md` for the latest guidance on
+large files and logs.
+
 OpenCode runs without Orca. The lean profile hides three globally discovered
 skills (`orca-cli`, `orca-computer-use`, `orchestration`) that call the Orca
 CLI, so routine worktree or handoff requests don't trigger `orca skills get`.
@@ -166,9 +172,11 @@ unavailable. It uses the current
 compaction trigger, the three largest estimated context categories, and the
 estimated instruction and skill catalog cost. The system estimate already
 includes guidance; tool schema estimates are separate from the guidance
-budget. Cache read share is reads divided
-by input plus cache reads and writes. Missing or empty cache counts do not
-imply a zero hit rate. Before the first measured step, including after a
+budget. Cache read share is reads divided by input plus cache reads and writes.
+With two or more measured steps, compare the last read with the previous
+prompt size. Large new tool results can lower the share even with excellent
+[prefix reuse](lean-harness.md#prompt-cache). Missing or empty cache counts
+do not imply a zero hit rate. Before the first measured step, including after a
 compaction, the report labels any available estimate and omits headroom.
 `CONTEXT_BUDGET=3200` sets the default guidance threshold; exceeding it returns
 nonzero. Other warnings are informational.

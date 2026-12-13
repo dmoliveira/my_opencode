@@ -46,6 +46,15 @@ class ManagedRuntimePolicyTest(unittest.TestCase):
     def _config(self) -> dict:
         return json.loads((REPO_ROOT / "opencode.json").read_text(encoding="utf-8"))
 
+    def test_native_cache_breakpoints_only_cover_claude_routes(self) -> None:
+        providers = render()["providers"]
+        for name, provider in providers.items():
+            for model_id, model in provider["models"].items():
+                with self.subTest(provider=name, model=model_id):
+                    compatibility = {**provider.get("compatibility", {}), **model.get("compatibility", {})}
+                    expected = "anthropic" if "anthropic.claude-" in model_id else None
+                    self.assertEqual(expected, compatibility.get("cacheFormat"))
+
     def test_autoupdate_requires_operator_notification(self) -> None:
         self.assertEqual("notify", self._config()["autoupdate"])
 
