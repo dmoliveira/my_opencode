@@ -187,6 +187,36 @@ using one read and two turns. The evidence file shrank from 6,018 to
 153 bytes. Total tokens were 4,893 → 2,600, uncached input 3,715 → 1,422
 and elapsed time 5.131 → 4.558 s. One pair cannot establish typical savings.
 
+### Markdown sections
+
+```sh
+python3 scripts/code_context.py outline docs/lean-harness.md
+python3 scripts/code_context.py show docs/lean-harness.md 'Search and CI replay' 'Cache triage' --max-bytes 6000
+python3 tests/benchmark_lean_flow.py --both-orders --case sections --model 'openai/gpt-6.3-astra#low' > sections.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input sections.json
+```
+
+Across 294 tracked documents in the OpenCode, shared instructions and
+Antigravity checkouts, all 2,217 top-level ATX heading positions and
+levels matched Pandoc 3.14 (`--sandbox -f gfm+sourcepos -t json`). This
+was an independent check, not a runtime dependency. Reading sections by
+title, with `--line` for duplicates, returned the expected source ranges.
+
+Reading `Offline review replay`, `Local prompt replay` and `Worker
+verification and review` from this document in one batch gave the same
+4,646 bytes as separate calls (46,967 bytes in the full file at the time).
+Five alternating trials after warm-up took 115.7 → 39.0 ms median including
+CLI startup, with `--limit 200 --max-bytes 12000`.
+
+The `sections` fixture asks for retry counts and waits from two of 18
+policies, including a retired example in a code fence. The evidence was
+4,561 → 646 bytes. All four answers were exact with one read and two
+turns each. Every initial prompt had 1,258 tokens and zero reads; every
+follow-up reused 1,152 tokens. The two pairs saved 1,177 prompt tokens
+each, so uncached input fell 41.9% (5,614 → 3,260) with no cache variation.
+Total elapsed time fell from 10.618 to 9.558 s. Strict evaluation still
+flagged the candidate-first trial for a 158 ms latency increase.
+
 ### Python callers
 
 `symbol changed_files` included two unrelated variable reads alongside a

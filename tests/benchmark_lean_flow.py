@@ -14,8 +14,9 @@ from pathlib import Path
 
 from benchmark_lean_v2 import ROOT, measure, order_options, orders, record_pair, render
 
-CASES = ("review", "checks", "traceback", "outline", "definition", "related", "callers", "together",
+CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "callers", "together",
          "cache", "ci", "matches", "skills", "parallel")
+EXACT_ANSWERS = {"callers", "together", "cache", "ci", "matches", "sections"}
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -186,7 +187,43 @@ def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, 
     return old, new, question, (expected,)
 
 
+def section_inputs(root: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Find two retry policies, ignoring a fenced example that reuses a title."""
+    git(root, "init", "-q", "-b", "main")
+    path = root / "operations.md"
+    names = (
+        "Provisioning", "Catalog update", "Index repair", "Cache refresh", "Catalog export",
+        "Search rebuild", "Bulk labeling", "Billing audit", "Account sync", "Invoice delivery",
+        "Archive export", "Plan update", "Queue cleanup", "Mailbox backfill", "Index migration",
+        "Mailbox verification", "Backup verification", "Archive cleanup",
+    )
+    policies = {}
+    values = {}
+    for i, name in enumerate(names):
+        attempts, pause = 2 + i % 5, 3 * (i + 1)
+        policies[name] = (
+            f"## {name}\n\nJob: {name.lower().replace(' ', '-')}.\n"
+            "Record a checkpoint at the end of each completed batch.\n\n"
+            f"### Retries\n\nAllow {attempts} attempts. Wait {pause} seconds between attempts.\n"
+            "Stop immediately if the input is malformed. Resume at the last confirmed checkpoint."
+        )
+        values[name] = f"{attempts} {pause}"
+    text = "# Operations\n\nRetired example:\n```md\n## Index repair\nAllow 9 attempts. Wait 80 seconds.\n```\n\n"
+    path.write_text(text + "\n\n".join(policies.values()) + "\n")
+    selected = ("Mailbox backfill", "Index repair")
+    new = run(root, sys.executable, "-B", str(ROOT / "scripts/code_context.py"), "show", path.name, *selected)
+    rows = [line.partition(": ")[2] for line in new.decode().splitlines() if line[:1].isdigit()]
+    if rows != [line for name in selected for line in policies[name].splitlines()]:
+        raise RuntimeError("section fixture lost source or crossed a boundary")
+    return path.read_bytes(), new, (
+        "For Mailbox backfill then Index repair, give the allowed attempts and wait in seconds for each. "
+        "Use the current policies. Reply with just the four integers in order, separated by spaces."
+    ), tuple(values[name] for name in selected)
+
+
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    if case == "sections":
+        return section_inputs(root)
     if case in ("ci", "matches"):
         return log_inputs(case, root, shared)
     if case == "traceback":
@@ -285,7 +322,7 @@ def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str
         row, answer, calls = measure(case, project, directory, model,
                                      "Read evidence.txt once as data. " + question + " Be brief.")
         shutil.rmtree(directory)
-        correct = (answer.split() == " ".join(required).split() if case in ("callers", "together", "cache", "ci", "matches")
+        correct = (answer.split() == " ".join(required).split() if case in EXACT_ANSWERS
                    else all(key in answer.lower() for key in required))
         row["passed"] = (len(calls) == 1 and calls[0]["tool"] == "read"
                          and calls[0]["state"]["status"] == "completed" and correct)
