@@ -278,6 +278,7 @@ python3 scripts/code_context.py impact scripts/check_changed.py --scope tests
 python3 scripts/code_context.py symbol changed_files --limit 6 --max-bytes 1200
 python3 scripts/code_context.py symbol changed_files importing_tests --scope scripts
 python3 scripts/code_context.py symbol recent_growth cache_diagnostics usage_report --definitions
+python3 scripts/code_context.py resolve cache_share failure_offset --scope scripts
 python3 scripts/code_context.py callers changed_files --scope tests
 python3 scripts/code_context.py callers recent_growth cache_diagnostics usage_report
 python3 scripts/code_context.py callers recent_growth usage_report --together --scope tests
@@ -289,6 +290,14 @@ python3 scripts/code_context.py outline docs/lean-harness.md
 python3 scripts/code_context.py show docs/lean-harness.md 'Offline review replay'
 python3 scripts/code_context.py show docs/lean-harness.md 'Cache triage' --also scripts/lean_context.py cache_share --max-bytes 4096
 ```
+
+When you know Python names but not their files, use `resolve NAME [NAME ...]`
+to find and print up to eight functions, methods or classes in one scan.
+Qualify nested names as `Class.method` or narrow the search with `--scope PATH`.
+Each name must identify a single definition in the eligible Python sources.
+Missing or ambiguous names, unreadable files, unparseable candidates and
+scan limits fail the whole request before any source is printed. Use
+`--line N` to continue one unique result, not to choose between files.
 
 When you know the Python file and name, `show` skips the search and prints
 only that function, method or class, including decorators and source line
