@@ -77,3 +77,22 @@ class MatchedRunTest(unittest.TestCase):
         self.assertEqual([call.args[3] for call in model.call_args_list], ["new", "base", "base", "new"])
         for arm, name in (("baseline", "base"), ("candidate", "new")):
             self.assertEqual([(r["task_id"], r["model"]) for r in result[arm]], [("refs", name), ("bug", name)])
+
+    def test_both_orders_use_the_same_paths_but_never_reuse_runtime_state(self):
+        visits = []
+
+        def simulate(task, project, home, model, prompt):
+            visits.append((model, project, home, prompt))
+            marker = home / "residue"
+            self.assertFalse(marker.exists())
+            marker.touch()
+            return {"task_id": task, "model": model}, " ".join(bench.LOOKUPS[task][1]), []
+
+        with patch.object(bench, "measure", simulate):
+            report = bench.compare(["refs"], "old", "new", "unused", candidate_first=True, both_orders=True)
+        self.assertEqual([item[0] for item in visits], ["new", "old", "old", "new"])
+        self.assertEqual(len({item[1:] for item in visits}), 1)
+        self.assertFalse(visits[0][2].exists())
+        for arm, model in (("baseline", "old"), ("candidate", "new")):
+            self.assertEqual([item["task_id"] for item in report[arm]], ["refs:candidate-first", "refs:baseline-first"])
+            self.assertTrue(all(item["model"] == model and item["passed"] for item in report[arm]))

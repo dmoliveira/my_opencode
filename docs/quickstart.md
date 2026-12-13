@@ -110,6 +110,8 @@ For a targeted Python script, the checker follows direct and indirect
 imports through `scripts/` and `tests/`, including relative imports,
 aliases and imports inside functions. It runs affected `test_*.py` files
 and same-named tests of affected top-level scripts, including CLI tests.
+This includes `tests/benchmark_*.py` entry points that have a matching
+offline `test_benchmark_*.py`. Others still trigger full validation.
 After editing a widely shared module, preview the extra direct and
 indirect test counts with `/check local plan`.
 
@@ -281,6 +283,9 @@ python3 scripts/code_context.py show scripts/check_changed.py changed_files --ma
 python3 scripts/code_context.py show tests/test_code_context.py CodeContextTest.run_cli
 python3 scripts/code_context.py show scripts/selftest.py run_script run_script_layered run_oc_json
 python3 scripts/code_context.py show scripts/code_context.py imports_target --also scripts/check_changed.py importing_tests
+python3 scripts/code_context.py outline docs/lean-harness.md
+python3 scripts/code_context.py show docs/lean-harness.md 'Offline review replay'
+python3 scripts/code_context.py show docs/lean-harness.md 'Cache triage' --also scripts/lean_context.py cache_share --max-bytes 4096
 ```
 
 When you know the Python file and name, `show` skips the search and prints
@@ -298,6 +303,15 @@ The helper lists eligible paths once, parses each file once and returns
 results in request order, collapsing duplicate definitions. If any name
 is ambiguous or unavailable, the whole batch fails before printing source.
 Use `--line` with a single name to resolve or continue just that result.
+
+For `.md` and `.markdown` files, `outline` lists `#` through `######`
+headings. Use the exact title without the leading hashes in `show`, keeping
+inline markup. A section includes its subheadings and stops before the next
+heading at the same or higher level. Use `--line` to select a repeated
+title. Fenced code, standalone HTML comments and initial `---` front matter
+are skipped when finding headings. This is a line-based lookup, not a full
+Markdown parser. Document and Python selections can share one budget.
+Only explicitly requested documents are read; code searches skip them.
 
 Use `callers NAME [NAME ...]` to find Python functions and tests that call
 up to eight names. One pass over eligible Python files shares the result

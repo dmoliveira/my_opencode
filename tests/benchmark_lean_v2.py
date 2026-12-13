@@ -220,8 +220,31 @@ def run(task: str, model: str, fixtures: dict[str, bytes], selected: Profile, ho
         shutil.rmtree(home)
 
 
+def order_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--candidate-first", action="store_true", help="reverse the alternating run order")
+    parser.add_argument("--both-orders", action="store_true",
+                        help="run each pair twice in opposite orders (twice the model calls)")
+
+
+def orders(index: int, candidate_first: bool, both_orders: bool):
+    first = ["baseline", "candidate"]
+    if bool(index % 2) != candidate_first:
+        first.reverse()
+    yield first
+    if both_orders:
+        yield first[::-1]
+
+
+def record_pair(results: dict, pair: dict, order: list[str], both_orders: bool) -> None:
+    for arm, rows in results.items():
+        row = pair[arm]
+        if both_orders:
+            row = {**row, "task_id": f"{row['task_id']}:{order[0]}-first"}
+        rows.append(row)
+
+
 def compare(tasks: list[str], model: str, candidate_model: str | None, baseline: str, *,
-            candidate_first: bool = False) -> dict:
+            candidate_first: bool = False, both_orders: bool = False) -> dict:
     # Freeze both arms' fixtures and validate the rubric before spending a model call.
     fixtures = fixture_files()
     for task in tasks:
@@ -237,17 +260,19 @@ def compare(tasks: list[str], model: str, candidate_model: str | None, baseline:
         # pathname within a pair, but rebuild the whole home for each arm.
         with tempfile.TemporaryDirectory(prefix="lean-v2-") as directory:
             home = Path(directory).resolve() / "home"
-            order = reversed(results) if bool(i % 2) != candidate_first else results
-            for arm in order:
-                selected = model if arm == "baseline" else candidate_model or model
-                results[arm].append(run(task, selected, fixtures, profiles[arm], home))
+            for order in orders(i, candidate_first, both_orders):
+                pair = {}
+                for arm in order:
+                    selected = model if arm == "baseline" else candidate_model or model
+                    pair[arm] = run(task, selected, fixtures, profiles[arm], home)
+                record_pair(results, pair, order, both_orders)
     return results
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, help="baseline model, e.g. provider/model#variant")
-    parser.add_argument("--candidate-first", action="store_true", help="reverse the alternating run order")
+    order_options(parser)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--baseline", default="0eb16bbd", help="Git revision for a profile comparison")
     mode.add_argument("--candidate-model", help="compare two models using the lean profile on both sides")
@@ -259,4 +284,4 @@ if __name__ == "__main__":
     if len(set(tasks)) != len(tasks):
         parser.error("duplicate --task")
     print(json.dumps(compare(tasks, args.model, args.candidate_model, args.baseline,
-                             candidate_first=args.candidate_first), indent=2))
+                             candidate_first=args.candidate_first, both_orders=args.both_orders), indent=2))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find definitions, references, Python callers and test candidates without an index or server."""
+"""Find definitions, references, callers and Markdown sections without an index or server."""
 from __future__ import annotations
 
 import argparse
@@ -8,7 +8,7 @@ import re
 import stat
 import subprocess
 import sys
-from itertools import zip_longest
+from itertools import chain, zip_longest
 from pathlib import Path
 from typing import NamedTuple
 
@@ -17,6 +17,7 @@ from symbol_patterns import JS_SUFFIXES, symbol_patterns
 
 FILE_LIMIT = 1024 * 1024
 SCAN_LIMIT = 16 * FILE_LIMIT
+MARKDOWN = {".md", ".markdown"}
 DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 SCOPES = frozenset((*DEFINITIONS, ast.Lambda, *COMPREHENSIONS))
@@ -224,13 +225,16 @@ def sources(targets: list[Path], scope: Path | None = None) -> list[Path]:
     specs = [str(t) for t in targets]
     if scope is not None:
         specs.append(str(scope))
-    suffix = targets[0].suffix if targets else None
+    suffix = targets[0].suffix if targets and scope is not None else None
     candidates = set()
     for name in names("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *specs):
         path = Path(name)
         if suffix and path.suffix != suffix and not (path.suffix in JS_SUFFIXES and suffix in JS_SUFFIXES):
             continue
-        if (symbol_patterns(path.suffix) and "node_modules" not in path.parts
+        # Only explicit outline/show requests can read documentation. Never
+        # add Markdown files to code scans or their shared byte budget.
+        document = scope is None and path.suffix.lower() in MARKDOWN
+        if ((document or symbol_patterns(path.suffix)) and "node_modules" not in path.parts
                 and not SENSITIVE.search(name) and not GENERATED.search(name)):
             candidates.add(path)
     if not candidates.issuperset(targets):
@@ -278,34 +282,97 @@ class Definition(NamedTuple):
         return bytes(output) + self.more(count)
 
 
+def headings(rows: list[str]):
+    """Column-based ATX headings outside fenced examples and standalone comments."""
+    fence = ""
+    comment = False
+    start = 0
+    if rows and rows[0].removeprefix("\ufeff").rstrip() == "---":
+        start = next((n + 1 for n in range(1, len(rows)) if rows[n].rstrip() in {"---", "..."}), 0)
+    for number, row in enumerate(rows, 1):
+        if number <= start:
+            continue
+        if number == 1:
+            row = row.removeprefix("\ufeff")
+        if comment:
+            comment = "-->" not in row
+            continue
+        if row.startswith("    "):
+            continue
+        text = row.lstrip(" ")
+        if fence:
+            if text.startswith(fence) and not text.rstrip(" \t").strip(fence[0]):
+                fence = ""
+            continue
+        if text.startswith("<!--"):
+            comment = "-->" not in text
+        elif text.startswith(("```", "~~~")):
+            info = text.lstrip(text[0])
+            if text[0] == "~" or "`" not in info:
+                fence = text[:len(text) - len(info)]
+        elif text.startswith("#"):
+            rest = text.lstrip("#")
+            level = len(text) - len(rest)
+            if level <= 6 and (not rest or rest[0] in " \t"):
+                title = rest.rstrip(" \t")
+                bare = title.rstrip("#")
+                if bare.endswith((" ", "\t")):
+                    title = bare
+                yield number, level, title.strip(" \t")
+
+
+def sections(rows: list[str], titles: list[str], line: int | None) -> dict[str, list[tuple[int, int, str]]]:
+    """An equal or shallower heading closes every selected section at that depth."""
+    matches = {title: [] for title in titles}
+    active = []
+    for number, level, title in chain(headings(rows), [(len(rows) + 1, 0, "")]):
+        while active and active[-1][1] >= level:
+            first, _, name = active.pop()
+            last = number - 1
+            while last > first and not rows[last - 1].strip():
+                last -= 1
+            # Nested sections close first. An explicit line resolves to
+            # the innermost matching title that contains it.
+            if line is None or (first <= line <= last and not matches[name]):
+                matches[name].append((first, last, name))
+        if title in matches:
+            active.append((number, level, title))
+    return matches
+
+
 def definitions(path: Path, symbols: list[str], line: int | None, limit: int, budget: int) -> dict[str, Definition]:
     """Parse a file once. Keep only requested ranges, including decorators."""
     try:
         data = source(path)
-        if len(data) > FILE_LIMIT:
+        if len(data) > FILE_LIMIT or b"\0" in data:
             raise ValueError
         text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-        tree = ast.parse(text)
+        tree = ast.parse(text) if path.suffix == ".py" else None
     except (OSError, ValueError, SyntaxError, RecursionError):
         raise ValueError("target unavailable, oversized or invalid") from None
 
-    matches = {symbol: [] for symbol in symbols}
-    for node, name in statements(tree):
-        if not isinstance(node, DEFINITIONS) or (node.name not in matches and name not in matches):
-            continue
-        first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
-        if line is None or first <= line <= node.end_lineno:
-            for symbol in {node.name, name} & matches.keys():
-                matches[symbol].append((first, node.end_lineno, name))
+    rows = text.split("\n")
+    if tree is None:
+        matches = sections(rows, symbols, line)
+    else:
+        matches = {symbol: [] for symbol in symbols}
+        for node, name in statements(tree):
+            if not isinstance(node, DEFINITIONS) or (node.name not in matches and name not in matches):
+                continue
+            first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+            if line is None or first <= line <= node.end_lineno:
+                for symbol in {node.name, name} & matches.keys():
+                    matches[symbol].append((first, node.end_lineno, name))
 
     result = {}
-    rows = text.split("\n")
     for symbol, spans in matches.items():
         if not spans:
-            raise ValueError(bounded(f"no matching definition at this location: {symbol}", budget - 1).decode())
+            kind = "section" if tree is None else "definition"
+            raise ValueError(bounded(f"no matching {kind} at this location: {symbol}", budget - 1).decode())
         if len(spans) > 1:
             options = ", ".join(f"{name}:{start}" for start, _, name in sorted(spans)[:6])
-            message = f"ambiguous; use a qualified name or --line N: {options}"
+            hint = "a qualified name or " if tree is not None else ""
+            message = f"ambiguous; use {hint}--line N: {options}"
             raise ValueError(bounded(message, budget - 1).decode())
         first, last, name = spans[0]
         start = line or first
@@ -330,8 +397,11 @@ def show(requests: list[tuple[Path, str]], line: int | None, limit: int, budget:
         raise ValueError("use 1–8 definitions; --line requires exactly one")
     grouped: dict[Path, list[str]] = {}
     for path, symbol in requests:
-        if path.suffix != ".py" or not all(part.isidentifier() for part in symbol.split(".")):
-            raise ValueError("expected a Python file and a name such as Parser.parse")
+        if path.suffix.lower() in MARKDOWN:
+            if not symbol.strip() or "\n" in symbol or "\r" in symbol:
+                raise ValueError("expected a Markdown heading title")
+        elif path.suffix != ".py" or not all(part.isidentifier() for part in symbol.split(".")):
+            raise ValueError("expected a Python name such as Parser.parse or a Markdown heading title")
         grouped.setdefault(path, []).append(symbol)
     files = {p: definitions(p, grouped[p], line, limit, budget) for p in sources(list(grouped))}
     # A short name and its qualified form may identify the very same definition.
@@ -351,6 +421,9 @@ def show(requests: list[tuple[Path, str]], line: int | None, limit: int, budget:
 
 def file_hits(path: Path, text: str, mode: str, target: Path | None, keys: tuple[str, ...],
               word: re.Pattern[str], together: bool):
+    if mode == "outline" and path.suffix.lower() in MARKDOWN:
+        rows = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        return (Hit(n, f"{'#' * level} {title}", True) for n, level, title in headings(rows) if title)
     tree = ast.parse(text) if path.suffix == ".py" else None
     if path == target and mode == "impact":
         return [Hit(1, "source", True)]
@@ -431,10 +504,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("outline", "symbol", "callers", "impact", "show"))
     parser.add_argument("query", help="relative source file, or identifier for symbol/callers")
-    parser.add_argument("definition", nargs="*", help="show: Python names, optionally qualified; callers: more names")
+    parser.add_argument("definition", nargs="*", help="show: Python names or Markdown titles; callers: more names")
     parser.add_argument("--together", action="store_true", help="callers: require all names in the same owner")
     parser.add_argument("--also", action="append", nargs=2, metavar=("PATH", "NAME"), default=[],
-                        help="show: add a definition from another Python file (repeatable)")
+                        help="show: add a Python definition or Markdown section (repeatable)")
     parser.add_argument("--line", type=int, help="show: start at this absolute line inside the definition")
     parser.add_argument("--scope", type=Path, default=Path("."), help="limit reference search to a subtree")
     parser.add_argument("--limit", type=int, help="results (default 25), or total source lines for show (default 100)")

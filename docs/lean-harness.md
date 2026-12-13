@@ -34,7 +34,22 @@ evidence and `related` pairs reuse the same project and home paths,
 rebuilding the private home for each arm. `related` compares three individual `show`
 commands with one batch, timing the actual tool calls and checking that
 both return identical source. Runs alternate which side goes first;
-`--candidate-first` reverses that order. `parallel` explicitly launches two restricted
+`--candidate-first` reverses that order.
+
+For a balanced comparison, `--both-orders` on `benchmark_lean_flow.py` or
+`benchmark_lean_v2.py` runs each pair again in the opposite order. This
+doubles the model calls. A single report contains distinct `:baseline-first`
+and `:candidate-first` task IDs, ready for strict evaluation. Each task
+reuses the same absolute paths with fresh runtime state. Evidence cases
+generate their inputs once across all four calls. The two observations
+are repeats of one task, not two independent accuracy samples.
+
+For `callers`, `traceback`, `cache` and `matches`, one balanced run built
+four evidence fixtures instead of eight. Five alternating local trials
+after warm-up took 922 → 479 ms median for preparation and grading with
+model calls stubbed out. The number of model calls stays the same.
+
+`parallel` explicitly launches two restricted
 writer CLIs in different worktrees, verifies their paths and uses a
 separate parent CLI for integration review. It sums all three sessions'
 usage once, and measures wall time including setup and integration against
@@ -171,6 +186,36 @@ a synthetic module with a similarly named method. Both answers passed
 using one read and two turns. The evidence file shrank from 6,018 to
 153 bytes. Total tokens were 4,893 → 2,600, uncached input 3,715 → 1,422
 and elapsed time 5.131 → 4.558 s. One pair cannot establish typical savings.
+
+### Markdown sections
+
+```sh
+python3 scripts/code_context.py outline docs/lean-harness.md
+python3 scripts/code_context.py show docs/lean-harness.md 'Search and CI replay' 'Cache triage' --max-bytes 6000
+python3 tests/benchmark_lean_flow.py --both-orders --case sections --model 'openai/gpt-6.3-astra#low' > sections.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input sections.json
+```
+
+Across 294 tracked documents in the OpenCode, shared instructions and
+Antigravity checkouts, all 2,217 top-level ATX heading positions and
+levels matched Pandoc 3.14 (`--sandbox -f gfm+sourcepos -t json`). This
+was an independent check, not a runtime dependency. Reading sections by
+title, with `--line` for duplicates, returned the expected source ranges.
+
+Reading `Offline review replay`, `Local prompt replay` and `Worker
+verification and review` from this document in one batch gave the same
+4,646 bytes as separate calls (46,967 bytes in the full file at the time).
+Five alternating trials after warm-up took 115.7 → 39.0 ms median including
+CLI startup, with `--limit 200 --max-bytes 12000`.
+
+The `sections` fixture asks for retry counts and waits from two of 18
+policies, including a retired example in a code fence. The evidence was
+4,561 → 646 bytes. All four answers were exact with one read and two
+turns each. Every initial prompt had 1,258 tokens and zero reads; every
+follow-up reused 1,152 tokens. The two pairs saved 1,177 prompt tokens
+each, so uncached input fell 41.9% (5,614 → 3,260) with no cache variation.
+Total elapsed time fell from 10.618 to 9.558 s. Strict evaluation still
+flagged the candidate-first trial for a 158 ms latency increase.
 
 ### Python callers
 
@@ -465,6 +510,15 @@ of passing unit tests. Removing the same entry point in a disposable
 checkout now failed in 1.31 s; a syntax error in `benchmark_lean_prompt.py`
 failed in 0.45 s (medians of three runs each, no test discovery). This
 shortens feedback for invalid builds; passing builds still run the suite.
+
+`make check-changed` can also select offline tests for a top-level
+`tests/benchmark_*.py` with a corresponding `test_benchmark_*.py`.
+The two matched-run entry points previously triggered full validation.
+Selecting those two files, compiling them and running their seven offline
+tests took 276 ms median after warm-up in three local trials. A disposable
+benchmark with a passing direct test still failed validation when a
+downstream CLI divided by zero. Benchmarks without named tests retain the
+full fallback. Selection never launches a paid benchmark.
 
 Replaying one changed script at a time against 92 test files in the
 `35d6d0a5` checkout yielded 26 targeted plans. Adding direct importers

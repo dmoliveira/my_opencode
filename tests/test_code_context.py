@@ -278,6 +278,59 @@ class CodeContextTest(unittest.TestCase):
             with self.subTest(extra=extra):
                 self.assertEqual(self.run_cli(*args, *extra, success=False), "")
 
+    def test_markdown_outline_and_show_respect_fence_lengths_and_nested_levels(self):
+        (self.root / "Guide.MD").write_bytes((
+            "\ufeff# Guide\r\n## Cache C# ###\r\nRead this.\r\n"
+            "````md\r\n## Fake\r\n```\r\n# Still fenced\r\n````\r\n"
+            "   ### Details\r\n  ~~~sh\r\n## Comment\r\n~~~~\r\n"
+            "<!--\r\n## Hidden\r\n-->\r\n    # indented\r\n##not a heading\r\n"
+            "\r\n## Outside\r\nnot requested\r\n"
+        ).encode())
+        self.assertEqual(self.run_cli("outline", "Guide.MD").splitlines(), [
+            "Guide.MD:1 # Guide", "Guide.MD:2 ## Cache C#", "Guide.MD:9 ### Details",
+            "Guide.MD:19 ## Outside", "4/4 results; 0 skipped",
+        ])
+        body = self.run_cli("show", "Guide.MD", "Cache C#")
+        self.assertTrue(body.startswith("Guide.MD:2-17 Cache C#\n2: ## Cache C# ###\n"))
+        self.assertIn("9:    ### Details", body)
+        self.assertIn("17: ##not a heading", body)
+        self.assertNotIn("not requested", body)
+        self.assertNotIn("Guide.MD", self.run_cli("symbol", "Guide"))
+
+    def test_markdown_batch_and_duplicate_titles_share_the_code_budget_and_boundaries(self):
+        guide = self.root / "plan.md"
+        guide.write_text(
+            "# Start\n## Setup\nalpha\n## Next\n" + "more details\n" * 30
+            + "# Finish\n## Setup\nβeta\n"
+        )
+        self.assertEqual(self.run_cli("show", guide.name, "Setup", success=False), "")
+        self.assertIn("37: βeta", self.run_cli("show", guide.name, "Setup", "--line", "36"))
+        parts = self.run_cli("show", guide.name, "Next", "Next", "--also", "parser.py", "Parser.parse_item",
+                             "--max-bytes", "320")
+        self.assertLessEqual(len(parts.encode()), 320)
+        self.assertEqual(parts.count("plan.md:4-34 Next"), 1)
+        self.assertIn("[more: --line ", parts)
+        self.assertIn("parser.py:2-3 Parser.parse_item", parts)
+        self.assertNotIn("# Finish", parts)
+        self.assertEqual(self.run_cli("show", "parser.py", "Parser", "--also", guide.name, "Missing",
+                                      success=False), "")
+        (self.root / "secrets.md").write_text("# Keys\nPRIVATE")
+        (self.root / "link.md").symlink_to(guide)
+        (self.root / "binary.md").write_bytes(b"# Keys\n\0PRIVATE")
+        for path in ("secrets.md", "link.md", "binary.md"):
+            self.assertEqual(self.run_cli("outline", path, success=False), "")
+            self.assertEqual(self.run_cli("show", path, "Keys", success=False), "")
+        self.assertEqual(self.run_cli("impact", guide.name, success=False), "")
+
+    def test_markdown_metadata_and_nested_duplicate_heading(self):
+        (self.root / "notes.md").write_text(
+            "---\n# internal\nlayout: manual\n---\n# Setup\n## Setup\ninner\n## Later\noutside\n"
+        )
+        self.assertNotIn("internal", self.run_cli("outline", "notes.md"))
+        self.assertEqual(self.run_cli("show", "notes.md", "Setup", "--line", "6").splitlines(), [
+            "notes.md:6-7 Setup", "6: ## Setup", "7: inner",
+        ])
+
     def test_limits_and_repository_boundary(self):
         (self.root / "bad.py").write_text("def parse_item(")
         (self.root / "secrets.py").write_text("def parse_item(PRIVATE): pass")
