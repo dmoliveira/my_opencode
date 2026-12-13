@@ -26,7 +26,7 @@ SENSITIVE = re.compile(
 )
 GENERATED = re.compile(r"(^|/)(dist/|build/|vendor/|generated/|package-lock\.json$|"
                        r"pnpm-lock\.yaml$|yarn\.lock$|Cargo\.lock$)|\.(min\.js|map|generated\.\w+)$")
-REVISION = r"(?:commit|since) [a-fA-F0-9]{7,64}"
+REVISION = r"(?:commit|since|lane) [a-fA-F0-9]{7,64}"
 SELECTION = r"(?:page [1-9]\d{0,5}|file [1-9]\d{0,5}(?: hunk [1-9]\d{0,5})?)"
 SELECTOR = rf"(?:{REVISION}|(?:(?:staged|branch|{REVISION}) )?{SELECTION})"
 
@@ -96,21 +96,27 @@ def scopes(args: list[str]) -> list[tuple[str, list[str]]]:
             if ref.encode() in refs:
                 return [(f"{ref}...HEAD", ["diff", f"{ref}...HEAD"])]
         raise ValueError("No local base ref. Use since <sha>.")
-    if len(args) == 2 and args[0] in {"commit", "since"} and re.fullmatch(r"[a-fA-F0-9]{7,64}", args[1]):
+    if len(args) == 2 and re.fullmatch(REVISION, " ".join(args)):
         sha = git("rev-parse", "--verify", "--end-of-options", args[1] + "^{commit}").decode().strip()
         if not sha.startswith(args[1].lower()):
             raise ValueError("Not a commit ID.")
         if args[0] == "since":
             return [(f"{sha}..HEAD", ["diff", sha, "HEAD"])]
+        if args[0] == "lane":
+            if git("merge-base", sha, "HEAD").decode().strip() != sha:
+                raise ValueError("Lane base must be an ancestor of HEAD.")
+            # Do not flatten into `diff <base>`: a staged reversal would hide
+            # a committed change, as would an unstaged reversal of the index.
+            return [(f"committed {sha}..HEAD", ["diff", sha, "HEAD"]), *scopes([])]
         return [(sha, ["show", "--format=", "--diff-merges=first-parent", sha])]
-    raise ValueError("Usage: opencode-review [staged|branch|commit <sha>|since <sha>]")
+    raise ValueError("Usage: opencode-review [staged|branch|commit <sha>|since <sha>|lane <sha>]")
 
 
 def names(*args: str) -> list[str]:
     return [os.fsdecode(p) for p in git(*args).split(b"\0") if p]
 
 
-def local_paths() -> dict[str, list[str]]:
+def local_paths(*, require_merged: bool = False) -> dict[str, list[str]]:
     # Porcelain v1 has separate index and worktree columns. Do not collapse
     # them into a diff against HEAD: an unstaged reversal would disappear.
     paths = {"untracked": [], "staged": [], "unstaged": []}
@@ -118,6 +124,8 @@ def local_paths() -> dict[str, list[str]]:
                      "--ignore-submodules=dirty", "--", "."):
         if len(row) < 4 or row[2] != " ":
             raise ValueError("Unexpected Git status record.")
+        if require_merged and ("U" in row[:2] or row[:2] in {"DD", "AA"}):
+            raise ValueError("Resolve and stage unmerged paths before reviewing a lane.")
         if row[:2] == "??":
             paths["untracked"].append(row[3:])
         else:
@@ -278,16 +286,25 @@ def preview(args: list[str]) -> str:
             if len(args) > pos + 2:
                 hunk = int(args[pos + 3])
             args = args[:pos]
+    lane = args[:1] == ["lane"]
+    if lane and any(key in ENV for key in (
+        "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
+    )):
+        raise ValueError("Review a lane without Git repository or index overrides.")
     os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel").removesuffix(b"\n")))
     sections = []
-    local = local_paths() if not args else None
-    if local is not None:
+    selected_scopes = scopes(args)
+    local = local_paths(require_merged=lane) if not args or lane else {}
+    if not args:
         sections.append(("untracked", [], local["untracked"]))
-    for label, diff in scopes(args):
+    for label, diff in selected_scopes:
         diff += ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
                  "--ignore-submodules=dirty", "--submodule=short"]
-        paths = local[label] if local is not None else names(*diff, "--name-only", "-z", "--", ".")
+        paths = local[label] if label in local else names(*diff, "--name-only", "-z", "--", ".")
         sections.append((label, diff, paths))
+    if lane:
+        sections.append(("untracked", [], local["untracked"]))
 
     summary, patches = [], []
     offset = 0
@@ -326,8 +343,9 @@ def preview(args: list[str]) -> str:
         return "No changes in scope."
 
     # Reserve room for every section, even if the first contains a generated file.
+    available = min(7600, 11800 - len("\n".join(summary).encode()) - 200 * len(patches))
     for label, diff, selected in patches:
-        budget = 7600 // len(patches)
+        budget = available // len(patches)
         count = 180 // len(patches)
         summary.append(f"--- {label} ---")
         if hunk:

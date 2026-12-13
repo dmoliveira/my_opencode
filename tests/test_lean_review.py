@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import tempfile
@@ -69,6 +70,65 @@ class ReviewTest(unittest.TestCase):
                                 cwd=self.repo, timeout=10, capture_output=True, check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.repo / "unsafe").exists())
+
+    def test_lane_includes_each_layer_even_when_changes_cancel(self):
+        file = self.repo / "item"
+        file.write_text("initial\n")
+        self.git("add", "--", "item")
+        self.git("commit", "-qm", "base")
+        base = self.git("rev-parse", "HEAD")
+        self.git("switch", "-qc", "worker")
+        self.assertEqual(self.view("lane", base).strip(), "No changes in scope.")
+        file.write_text("committed\n")
+        self.git("commit", "-qam", "worker change")
+        file.write_text("initial\n")
+        self.git("add", "--", "item")
+        file.write_text("committed\n")
+        (self.repo / "note").write_text("pending note\n")
+        (self.repo / ".env").write_text("PRIVATE\n")
+        before = (self.repo / ".git/index").read_bytes()
+        text = self.view("lane", base[:10])
+        self.assertIn(f"committed {base}..HEAD: 1 paths", text)
+        self.assertEqual(text.count("+committed\n"), 2)
+        self.assertIn("-committed\n+initial", text)
+        self.assertIn('#4 "note"', text)
+        self.assertIn("pending note", text)
+        self.assertNotIn("PRIVATE", text)
+        staged = self.view("lane", base, "file", "2", "hunk", "1")
+        self.assertIn("--- staged ---", staged)
+        self.assertIn("-committed\n+initial", staged)
+        self.assertNotIn("+committed", staged)
+        self.assertNotIn("pending note", staged)
+        self.assertEqual((self.repo / ".git/index").read_bytes(), before)
+
+    def test_lane_rejects_unrelated_base_conflicts_and_redirected_index(self):
+        file = self.repo / "item"
+        file.write_text("base\n")
+        self.git("add", "--", "item")
+        self.git("commit", "-qm", "base")
+        base = self.git("rev-parse", "HEAD")
+        self.git("switch", "-qc", "other")
+        file.write_text("other\n")
+        self.git("commit", "-qam", "other")
+        other = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        file.write_text("parent\n")
+        self.git("commit", "-qam", "parent")
+
+        def reject(revision, message, **overrides):
+            result = subprocess.run([sys.executable, "-I", str(HELPER), "lane", revision],
+                                    env=dict(os.environ, **overrides), cwd=self.repo,
+                                    capture_output=True, timeout=10, text=True, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertIn(message, result.stderr)
+
+        reject(other, "ancestor")
+        reject("main", "Usage:")
+        reject(base, "overrides", GIT_INDEX_FILE=str(self.repo / ".git/index"))
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.git("merge", "other")
+        reject(base, "unmerged")
 
     def test_new_repo_skips_binary_and_bounds_large_new_files(self):
         (self.repo / "binary").write_bytes(b"\0hidden marker")

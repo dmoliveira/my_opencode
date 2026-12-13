@@ -77,6 +77,32 @@ file/commit pairs. All eligible files had such a line in 17 → 49 commits;
 combined preview bytes fell from 380,702 to 312,031. The 40-path cap still
 matters. This measures breadth, not completeness or general defect recall.
 
+### Worker verification and review
+
+Two disposable writer worktrees at the parent's commit, nine alternating
+measurements after warm-up on macOS. Times include Git operations inside
+the shared lane checker, excluding Python startup. Output counts matched.
+
+| Check | Git calls | Median ms (`11ad41d` → `483a434` in agents_md) |
+| --- | ---: | ---: |
+| Clean preflight | 20 → 6 | 118.0 → 36.2 |
+| Verify pending edits | 22 → 6 | 112.2 → 32.6 |
+| Verify commits plus pending edits | 22 → 10 | 99.3 → 46.7 |
+
+An inherited parent index previously hid a worker's staged out-of-scope
+edit when the worktree had reverted it. The new checker rejects redirected
+indexes and duplicate writer branches. Use `--verify` before reviewing
+the worker diff; a preview cannot establish path ownership.
+
+In the mixed fixture, `opencode-review lane <base>` kept all six change
+markers in one call. Median CLI time was 87.5 ms versus 112.4 ms for
+`since <base>` and a local preview separately, with 952 vs 932 output
+bytes. In a disposable OpenCode 2.5.1 service with a loopback provider,
+the same comparison used two vs four reviewer requests and 6,049 vs
+11,180 serialized message bytes. This measures request size, not billed
+tokens or review accuracy. On 41 files per layer, page two reached all
+four last files, and `file 164` isolated the last untracked file.
+
 ### Offline review replay
 
 Run from the repository root with local history. The first command measures

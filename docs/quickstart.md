@@ -62,6 +62,11 @@ The profile uses the built-in agents, one short instruction file and a
   `/review correctness` and `/review performance` focus local reviews.
   `/review commit <sha>` shows one commit (first parent for merges);
   `/review since <sha>` compares that commit to `HEAD`. Use 7–64 hex digits.
+  In a worker's checkout, `/review lane <sha>` shows the difference from
+  its verified base to `HEAD`, then staged, unstaged and untracked changes
+  separately. A reversal in one layer won't hide another. The base must
+  be an ancestor of `HEAD`; resolve conflicts first. Use the same base
+  when expanding, e.g. `/review lane <sha> file 2 hunk 1`.
   The helper reads the selector from the child request via the local V2 API
   so no revision is interpolated into a shell command. If the service is
   unavailable, run `~/.local/bin/opencode-review commit <sha>` directly.
