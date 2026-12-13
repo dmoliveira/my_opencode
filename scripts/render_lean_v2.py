@@ -21,7 +21,11 @@ def render() -> dict:
 
     # Keep the catalog in one place. Do not expand environment references.
     providers = source["provider"]
-    for provider in providers.values():
+    for provider_id, provider in providers.items():
+        # V2 can't infer Claude's cache breakpoints through the OpenAI-compatible
+        # proxy. Portkey's response cache alone only matches whole requests.
+        if provider_id == "portkey-claude":
+            provider.setdefault("compatibility", {}).setdefault("cacheFormat", "anthropic")
         if "npm" in provider:
             provider["package"] = "aisdk:" + provider.pop("npm")
         if "options" in provider:
