@@ -39,6 +39,10 @@ integration-check: ## Check optional Codememory and shared links without opening
 context: ## Inspect V2 guidance, session usage and drift without model calls
 	@$(PYTHON) -B scripts/lean_context.py
 
+.PHONY: code-context
+code-context: python-check ## Inspect code, e.g. make code-context MODE=symbol QUERY=changed_files
+	@$(PYTHON) -B scripts/code_context.py "$${MODE:-outline}" "$${QUERY:-scripts/check_changed.py}"
+
 benchmark: ## Compare startup and one-read workflows on disposable SQLite (OC_BASELINE=path)
 	@$(PYTHON) -B tests/benchmark_codememory.py
 

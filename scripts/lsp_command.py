@@ -1044,11 +1044,11 @@ def _symbol_patterns(suffix: str) -> list[re.Pattern[str]]:
         ]
     if suffix in {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}:
         return [
-            re.compile(r"^\s*function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("),
+            re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("),
             re.compile(
                 r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\b"
             ),
-            re.compile(r"^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)\b"),
+            re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:class|interface|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b"),
         ]
     if suffix == ".go":
         return [
@@ -1057,7 +1057,7 @@ def _symbol_patterns(suffix: str) -> list[re.Pattern[str]]:
         ]
     if suffix == ".rs":
         return [
-            re.compile(r"^\s*fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("),
+            re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("),
             re.compile(
                 r"^\s*(?:pub\s+)?(?:struct|enum|trait|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b"
             ),

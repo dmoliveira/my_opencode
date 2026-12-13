@@ -129,6 +129,28 @@ uncached input on matched tasks; a growing thread can have a higher hit
 rate and still use more input. Warming makes extra provider calls and
 remains opt-in.
 
+### On-demand code navigation
+
+Run from a Git worktree, pointing at the script in this checkout. No server,
+index or model is needed. Start with a signature or candidate and read only
+the relevant region. For example:
+
+```sh
+make code-context MODE=symbol QUERY=changed_files
+python3 scripts/code_context.py outline scripts/lean_review.py
+python3 scripts/code_context.py impact scripts/check_changed.py --scope tests
+python3 scripts/code_context.py symbol changed_files --limit 6 --max-bytes 1200
+```
+
+Python uses the AST for signatures, imports and possible references, including
+import aliases. JS/TS, Rust and Go use the LSP helper's pattern fallback.
+Impact searches for module names and conventional test paths, not a complete
+dependency graph. Verify hits and use the language server for precise types.
+Results include eligible tracked and non-ignored new files under the cwd.
+Generated paths, common credential names and linked files are excluded.
+Scans stop after 1,200 files or approximately 16 MiB, skip sources over
+1 MiB and report gaps. Default output is 25 hits / 3,200 bytes.
+
 ### Side questions
 
 In an open terminal session use [the native `/btw`](https://opencode.ai/docs/cli/tui/#side-questions):
