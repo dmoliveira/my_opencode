@@ -30,10 +30,11 @@ and brief text verdicts for the same strict cache regression. `--case ci`
 and `--case matches` replay an entire saved log versus a job summary or
 file index. These tasks measure model consumption of
 one evidence file; local preparation is outside the model timer. The
-evidence, `related` and `symbols` pairs reuse the same project and home paths,
+evidence and direct lookup pairs reuse the same project and home paths,
 rebuilding the private home for each arm. `related` compares three individual `show`
 commands with one batch, timing the actual tool calls and checking that
-both return identical source. `symbols` compares three reference searches
+both return identical source. `resolve` uses the same question without
+providing the file paths. `symbols` compares three reference searches
 with one declaration-only scan, also timing the actual tool calls.
 Runs alternate which side goes first;
 `--candidate-first` reverses that order.
@@ -188,6 +189,46 @@ a synthetic module with a similarly named method. Both answers passed
 using one read and two turns. The evidence file shrank from 6,018 to
 153 bytes. Total tokens were 4,893 → 2,600, uncached input 3,715 → 1,422
 and elapsed time 5.131 → 4.558 s. One pair cannot establish typical savings.
+
+### Finding and reading Python definitions
+
+```sh
+python3 scripts/code_context.py resolve failure_offset cache_share check_shared
+python3 tests/benchmark_lean_flow.py --both-orders --case resolve --model 'openai/gpt-6.3-astra#low' > resolve.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input resolve.json
+```
+
+When the file is unknown, `resolve` collects the requested bodies during
+discovery. It requires a unique match for every name. Across 314 Python
+files in the three checkouts, 814 file-scoped batches (5,449 names) and
+28 repository-wide batches (212 names) matched `show` from `17322bdd` byte
+for byte, including clipped output. Another 17 ambiguous queries failed
+without returning source.
+
+On macOS with Python 3.12, six timed CLI runs per arm after warm-up,
+alternating order. The baseline found files with `symbol --definitions`
+then called `show` once with those paths. Each batch returned identical
+bodies. The one-pass scan only opens Python files.
+
+| Names | Median ms | Source reads | Python parses |
+| --- | ---: | ---: | ---: |
+| `cache_followups model_label cache_share` | 130.24 → 65.71 | 615 → 296 | 2 → 1 |
+| `failure_offset cache_share check_shared` | 140.74 → 70.19 | 617 → 296 | 7 → 4 |
+| `run_script run_script_layered run_oc_json` | 322.90 → 154.38 | 615 → 296 | 2 → 1 |
+
+On OpenCode v2.5.1, the `resolve` fixture required the model to discover
+the paths before running `show` in the baseline. Both arms received the
+same 338 bytes of source; discovery added 138 bytes. All four answers
+were exact. Per run, two calls became one and three turns became two.
+Time fell from 5.980 → 4.322 s and 7.481 → 3.510 s (41.8% overall).
+Total tokens fell 9,736 → 6,190. Each pair saved 37 initial and 1,698
+follow-up prompt tokens.
+
+Strict evaluation **flagged uncached input**. The two baseline runs
+read 2,816 and 1,408 cached tokens; neither candidate recorded a read.
+Uncached input changed by +1,081 and −327 tokens (5,354 → 6,108 overall).
+The shorter interaction saved a turn, but cache reuse varied even with
+the same baseline prompt lengths.
 
 ### Markdown sections
 
