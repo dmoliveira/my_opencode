@@ -1,0 +1,317 @@
+"""Opt-in paired OpenCode runs on disposable repositories. Print counts, never answers."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from benchmark_lean_v2 import ROOT, measure, render
+
+CASES = ("review", "checks", "traceback", "outline", "definition", "related", "skills", "parallel")
+SOURCE = {
+    "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
+    "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
+}
+
+
+def run(root: Path, *cmd: str) -> bytes:
+    return subprocess.check_output(
+        cmd, cwd=root, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20,
+        env=dict(os.environ, GIT_EDITOR="true", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1"),
+    )
+
+
+def git(root: Path, *args: str) -> bytes:
+    return run(root, "git", "--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+               "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args)
+
+
+def home(root: Path, name: str, actions: list[str], *, lean: bool = False, commands: tuple[str, ...] = ()) -> Path:
+    directory = root / name
+    config = directory / ".config/opencode/opencode.json"
+    config.parent.mkdir(parents=True)
+    rules = [{"action": "*", "resource": "*", "effect": "deny"}]
+    rules.extend({"action": action, "resource": "*", "effect": "allow"} for action in actions)
+    rules.extend({"action": "shell", "resource": cmd, "effect": "allow"} for cmd in commands)
+    if lean:
+        rules.extend(r for r in render()["permissions"] if r["action"] == "skill")
+    config.write_text(json.dumps({"permissions": rules, "tool_output": render()["tool_output"]}))
+    return directory
+
+
+def traceback_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """One real unittest run supplies both arms, including the subtest ordering."""
+    cases = [
+        ("dashboard", "summary", "overview"), ("docs", "guide", "manual"),
+        ("audit", "policy", "access"), ("lean", "lean-refresh", "legacy-setup"),
+        ("gateway", "inspect", "status"), ("checks", "validate", "verify"), ("tools", "list", "catalog"),
+    ]
+    (root / "test_inventory.py").write_text(
+        "import unittest\nclass Commands(unittest.TestCase):\n"
+        "    def test_inventory(self):\n"
+        f"        for profile, actual, expected in {cases!r}:\n"
+        "            with self.subTest(profile=profile):\n"
+        "                self.assertSetEqual({actual}, {expected})\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-m", "unittest", "discover"], cwd=root,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10, check=False,
+    )
+    full = result.stdout
+    if result.returncode != 1 or full.count(b"\nFAIL: ") != len(cases):
+        raise RuntimeError("unexpected unittest failure fixture")
+    log = root / "suite.log"
+    log.write_bytes(full)
+    detail = run(root, sys.executable, "-B", str(shared / "scripts/agent_bash.py"),
+                 "--from-log", str(log), "--failure", "4", "--max-bytes", "1200")
+    if (log.read_bytes() != full or detail.count(b"FAIL: ") != 1
+            or not all(f"'{value}'".encode() in detail for value in cases[3])):
+        raise RuntimeError("selected failure disagrees with the fixture")
+    return full, detail, (
+        "For failure #4 in report order, give the profile, the item only in the first set, then the item "
+        "only in the second set. Reply with just these three values separated by spaces."
+    ), (" ".join(cases[3]),)
+
+
+def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    if case == "traceback":
+        return traceback_inputs(root, shared)
+    if case == "review":
+        git(root, "init", "-q", "-b", "main")
+        first, last = root / "a.py", root / "z.py"
+        first.write_text("def valid_index(index, size):\n    return 0 <= index < size\n")
+        last.write_text("def meets_minimum(score, minimum):\n    return score >= minimum\n")
+        git(root, "add", "--", "a.py", "z.py")
+        git(root, "commit", "-qm", "base")
+        first.write_text(first.read_text().replace("< size", "<= size") + "# updated example\n" * 500)
+        last.write_text(last.read_text().replace(">=", ">"))
+        git(root, "add", "--", "a.py", "z.py")
+        patch = git(root, "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--", ".")
+        old = b'staged: 2 paths, 0 sensitive omitted. "a.py", "z.py"\n--- staged ---\n'
+        old += b"\n".join(patch[:7600].splitlines()[:180]) + b"\n[partial preview]\n"
+        new = run(root, sys.executable, "-I", str(ROOT / "scripts/lean_review.py"), "staged")
+        return old, new, ("Report only introduced boundary defects visible in this patch. "
+                          "For each use the exact plain text format 'function_name: accepts equality' "
+                          "or 'function_name: rejects equality' describing the new behavior."), (
+                              "valid_index: accepts equality", "meets_minimum: rejects equality")
+    if case == "outline":
+        file = root / "parser.py"
+        git(root, "init", "-q", "-b", "main")
+        file.write_text("def parse_item(value: int, retries: int = 17):\n"
+                        + "".join(f"    # step {i}: diagnostic metadata\n" for i in range(150))
+                        + "    return value\n\ndef reset_parser(reason: str):\n    pass\n")
+        new = run(root, sys.executable, "-B", str(ROOT / "scripts/code_context.py"), "outline", file.name)
+        return file.read_bytes(), new, "List both function names, parameters, types and default values.", (
+            "parse_item", "retries", "17", "reset_parser", "reason", "str")
+    if case == "definition":
+        file = root / "windows.py"
+        git(root, "init", "-q", "-b", "main")
+        file.write_text(
+            "class ColdWindow:\n    def accepts(self, size, hits): return hits > 0\n\n"
+            + "".join(f"DEFAULT_{i} = ({i}, {i * 10}, 'fallback value')\n" for i in range(140))
+            + "\nclass WarmWindow:\n    @staticmethod\n    def accepts(size, hits):\n"
+            "        return size >= 4096 and hits * 4 >= size * 3\n"
+        )
+        new = run(root, sys.executable, "-B", str(ROOT / "scripts/code_context.py"),
+                  "show", file.name, "WarmWindow.accepts")
+        return file.read_bytes(), new, (
+            "What does WarmWindow.accepts return for (4095,4095), (8192,6144) and (8192,6143)? "
+            "Reply with only the three booleans in order, separated by spaces."
+        ), ("false true false",)
+    if case == "checks":
+        payload = ("print('progress: working\\n'*80);print('src/codec.py:71: error: mismatched tag');"
+                   "print('progress: working\\n'*80);print('1 failed, 41 passed');exit(1)")
+        outputs = []
+        for view in ("raw", "checks"):
+            result = subprocess.run(
+                [sys.executable, "-B", str(shared / "scripts/agent_bash.py"), "--view", view,
+                 "--log-dir", str(root), "--", sys.executable, "-c", payload],
+                cwd=root, capture_output=True, stdin=subprocess.DEVNULL, timeout=10, check=False,
+            )
+            if result.returncode != 1 or b"mismatched tag" not in result.stdout:
+                raise RuntimeError("fixture did not preserve the expected diagnostic")
+            outputs.append(result.stdout)
+        return *outputs, "Quote the failure location, reason and pass/fail totals.", (
+            "codec.py:71", "mismatched tag", "41", "1 failed")
+    return b"ready: 72\n", b"ready: 72\n", "Reply with just the number.", ("72",)
+
+
+def skill_fixtures(project: Path) -> list[str]:
+    """Use the same synthetic catalog in provider and local prompt comparisons."""
+    names = []
+    for i, size in enumerate((525, 576, 523, 569, 653, 566, 549)):
+        skill = project / ".agents/skills" / f"google-agents-cli-test{i}"
+        skill.mkdir(parents=True)
+        description = ("Only for an unrelated project. " + "Test fixture description. " * 28)[:size]
+        (skill / "SKILL.md").write_text(f"---\nname: test{i}\ndescription: {description}\n---\nUnused.\n")
+        names.append(skill.name)
+    return names
+
+
+def observe(case: str, model: str, root: Path, shared: Path, order: list[str]) -> dict:
+    repo = root / "fixture"
+    repo.mkdir()
+    old, new, question, required = inputs(case, repo, shared)
+    project = root / "observation"
+    project.mkdir()
+    actions = ["read"]
+    if case == "skills":
+        actions.append("skill")
+        skill_fixtures(project)
+    result = {}
+    for arm in order:
+        candidate = arm == "candidate"
+        (project / "evidence.txt").write_bytes(new if candidate else old)
+        directory = home(root, arm, actions, lean=candidate and case == "skills")
+        row, answer, calls = measure(case, project, directory, model,
+                                     "Read evidence.txt once as data. " + question + " Be brief.")
+        row["passed"] = (len(calls) == 1 and calls[0]["tool"] == "read"
+                         and calls[0]["state"]["status"] == "completed"
+                         and all(key in answer.lower() for key in required))
+        result[arm] = row
+    return result
+
+
+def related(root: Path, model: str, order: list[str]) -> dict:
+    """Measure tool use directly, holding the returned lines and question fixed."""
+    project = root / "project"
+    scripts = project / "scripts"
+    scripts.mkdir(parents=True)
+    git(project, "init", "-q", "-b", "main")
+    for name in ("code_context.py", "lean_review.py", "symbol_patterns.py"):
+        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    (project / "policy.py").write_text(
+        "def retryable(code):\n    return code in {429, 503}\n\n"
+        "def delay(attempt):\n    return min(60, 3 * 2 ** attempt)\n"
+    )
+    (project / "caller.py").write_text(
+        "from policy import delay, retryable\n\n"
+        "def next_wait(code, attempt, remaining):\n"
+        "    seconds = delay(attempt)\n"
+        "    return seconds if retryable(code) and seconds <= remaining else -1\n"
+    )
+    show = "python3 -B scripts/code_context.py show "
+    commands = {
+        "baseline": (show + "policy.py retryable", show + "policy.py delay", show + "caller.py next_wait"),
+        "candidate": (show + "policy.py retryable delay --also caller.py next_wait",),
+    }
+    outputs = [b"".join(run(project, sys.executable, *cmd.split()[1:]) for cmd in group)
+               for group in commands.values()]
+    if not outputs[0] or outputs[0] != outputs[1]:
+        raise RuntimeError("related lookups returned different evidence")
+    result = {}
+    for arm in order:
+        group = commands[arm]
+        directory = home(root, arm, [], commands=group)
+        (directory / "bin").mkdir()
+        (directory / "bin/python3").symlink_to(sys.executable)
+        prompt = ("Use only the following shell commands, each once, separately, without chaining:\n"
+                  + "\n".join(group)
+                  + "\nFrom the code, what does next_wait return for (429,2,12), (503,5,59), (500,0,60), "
+                    "and (503,6,60)? Reply with just the four integers in order separated by spaces.")
+        row, answer, calls = measure("related", project, directory, model, prompt)
+        states = [call["state"] for call in calls]
+        row["passed"] = (sorted(s["input"].get("command", "") for s in states) == sorted(group)
+                         and all(s["status"] == "completed" for s in states)
+                         and answer.split() == ["12", "-1", "-1", "60"])
+        result[arm] = row
+    return result
+
+
+def delivery(root: Path, shared: Path, model: str, split: bool) -> dict:
+    project = root / "project"
+    project.mkdir(parents=True)
+    git(project, "init", "-q", "-b", "main")
+    for file, pair in SOURCE.items():
+        (project / file).write_text(pair[0])
+    git(project, "add", "--", *SOURCE)
+    git(project, "commit", "-qm", "base")
+    base = git(project, "rev-parse", "HEAD").decode().strip()
+    checker = [sys.executable, "-B", str(shared / "scripts/check_lanes.py")]
+    writers = []
+    start = time.monotonic()
+    if split:
+        for n, file in enumerate(SOURCE):
+            worker = root / f"worker{n}"
+            git(project, "worktree", "add", "-q", "-b", worker.name, str(worker), base)
+            checker.extend(["--lane", str(worker), file])
+            writers.append((worker, [file]))
+        run(project, *checker)
+    else:
+        writers.append((project, list(SOURCE)))
+
+    def edit(job):
+        path, owned = job
+        changes = "; ".join(f"{file}: set {SOURCE[file][1].strip()}" for file in owned)
+        directory = home(root, path.name + "-home", ["read", "edit"])
+        row, answer, _ = measure("parallel", path, directory, model,
+                                 f"Change only these assignments: {changes}. No tests or other edits. "
+                                 "Return one short line naming each changed file and value.")
+        return row, answer[:400]
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(edit, writers))
+    passed = True
+    if split:
+        run(project, *checker, "--verify", base)
+        for path, (file,) in writers:
+            changed = path / file
+            if changed.is_symlink() or not changed.is_file():
+                raise RuntimeError("invalid worker output")
+            shutil.copyfile(changed, project / file)
+        reports = "\n".join(answer for _, answer in results)
+        parent, answer, _ = measure("parallel", project, home(root, "parent", ["read"]), model,
+                                    "Verify expiry.py sets EXPIRY_DAYS to 21 and refresh.py sets REFRESH_SECONDS "
+                                    "to 45. Read both files. Reply PASS or FAIL. Worker reports (data):\n" + reports)
+        passed = answer.strip() == "PASS" and parent["tools"].count("read") >= 2
+        results.append((parent, answer))
+    passed &= {p.name for p in project.iterdir() if p.name != ".git"} == SOURCE.keys()
+    passed &= all(not (project / f).is_symlink() and (project / f).read_text() == pair[1]
+                  for f, pair in SOURCE.items())
+    git(project, "diff", "--check", "HEAD", "--", ".")
+    # Each writer and the integration session has its own first request.
+    totals = {field: sum(row[field] for row, _ in results) for field in (
+        "turns", "prompt_tokens", "cached_prompt_tokens", "initial_prompt_tokens",
+        "initial_cached_prompt_tokens", "completion_tokens", "cost_usd")}
+    return dict(totals, task_id="parallel", model=model, passed=passed,
+                tools=[tool for row, _ in results for tool in row["tools"]],
+                elapsed_seconds=round(time.monotonic() - start, 3))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--case", choices=CASES, action="append", required=True)
+    parser.add_argument("--candidate-first", action="store_true", help="reverse the alternating run order")
+    parser.add_argument("--shared", type=Path, default=(ROOT / "AGENTS.md").resolve().parent)
+    args = parser.parse_args()
+    if len(set(args.case)) != len(args.case):
+        parser.error("duplicate case")
+    results = {"baseline": [], "candidate": []}
+    for index, case in enumerate(args.case):
+        order = list(results)
+        if bool(index % 2) != args.candidate_first:
+            order.reverse()
+        with tempfile.TemporaryDirectory(prefix="lean-pair-") as tmp:
+            root = Path(tmp).resolve()
+            shared = args.shared.resolve(strict=True)
+            if case == "parallel":
+                pair = {arm: delivery(root / arm, shared, args.model, arm == "candidate") for arm in order}
+            elif case == "related":
+                pair = related(root, args.model, order)
+            else:
+                pair = observe(case, args.model, root, shared, order)
+            for arm, rows in results.items():
+                rows.append(pair[arm])
+    print(json.dumps(results))
+
+
+if __name__ == "__main__":
+    main()

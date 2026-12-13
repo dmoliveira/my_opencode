@@ -19,32 +19,42 @@ codememory-tui-config: ## Preview optional dashboard setup (TUI_CONFIG_ARGS may 
 codememory-tui-live-smoke: ## Qualify the Codememory dashboard on OpenCode 2.4.3 in isolated stores
 	$(PYTHON) plugin/codememory-dashboard-v2/test/live_smoke.py --opencode-bin "$(OPENCODE_BIN)"
 
-PYTHON_TARGETS := check-changed lean-v2-config integration-check context benchmark data-lifecycle-help codememory-tui-config codememory-tui-live-smoke validate build-agents build-agents-check build-agents-prune release-index-update docs-automation-summary-update docs-automation-check pages-readiness-check release-note-validation-check release-note-quality-check plan-hygiene-check wave-linkage-check wave-handoff-summary wave-completion-update quality-fast quality-strict quality-off quality-status tasker-production-live-smoke rolling-decomposition-live gateway-status gateway-enable gateway-disable gateway-doctor gateway-secret-redaction-smoke gateway-v2-dependency-probe gateway-v2-dependency-profile-probe gateway-v2-auxiliary-redaction-probe gateway-v2-native-settlement-probe gateway-v2-claim-lifecycle-probe gateway-v2-execution-status-live-smoke gateway-v2-slice-smoke gateway-resume-redaction-e2e gateway-resume-redaction-e2e-prebuilt gateway-execution-status-live-smoke gateway-turn-watch gateway-turn-watch-webhook harness-wave2-task4-smoke notify-icons-generate notify-icons-select reservation-status task-lease-status selftest doctor doctor-json sqlite-doctor sqlite-doctor-json devtools-status hooks-install install-test install-test-full release-check release
+PYTHON_TARGETS := check-changed lean-v2-config lean-refresh integration-check context code-context benchmark data-lifecycle-help codememory-tui-config codememory-tui-live-smoke validate validate-static build-agents build-agents-check build-agents-prune release-index-update docs-automation-summary-update docs-automation-check pages-readiness-check release-note-validation-check release-note-quality-check plan-hygiene-check wave-linkage-check wave-handoff-summary wave-completion-update quality-fast quality-strict quality-off quality-status tasker-production-live-smoke rolling-decomposition-live gateway-status gateway-enable gateway-disable gateway-doctor gateway-secret-redaction-smoke gateway-v2-dependency-probe gateway-v2-dependency-profile-probe gateway-v2-auxiliary-redaction-probe gateway-v2-native-settlement-probe gateway-v2-claim-lifecycle-probe gateway-v2-execution-status-live-smoke gateway-v2-slice-smoke gateway-resume-redaction-e2e gateway-resume-redaction-e2e-prebuilt gateway-execution-status-live-smoke gateway-turn-watch gateway-turn-watch-webhook harness-wave2-task4-smoke notify-icons-generate notify-icons-select reservation-status task-lease-status selftest doctor doctor-json sqlite-doctor sqlite-doctor-json devtools-status hooks-install install-test install-test-full release-check release
 
 $(PYTHON_TARGETS): python-check
 
 python-check: ## Verify Python $(PYTHON_MIN_VERSION)+ runtime
 	@$(PYTHON) -c 'import sys; required=(3, 11); current=sys.version_info[:2]; version=sys.version.split()[0]; print(f"python: {sys.executable} {version}"); sys.stderr.write(f"Error: Python {required[0]}.{required[1]}+ is required; selected {sys.executable} {version}. Fix PATH or run make PYTHON=/path/to/python3.11+ <target>.\n" if current < required else ""); raise SystemExit(2 if current < required else 0)' $(if $(filter python-check,$(MAKECMDGOALS)),,>/dev/null)
 
-.PHONY: check-changed lean-v2-config integration-check context benchmark
+.PHONY: check-changed lean-v2-config lean-refresh integration-check context benchmark
 check-changed: ## Run checks for the local diff, including untracked files (CHECK_BASE=ref)
 	@$(PYTHON) scripts/check_changed.py
 
 lean-v2-config: ## Print the native V2 profile as JSON without expanding environment variables
 	@$(PYTHON) scripts/render_lean_v2.py
 
+lean-refresh: ## Preview workflow updates from the installed commit (BASE=sha)
+	@$(PYTHON) -B scripts/lean_refresh.py --base "$${BASE:?set BASE to the original workflow commit}"
+
 integration-check: ## Check optional Codememory and shared links without opening stores
 	@$(PYTHON) -B scripts/check_integrations.py
 
-context: ## Inspect V2 guidance, session usage and drift without model calls
-	@$(PYTHON) -B scripts/lean_context.py
+context: ## Inspect V2 guidance, usage and drift (BRIEF=1 for one session read)
+	@$(PYTHON) -B scripts/lean_context.py $(if $(filter 1,$(BRIEF)),--brief)
+
+.PHONY: code-context
+code-context: ## Inspect code, e.g. make code-context MODE=symbol QUERY=changed_files
+	@$(PYTHON) -B scripts/code_context.py "$${MODE:-outline}" "$${QUERY:-scripts/check_changed.py}"
 
 benchmark: ## Compare startup and one-read workflows on disposable SQLite (OC_BASELINE=path)
 	@$(PYTHON) -B tests/benchmark_codememory.py
 
-validate: ## Validate scripts and JSON config
-	$(PYTHON) -m py_compile scripts/*.py
+validate: validate-static ## Run static checks, then the full Python test suite
 	$(PYTHON) scripts/isolated_unittest.py discover -s tests -p 'test_*.py'
+
+.PHONY: validate-static
+validate-static: ## Check syntax, reachability, configuration and docs without running the test suite
+	$(PYTHON) -m py_compile scripts/*.py tests/benchmark*.py
 	$(PYTHON) -m json.tool opencode.json >/dev/null
 	$(PYTHON) scripts/hygiene_drift_check.py
 	$(PYTHON) scripts/command_doc_check.py

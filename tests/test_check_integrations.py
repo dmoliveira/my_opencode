@@ -1,12 +1,12 @@
 """Verify shared report prerequisites without executing a linked checkout."""
 
-from contextlib import redirect_stdout
 import io
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -46,7 +46,12 @@ class IntegrationChecks(unittest.TestCase):
         code, output = self.preflight()
         self.assertEqual(code, 0)
         self.assertIn("evaluate_efficiency.py --zero-cost-unknown", output)
+        self.assertIn("evaluate_efficiency.py --strict-tasks", output)
         self.assertIn("slash_command_audit.py --profile", output)
+        self.assertIn("agent_bash.py --view", output)
+        self.assertIn("agent_bash.py --from-log", output)
+        self.assertIn("agent_bash.py --failure", output)
+        self.assertIn("check_lanes.py --verify", output)
         self.assertEqual(self.preflight(self.root)[0], 1)
 
     def test_alternate_checkout_is_inspected_without_loading_code_or_replacing_links(self):
@@ -57,9 +62,16 @@ class IntegrationChecks(unittest.TestCase):
         (scripts / "evaluate_efficiency.py").write_text(
             f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
             'parser.add_argument("-i", "--input")\nparser.add_argument("--zero-cost-unknown")\n'
+            'parser.add_argument("--compact")\nparser.add_argument("--strict-tasks")\n'
         )
         audit = scripts / "slash_command_audit.py"
         audit.write_text('parser.add_argument("--profile")\nparser.add_argument("--json")\n')
+        (scripts / "output_views.py").touch()
+        (scripts / "agent_bash.py").write_text(
+            'p.add_argument("--view")\np.add_argument("--since-log")\np.add_argument("--from-log")\n'
+            'p.add_argument("--failure")\n'
+        )
+        (scripts / "check_lanes.py").write_text('p.add_argument("--lane")\np.add_argument("--verify")\n')
         self.assertEqual(self.preflight(tools)[0], 0)
         self.assertFalse(marker.exists())
         (self.root / "AGENTS.md").unlink()

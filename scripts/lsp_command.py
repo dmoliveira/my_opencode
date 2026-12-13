@@ -13,6 +13,7 @@ from typing import Any
 from config_layering import load_layered_config  # type: ignore
 from lsp_rpc_client import LspClient, choose_server_for_path, uri_to_path  # type: ignore
 from safe_edit_adapters import validate_changed_references  # type: ignore
+from symbol_patterns import symbol_patterns as _symbol_patterns
 
 
 DEFAULT_LSP_SERVERS: list[dict[str, Any]] = [
@@ -1034,35 +1035,6 @@ def _scan_references(
                     }
                 )
     return results
-
-
-def _symbol_patterns(suffix: str) -> list[re.Pattern[str]]:
-    if suffix == ".py":
-        return [
-            re.compile(r"^\s*def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("),
-            re.compile(r"^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)\b"),
-        ]
-    if suffix in {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}:
-        return [
-            re.compile(r"^\s*function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("),
-            re.compile(
-                r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\b"
-            ),
-            re.compile(r"^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)\b"),
-        ]
-    if suffix == ".go":
-        return [
-            re.compile(r"^\s*func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("),
-            re.compile(r"^\s*type\s+([A-Za-z_][A-Za-z0-9_]*)\b"),
-        ]
-    if suffix == ".rs":
-        return [
-            re.compile(r"^\s*fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("),
-            re.compile(
-                r"^\s*(?:pub\s+)?(?:struct|enum|trait|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b"
-            ),
-        ]
-    return []
 
 
 def _extract_symbols(path: Path, root: Path) -> list[dict[str, Any]]:

@@ -1,13 +1,114 @@
-from pathlib import Path
+import io
+import os
 import sys
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from lean_context import report
+from lean_context import cache_diagnostics, main, recent_growth, report, usage_report
 from render_lean_v2 import render
 
 
 class ContextTests(unittest.TestCase):
+    def test_brief_uses_one_text_free_request_and_warns_on_recent_peak(self):
+        usage = {
+            "window": {"measured": 8900, "limit": 12000, "compactionTrigger": 9500},
+            "steps": [
+                {"prompt": 5000, "cacheRead": 0},
+                {"prompt": 8800, "cacheRead": 4500, "primary": "files", "label": "PRIVATE"},
+                {"prompt": 8900, "cacheRead": 8750, "primary": "PRIVATE"},
+            ],
+            "prompt": {"system": [{"label": "PRIVATE"}]},
+        }
+        output = io.StringIO()
+        with (patch.dict(os.environ, OPENCODE_SESSION_ID="ses_fixture", CONTEXT_BUDGET="invalid"),
+              patch("lean_context.get", return_value=usage) as get,
+              patch("lean_context.render", side_effect=AssertionError("unexpected config read")),
+              redirect_stdout(output)):
+            self.assertEqual(main(["--brief"]), 0)
+        get.assert_called_once_with("experimental/session/ses_fixture/context/usage?topItems=1&includeText=false")
+        text = output.getvalue()
+        self.assertIn("600 tokens to trigger", text)
+        self.assertIn("+3,900 prompt tokens; peak +3,800 (files); 4,450 uncached input", text)
+        self.assertIn("would reach the trigger", text)
+        self.assertNotIn("PRIVATE", text)
+
+    def test_growth_excludes_resets_stale_snapshots_and_unknown_cache_counts(self):
+        steps = [{"prompt": 20000}, {"prompt": 5000}, {"prompt": 5200, "primary": "PRIVATE"}]
+        line, peak = recent_growth(steps, 5200)
+        self.assertEqual(peak, 200)
+        self.assertIn("Recent 1 step:", line)
+        self.assertNotIn("PRIVATE", line)
+        self.assertNotIn("uncached", line)
+        self.assertEqual(recent_growth(steps, 5000), ("", 0))
+        self.assertEqual(recent_growth([*steps, {"prompt": 5800, "delta": 300}], 5800), ("", 0))
+        steps = [{"prompt": n} for n in range(1, 13)]
+        self.assertIn("Recent 8 steps: +8 prompt tokens", recent_growth(steps, 12)[0])
+        lines, warnings = usage_report({"steps": steps, "estimatedTotal": 1500}, brief=True)
+        self.assertNotIn("Recent", str(lines))
+        self.assertEqual(warnings, [])
+
+    def test_brief_requires_current_session_and_does_not_guess_from_a_failed_service(self):
+        with (patch.dict(os.environ, OPENCODE_SESSION_ID=""), patch("lean_context.get") as get,
+              redirect_stdout(io.StringIO())):
+            self.assertEqual(main(["--brief"]), 1)
+            get.assert_not_called()
+            os.environ["OPENCODE_SESSION_ID"] = "ses_fixture"
+            get.return_value = None
+            self.assertEqual(main(["--brief"]), 1)
+            get.assert_called_once()
+
+    def test_cache_growth_cold_start_shrink_and_missing_counts(self):
+        usage = {"cache": {"session": {"input": 19000, "cacheRead": 8000, "cacheWrite": 25}},
+                 "steps": [{"prompt": p, "cacheRead": r, "label": "PRIVATE"}
+                           for p, r in [(8000, 0), (17000, 8000), (6000, 0), (None, 0), (8000, 0)]]}
+        text = " ".join(cache_diagnostics(usage))
+        self.assertIn("19,025", text)
+        self.assertIn("1/2 recent", text)
+        self.assertIn("1 after shrink", text)
+        self.assertNotIn("PRIVATE", text)
+        usage["cache"]["session"]["cacheRead"] = 0
+        self.assertIn("cannot be diagnosed", " ".join(cache_diagnostics(usage)))
+        del usage["cache"]["session"]["cacheRead"]
+        self.assertEqual(cache_diagnostics(usage), [])
+
+    def test_project_can_restore_adk_without_exposing_skill_contents(self):
+        skills = [{"id": "google-agents-cli-eval", "description": "PRIVATE"}]
+        rules = render()["permissions"]
+        agents = [{"id": "build", "mode": "primary", "permissions": rules}]
+        self.assertNotIn("ADK descriptions", str(report([], skills, [], [], {}, 500, agents)))
+        rules.append({"action": "skill", "resource": "google-agents-cli-*", "effect": "allow"})
+        result = str(report([], skills, [], [], {}, 500, agents))
+        self.assertIn("ADK descriptions: 7/7", result)
+        self.assertIn("1 visible; later override", result)
+        self.assertNotIn("PRIVATE", result)
+        agents[0]["permissions"] = []
+        self.assertIn("profile deny absent", str(report([], skills, [], [], {}, 500, agents)))
+        unavailable = str(report([], skills, [], [], {}, 500, []))
+        self.assertIn("Skill visibility: unavailable", unavailable)
+        self.assertNotIn("ADK descriptions", unavailable)
+
+    def test_profile_drift_is_field_specific_and_ignores_personal_commands(self):
+        base = render()
+        personal = {"commands": {"PRIVATE": {"template": "secret text"}},
+                    "agents": {"reviewer": {"steps": base["agents"]["reviewer"]["steps"]}}}
+        layers = [{"info": base}, {"info": personal}]
+        _, warnings = report(layers, [], [], [], {}, 800)
+        self.assertFalse(any(w.startswith(("/", "reviewer:")) for w in warnings))
+        del base["commands"]["handoff"]
+        personal["commands"]["check"] = {**base["commands"]["check"], "template": "secret text", "PRIVATE": 1}
+        personal["agents"]["reviewer"] = {"steps": 3, "permissions": [
+            {"action": "shell", "resource": "PRIVATE", "effect": "deny"},
+        ]}
+        lines, warnings = report(layers, [], [], [], {}, 800)
+        self.assertIn("/check: template, extra fields", warnings)
+        self.assertIn("/handoff: missing", warnings)
+        self.assertIn("reviewer: steps, permissions", warnings)
+        self.assertNotIn("PRIVATE", str((lines, warnings)))
+        self.assertNotIn("secret text", str((lines, warnings)))
+
     def test_budget_counts_loaded_guidance_once_and_excludes_tool_overhead(self):
         instruction = {"source": "core/instructions", "label": "AGENTS.md", "tokens": 140}
         system = [instruction, {"source": "core/skill-guidance", "tokens": 600},

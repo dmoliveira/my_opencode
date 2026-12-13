@@ -4,16 +4,21 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import os
-from pathlib import Path
+import re
 import shlex
+import stat
 import subprocess
 import sys
+from collections import Counter
+from pathlib import Path
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
 PLUGINS = {"gateway-core", "gateway-sidebar", "gateway-sidebar-v2", "codememory-dashboard-v2"}
+RUNTIME_INPUTS = {"opencode.json", "profiles/lean-v2.json", "optional/commands.json", "install.sh", "scripts/selftest.py"}
 
 
 class Changes(NamedTuple):
@@ -22,14 +27,15 @@ class Changes(NamedTuple):
     whitespace_checks: list[list[str]]
 
 
-def changed_files(base: str | None) -> Changes:
-    def git(*args: str) -> bytes:
-        return subprocess.check_output(
-            ["git", "--no-pager", "--no-optional-locks", *args], cwd=ROOT, timeout=15,
-            stdin=subprocess.DEVNULL,
-            env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
-        )
+def git(*args: str) -> bytes:
+    return subprocess.check_output(
+        ["git", "--no-pager", "--no-optional-locks", *args], cwd=ROOT, timeout=15,
+        stdin=subprocess.DEVNULL,
+        env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
+    )
 
+
+def changed_files(base: str | None) -> Changes:
     # Porcelain v2 includes the current commit in the same snapshot as the
     # index and worktree. Do not walk upstream history for ahead/behind counts.
     status = git("status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z",
@@ -44,10 +50,11 @@ def changed_files(base: str | None) -> Changes:
             continue
         elif row.startswith(b"? "):
             paths.add(os.fsdecode(row[2:]))
-        elif row.startswith((b"1 ", b"u ")):
-            # Ordinary and unmerged records have different fixed prefixes.
-            # Split only those fields: the path can start with spaces.
-            fields = 8 if row.startswith(b"1 ") else 10
+        elif row.startswith(b"u "):
+            raise ValueError("Resolve and stage unmerged paths before validation.")
+        elif row.startswith(b"1 "):
+            # Split only the fixed fields: the path can start with spaces.
+            fields = 8
             parts = row.split(b" ", fields)
             if len(parts) != fields + 1 or len(parts[1]) != 2:
                 raise ValueError("Malformed Git status record")
@@ -88,8 +95,91 @@ def changed_files(base: str | None) -> Changes:
     return Changes(ancestor, paths, checks)
 
 
-def checks(paths: set[str]) -> list[list[str]]:
-    full = False
+def import_sources() -> dict[Path, bytes]:
+    """Take one bounded snapshot of tracked and non-ignored local Python files."""
+    from code_context import FILE_LIMIT
+
+    paths = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "scripts", "tests")
+    files = {}
+    remaining = 8 * 1024 * 1024
+    root = ROOT.resolve()
+    for raw in paths.split(b"\0"):
+        if not raw.endswith(b".py"):
+            continue
+        relative = Path(os.fsdecode(raw))
+        path = root / relative
+        metadata = path.lstat()
+        if (len(files) >= 1200 or not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
+                or path.resolve() != path):
+            raise ValueError("incomplete Python source scan")
+        limit = min(remaining, FILE_LIMIT)
+        with path.open("rb") as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("Python source scan limit exceeded")
+        remaining -= len(data)
+        files[relative] = data
+    return files
+
+
+def may_import(data: bytes, name: bytes) -> bool:
+    # Avoid parsing large scripts for "tool.py", scripts/tool or tool_suffix.
+    # Preserve dotted imports, explicit continuations and parenthesized lists.
+    if not name:
+        return True
+    start = data.find(name)
+    while start != -1:
+        end = start + len(name)
+        if ((start == 0 or data[start - 1] in b" \t\f\r\n(.,")
+                and (end == len(data) or data[end] in b" \t\f\r\n.),;#\\")):
+            return True
+        start = data.find(name, end)
+    return False
+
+
+def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
+    """Walk reverse imports, parsing each candidate at most once. None requests full validation."""
+    from code_context import imports_target, statements
+
+    try:
+        files = import_sources()
+        frontier = {Path(p) for p in sources}
+        if not frontier <= files.keys():
+            return None
+        pending = files.keys() - frontier
+        imports = {}
+        direct, indirect = set(), set()
+        layer_tests = direct
+        while frontier:
+            targets = [(p, os.fsencode(p.stem) if p.name != "__init__.py" else b"") for p in frontier]
+            consumers = set()
+            for path in pending:
+                possible = [p for p, name in targets if may_import(files[path], name)]
+                if not possible:
+                    continue
+                if path not in imports:
+                    imports[path] = [n for n, _ in statements(ast.parse(files[path]))
+                                     if isinstance(n, (ast.Import, ast.ImportFrom))]
+                if not any(imports_target(node, path, target) for node in imports[path] for target in possible):
+                    continue
+                consumers.add(path)
+                if path.parts[0] == "tests" and path.match("test_*.py"):
+                    layer_tests.add(str(path))
+                elif path.parent == Path("scripts"):
+                    # CLI tests often launch the consumer rather than importing it.
+                    named = Path("tests") / f"test_{path.name}"
+                    if named in files:
+                        indirect.add(str(named))
+            pending -= consumers  # Also breaks cycles and deduplicates diamond imports.
+            frontier = consumers
+            layer_tests = indirect
+    except (OSError, RuntimeError, SyntaxError, ValueError, subprocess.SubprocessError):
+        return None
+    return direct, indirect - direct
+
+
+def checks(paths: set[str], *, explain: bool = False) -> list[list[str]]:
+    full: Counter[str] = Counter()
     docs: set[str] = set()
     tests: set[str] = set()
     sources: set[str] = set()
@@ -108,15 +198,28 @@ def checks(paths: set[str]) -> list[list[str]]:
             tests.add(path)
         elif file.parent == Path("scripts") and file.suffix == ".py" and (ROOT / file).is_file():
             test = f"tests/test_{file.stem}.py"
-            if (ROOT / test).is_file() and not any(
-                word in file.stem for word in ("config", "security", "install", "gateway", "runtime", "safety")
-            ):
+            if any(word in file.stem for word in ("config", "security", "install", "gateway", "runtime", "safety")):
+                full["cross-cutting script"] += 1
+            elif not (ROOT / test).is_file():
+                full["script without a matching test"] += 1
+            else:
                 sources.add(path)
                 tests.add(test)
-            else:
-                full = True
+        elif path in RUNTIME_INPUTS or path == "Makefile":
+            full["build or runtime input"] += 1
         else:
-            full = True
+            full["unmapped or removed path"] += 1
+
+    if sources and not full:
+        consumers = importing_tests(sources)
+        if consumers is None:
+            full["incomplete test import scan"] += 1
+        else:
+            direct, indirect = consumers
+            for kind, selected in (("direct", direct), ("indirect", indirect)):
+                if explain and selected - tests:
+                    print(f"Additional {kind} test consumers: {len(selected - tests)}")
+                tests.update(selected)
 
     plan: list[list[str]] = []
     # Fail fast on package errors and rebuild the gateway before Python smoke
@@ -127,6 +230,8 @@ def checks(paths: set[str]) -> list[list[str]]:
             plan.append([*npm, "run", "lint" if package == "gateway-core" else "typecheck"])
         plan.append([*npm, "test"])
     if full:
+        if explain:
+            print("Full validation: " + "; ".join(f"{key}: {full[key]}" for key in sorted(full)))
         plan.append(["make", "validate", f"PYTHON={PYTHON}"])
     else:
         for check in sorted(docs):
@@ -135,28 +240,55 @@ def checks(paths: set[str]) -> list[list[str]]:
             plan.append([PYTHON, "-m", "py_compile", *sorted(sources)])
         if tests:
             plan.append([PYTHON, "scripts/isolated_unittest.py", *sorted(tests)])
-    if paths & {"opencode.json", "profiles/lean-v2.json", "optional/commands.json", "install.sh", "scripts/selftest.py"}:
+    if paths & RUNTIME_INPUTS:
+        if explain:
+            print("Self-test: runtime or profile input changed")
         plan.append(["make", "selftest", f"PYTHON={PYTHON}"])
     return plan
+
+
+def failure_offset(data: bytes) -> int:
+    """Skip setup and passing-fixture output only for recognizable failure reports."""
+    tests = re.search(rb"(?m)^={70}\r?\n(?:FAIL|ERROR): ", data)
+    if tests and re.search(rb"(?m)^-{70}\r?\nRan \d+ tests? in [^\n]+\n\r?\nFAILED \(", data[tests.end():]):
+        return tests.start()
+    check = re.search(rb"(?m)^[a-z][a-z-]+-check: FAIL\r?\n- ", data)
+    return check.start() if check else 0
 
 
 def run(command: list[str]) -> int:
     import tempfile
 
     # Keep successes quiet. Retain the first diagnostic and failure summary of large logs.
-    with tempfile.TemporaryFile() as log:
-        status = subprocess.run(
-            command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-            env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
-        ).returncode
-        if status:
+    with tempfile.NamedTemporaryFile(prefix="opencode-check-", suffix=".log", delete=False) as log:
+        keep = False
+        try:
+            status = subprocess.run(
+                command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                check=False,
+                env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
+            ).returncode
+            if not status:
+                return status
             size = log.tell()
-            log.seek(0)
-            if size > 11000:
-                print(log.read(2000).decode(errors="replace"), "\n… rerun the command above for the full log …")
+            start = 0
+            if 2400 < size <= 4 * 1024 * 1024:
+                log.seek(0)
+                offset = failure_offset(log.read(size))
+                if offset >= 512:
+                    start = offset
+            log.seek(start)
+            if start or size > 11000:
+                keep = True
+                print(f"Partial failure; full log: {log.name}")
+            if size - start > 11000:
+                print(log.read(2000).decode(errors="replace"), "\n…")
                 log.seek(-9000, os.SEEK_END)
             print(log.read().decode(errors="replace"), end="")
-        return status
+            return status
+        finally:
+            if not keep:
+                Path(log.name).unlink(missing_ok=True)
 
 
 def main() -> int:
@@ -166,10 +298,11 @@ def main() -> int:
     args = parser.parse_args()
     try:
         base, paths, whitespace_checks = changed_files(args.base)
-        print(f"{len(paths)} changed files since {base[:10]}")
+        scope = "Local only (HEAD): " if args.base == "HEAD" else ""
+        print(f"{scope}{len(paths)} changed files since {base[:10]}")
         if not paths:
             return 0
-        for command in [*whitespace_checks, *checks(paths)]:
+        for command in [*whitespace_checks, *checks(paths, explain=args.plan)]:
             print("+", shlex.join(command), flush=True)
             if not args.plan and run(command):
                 return 1

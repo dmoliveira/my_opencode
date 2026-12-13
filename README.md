@@ -14,7 +14,9 @@ discovers the project's `AGENTS.md` and shared `.agents/skills` normally.
   for `/review` (read-only), `/check`, `/handoff` and `/pickup`.
   In the terminal, use `/btw <question>` for a side question or `/fork`
   to branch from an earlier message.
-  `make lean-v2-config` prints native JSON. The V1 gateway cannot protect V2 sessions.
+  `make lean-v2-config` prints native JSON. For an existing setup,
+  [preview a workflow refresh](docs/quickstart.md#preview-a-workflow-refresh)
+  in a separate home. The V1 gateway cannot protect V2 sessions.
 - **OpenCode V1:** follow the [quickstart](docs/quickstart.md) for a managed
   installation or a linked checkout. The tracked gateway build supplies the
   tool, secret, dependency and worktree guards. The default hook set excludes
@@ -30,6 +32,13 @@ checkout on `main` for inspection and sync. See the [worktree guide](docs/parall
 
 - [Codememory](docs/codememory-workflow.md) — `/pickup task_123`, `/pickup next`
   or `/pickup current` selects one read. Plain `/handoff` uses only the conversation.
+- [Code navigation](docs/quickstart.md#on-demand-code-navigation) — `make code-context`
+  for an outline, `make code-context MODE=symbol QUERY=changed_files` for
+  references or `python3 scripts/code_context.py show scripts/selftest.py run_script run_script_layered`
+  for related definitions under one output budget.
+- [Output views](docs/quickstart.md#filter-large-command-results) and
+  [parallel writer checks](docs/parallel-wt-playbook.md#explicit-v2-parallel-work)
+  use the shared checkout. `make integration-check` reports missing options.
 - `optional/commands.json` — legacy V1 template reference for the
   [command handbook](docs/command-handbook.md). Run the Python backends
   directly for deterministic output without a model turn.
@@ -49,10 +58,15 @@ installation. Preserve their existing state.
 
 Use `make check-changed` for local iteration. It compares against the merge
 base with local `origin/main`, then `main`, then `HEAD`. Set `CHECK_BASE=HEAD`
-for just staged, unstaged and untracked changes. Preview the selection with
-`/check plan` or `python3 scripts/check_changed.py --plan`. CI runs the full suite.
+for just staged, unstaged and untracked changes (`/check local`). Preview
+with `/check plan` or `/check local plan`. Targeted Python checks follow
+direct and indirect imports to affected tests. CI runs the full suite.
 
-`make context` reports live V2 configuration and available usage measurements.
+`make validate-static` checks Python syntax, script reachability, configuration
+and documentation. `make validate` runs those checks before the test suite.
+
+`make context BRIEF=1` checks current headroom and recent prompt growth with
+one V2 service read. `make context` also checks configuration and cache reuse.
 `make integration-check` checks shared links and `oc`. `make benchmark` compares
 workflows on a temporary database. All three run without a model request.
 

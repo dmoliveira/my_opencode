@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
-from fnmatch import fnmatchcase
+import argparse
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from fnmatch import fnmatchcase
+from itertools import pairwise
+from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from check_integrations import check_shared
@@ -65,6 +67,116 @@ def cache_followups(steps: list[dict]) -> str | None:
             f"last read {last['cacheRead']:,} tokens, prompt {previous['prompt']:,} → {last['prompt']:,}")
 
 
+def cache_diagnostics(usage: dict) -> list[str]:
+    """Separate prompt growth from possible loss of a previously warm prefix."""
+    counts = (usage.get("cache") or {}).get("session") or {}
+    if cache_share(counts) == "unavailable":
+        return []
+    non_reads = counts["input"] + counts["cacheWrite"]
+    lines = [f"Input excluding cache reads: {non_reads:,} (includes {counts['cacheWrite']:,} cache writes)"]
+    if not counts["cacheRead"]:
+        return lines + ["No cache reads reported; reuse cannot be diagnosed."]
+    previous = None
+    pairs = drops = shrank = largest = 0
+    for step in usage.get("steps") or []:
+        prompt, read = step.get("prompt"), step.get("cacheRead")
+        if type(prompt) is not int or type(read) is not int or not 0 <= read <= prompt:
+            previous = None
+            continue
+        if previous is not None:
+            # Exclude new input, cold starts and short exchanges. A shorter
+            # prompt may signal a context reset rather than an evicted prefix.
+            overlap = min(previous, prompt)
+            if overlap >= 4096:
+                pairs += 1
+                gap = overlap - read
+                if gap >= 2048 and read * 4 < overlap * 3:
+                    drops += 1
+                    shrank += prompt < previous * 0.8
+                    largest = max(largest, gap)
+        previous = prompt
+    if pairs:
+        lines.append(f"Possible reuse gaps: {drops}/{pairs} recent long step pairs"
+                     + (f" (largest ~{largest:,} tokens; {shrank} after shrink)" if drops else ""))
+    return lines
+
+
+def recent_growth(steps: list[dict], measured: int) -> tuple[str, int]:
+    """Measure up to eight adjacent prompt increases ending at the current window."""
+    recent = steps[-9:]
+    growth = peak = non_reads = pairs = 0
+    category = ""
+    complete_cache = True
+    for after, before in pairwise(reversed(recent)):
+        previous, current = before.get("prompt"), after.get("prompt")
+        if (type(previous) is not int or type(current) is not int
+                or current != measured or not 0 < previous <= current):
+            break
+        delta = current - previous
+        if "delta" in after and (type(after["delta"]) is not int or after["delta"] != delta):
+            break
+        measured = previous
+        pairs += 1
+        growth += delta
+        if delta > peak:
+            peak = delta
+            primary = after.get("primary")
+            category = f" ({primary})" if isinstance(primary, str) and primary in BUCKETS else ""
+        read = after.get("cacheRead")
+        if type(read) is int and 0 <= read <= current:
+            non_reads += current - read
+        else:
+            complete_cache = False
+    if not pairs:
+        return "", 0
+    cost = f"; {non_reads:,} uncached input" if complete_cache else ""
+    return (f"Recent {pairs} step{'s' if pairs != 1 else ''}: +{growth:,} prompt tokens; "
+            f"peak +{peak:,}{category}{cost}"), peak
+
+
+def usage_report(usage: dict, *, brief: bool = False) -> tuple[list[str], list[str]]:
+    lines, warnings = [], []
+    window = usage.get("window") or {}
+    # A fresh or just-compacted window can have an estimate before its first measurement.
+    measured, limit = window.get("measured"), window.get("limit")
+    if type(measured) is int and measured > 0 and type(limit) is int and limit > 0:
+        lines.append(f"Context: {measured:,} / {limit:,} tokens (last measured step)")
+        growth, peak = recent_growth(usage.get("steps") or [], measured)
+        trigger = window.get("compactionTrigger")
+        if type(trigger) is int and trigger > 0:
+            room = trigger - measured
+            count = usage.get("compactionCount")
+            history = f"; {count:,} so far" if type(count) is int and count > 0 else ""
+            lines.append(f"Compaction: {max(0, room):,} tokens to trigger ({trigger:,}){history}")
+            if room <= 0:
+                warnings.append("last measured step reached the compaction trigger")
+            elif peak >= room:
+                warnings.append("another step like the recent peak would reach the trigger; narrow reads or /handoff")
+        if growth:
+            lines.append(growth)
+    elif type(usage.get("estimatedTotal")) is int and usage["estimatedTotal"] > 0:
+        lines.append(f"Context: ~{usage['estimatedTotal']:,} tokens (estimate; no measured step)")
+    else:
+        lines.append("Context: unavailable (no measured session)")
+    cache = usage.get("cache") or {}
+    if cache:
+        lines.append(f"Cache read share: last {cache_share(cache.get('last') or {})}, "
+                     f"session {cache_share(cache.get('session') or {})}")
+        if not brief:
+            lines.extend(cache_diagnostics(usage))
+    if not brief and (followups := cache_followups(usage.get("steps", []))):
+        lines.append(followups)
+    buckets = sorted(
+        ((b["tokens"], b["id"]) for b in usage.get("buckets", [])
+         if b.get("id") in BUCKETS and type(b.get("tokens")) is int and b["tokens"] > 0),
+        reverse=True,
+    )
+    if buckets:
+        lines.append("Largest context estimates: " + ", ".join(
+            f"{key} {tokens:,}" for tokens, key in buckets[:3]))
+    return lines, warnings
+
+
 def skill_denied(skill_id: str, permissions: list[dict]) -> bool:
     # V2 uses only * and ? wildcards and the last matching rule. "ask"
     # still advertises the skill, so its description counts towards guidance.
@@ -75,16 +187,36 @@ def skill_denied(skill_id: str, permissions: list[dict]) -> bool:
     return False
 
 
+def profile_difference(actual: dict | None, expected: dict) -> str:
+    """Only name fields from the checkout, never user-defined keys or values."""
+    if actual is None:
+        return "missing"
+    if not isinstance(actual, dict):
+        return "different type"
+    fields = [key for key, value in expected.items() if key not in actual or actual[key] != value]
+    if actual.keys() - expected.keys():
+        fields.append("extra fields")
+    return ", ".join(fields)
+
+
 def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None) -> tuple[list[str], list[str]]:
     lines, warnings = [], []
     expected = render()
     default_agent = expected["default_agent"]
-    commands, agents, instructions = {}, {}, set()
+    commands, agents, instructions = {}, set(), set()
+    reviewer = None
     for layer in config:
         info = layer.get("info", {})
         default_agent = info.get("default_agent", default_agent)
         commands.update(info.get("commands", {}))
-        agents.update(info.get("agents", {}))
+        overrides = info.get("agents", {})
+        agents.update(overrides)
+        if "reviewer" in overrides:
+            # V2 layers can override just one field and append permission rules.
+            current = overrides["reviewer"]
+            if reviewer is not None and "permissions" in current:
+                current = {**current, "permissions": [*reviewer.get("permissions", []), *current["permissions"]]}
+            reviewer = {**(reviewer or {}), **current}
         for ref in info.get("instructions", []):
             if not Path(ref).is_absolute() or any(c in ref for c in "*?["):
                 continue
@@ -93,16 +225,22 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
                 warnings.append("missing instruction file")
             else:
                 instructions.add(path.resolve())
-    if commands != expected["commands"]:
-        warnings.append("custom commands differ from profile")
-    if agents.get("reviewer") != expected["agents"]["reviewer"]:
-        warnings.append("reviewer differs from profile")
+    for name, command in expected["commands"].items():
+        if changed := profile_difference(commands.get(name), command):
+            warnings.append(f"/{name}: {changed}")
+    if changed := profile_difference(reviewer, expected["agents"]["reviewer"]):
+        warnings.append(f"reviewer: {changed}")
     helper = Path.home() / ".local/bin/opencode-review"
     expected_helper = ROOT / "scripts/lean_review.py"
-    if (helper.is_symlink() or not helper.is_file() or not os.access(helper, os.X_OK)
-            or helper.stat().st_size != expected_helper.stat().st_size
-            or helper.read_bytes() != expected_helper.read_bytes()):
-        warnings.append("review helper missing or stale")
+    if helper.is_symlink():
+        warnings.append("review helper: symlink")
+    elif not helper.is_file():
+        warnings.append("review helper: missing")
+    else:
+        if not os.access(helper, os.X_OK):
+            warnings.append("review helper: not executable")
+        if helper.stat().st_size != expected_helper.stat().st_size or helper.read_bytes() != expected_helper.read_bytes():
+            warnings.append("review helper: contents differ")
     try:
         check_shared(ROOT)
     except (OSError, RuntimeError, ValueError):
@@ -115,9 +253,9 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
     model = window.get("model") or {}
     if model:
         lines.append("Model: " + model_label(model))
-    permissions = []
+    permissions = None
     if isinstance(runtime_agents, list):
-        permissions = next((a.get("permissions", []) for a in runtime_agents if a["id"] == default_agent), [])
+        permissions = next((a.get("permissions") for a in runtime_agents if a["id"] == default_agent), None)
         routes = sorted(
             label(agent["id"]) + "=" + (model_label(agent["model"]) if agent.get("model") else "parent")
             for agent in runtime_agents if agent["mode"] in {"subagent", "all"}
@@ -128,36 +266,9 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
                      + (f", +{len(routes) - 8} more" if len(routes) > 8 else ""))
     else:
         lines.append("Subagent defaults: unavailable")
-    # A fresh or just-compacted window can report 0 before the first measured
-    # step even when the service already has a substantial prompt estimate.
-    if type(window.get("measured")) is int and window["measured"] > 0 and window.get("limit"):
-        lines.append(f"Context: {window['measured']:,} / {window['limit']:,} tokens (last measured step)")
-        trigger = window.get("compactionTrigger")
-        if type(trigger) is int and trigger > 0:
-            room = trigger - window["measured"]
-            count = usage.get("compactionCount")
-            history = f"; {count:,} so far" if type(count) is int and count > 0 else ""
-            lines.append(f"Compaction: {max(0, room):,} tokens to trigger ({trigger:,}){history}")
-            if room <= 0:
-                warnings.append("last measured step reached the compaction trigger")
-    elif type(usage.get("estimatedTotal")) is int and usage["estimatedTotal"] > 0:
-        lines.append(f"Context: ~{usage['estimatedTotal']:,} tokens (estimate; no measured step)")
-    else:
-        lines.append("Context: unavailable (no measured session)")
-    cache = usage.get("cache") or {}
-    if cache:
-        lines.append(f"Cache read share: last {cache_share(cache.get('last') or {})}, "
-                     f"session {cache_share(cache.get('session') or {})}")
-    if followups := cache_followups(usage.get("steps", [])):
-        lines.append(followups)
-    buckets = sorted(
-        ((b["tokens"], b["id"]) for b in usage.get("buckets", [])
-         if b.get("id") in BUCKETS and type(b.get("tokens")) is int and b["tokens"] > 0),
-        reverse=True,
-    )
-    if buckets:
-        lines.append("Largest context estimates: " + ", ".join(
-            f"{key} {tokens:,}" for tokens, key in buckets[:3]))
+    usage_lines, usage_warnings = usage_report(usage)
+    lines.extend(usage_lines)
+    warnings.extend(usage_warnings)
     if system and tools:
         # These estimates overlap the guidance and buckets. They are not an
         # extra charge to add to the API's measured prompt or guidance budget.
@@ -181,8 +292,18 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
         if tokens > budget:
             warnings.append("context guidance exceeds budget")
     # The skill API lists registered skills, including ones hidden from the agent.
-    long = [label(skill["id"]) for skill in skills
-            if len(skill["description"]) > 800 and not skill_denied(skill["id"], permissions)]
+    if skills and permissions is None:
+        lines.append("Skill visibility: unavailable (no default agent permissions)")
+    visible = [s for s in skills if permissions is not None and s.get("description")
+               and s.get("autoinvoke") is not False and not skill_denied(s["id"], permissions)]
+    long = [label(s["id"]) for s in visible if len(s["description"]) > 800]
+    adk = [s for s in visible if s["id"].startswith("google-agents-cli-")]
+    if adk:
+        rule = {"action": "skill", "resource": "google-agents-cli-*", "effect": "deny"}
+        reason = "later override" if rule in permissions else "profile deny absent"
+        lines.append(f"ADK descriptions: {sum(len(s['description']) for s in adk):,}/"
+                     f"{sum(len(s['description']) for s in visible):,} permitted skill characters "
+                     f"({len(adk)} visible; {reason})")
     if long:
         warnings.append("skill description >800 chars: " + ", ".join(long[:5]))
     lines.append(f"Skills: {len(skills)} registered; commands: {len(commands)} custom; "
@@ -196,12 +317,33 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
     return lines, warnings
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--brief", action="store_true", help="only the current session's usage; one service read")
+    args = parser.parse_args(argv)
+    session = os.getenv("OPENCODE_SESSION_ID", "")
+    usage_path = (f"experimental/session/{quote(session, safe='')}/context/usage?topItems=1&includeText=false"
+                  if re.fullmatch(r"ses_[A-Za-z0-9_-]+", session) else None)
+    if args.brief:
+        if not usage_path:
+            print("Context unavailable: --brief requires an active OPENCODE_SESSION_ID.")
+            return 1
+        try:
+            snapshot = get(usage_path)
+            if not isinstance(snapshot, dict) or not snapshot:
+                raise ValueError
+            lines, warnings = usage_report(snapshot, brief=True)
+        except (TypeError, KeyError, AttributeError, ValueError):
+            print("Context unavailable: check the current session and OpenCode V2 service.")
+            return 1
+        print(*lines, sep="\n")
+        if warnings:
+            print("Warnings: " + "; ".join(warnings))
+        return 0
     query = "?" + urlencode({"location[directory]": str(ROOT)})
     paths = [name + query for name in ("config", "skill", "plugin", "mcp", "agent")]
-    session = os.getenv("OPENCODE_SESSION_ID")
-    if session:
-        paths.append(f"experimental/session/{quote(session, safe='')}/context/usage?topItems=1&includeText=false")
+    if usage_path:
+        paths.append(usage_path)
     with ThreadPoolExecutor(max_workers=len(paths)) as pool:
         config, skills, plugins, mcp, agents, *usage = pool.map(get, paths)
     if not config or not all(isinstance(data, list) for data in (config, skills, plugins, mcp)):

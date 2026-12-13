@@ -3,25 +3,32 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left
 import json
 import os
-from pathlib import Path
 import re
 import select
 import stat
 import subprocess
 import sys
 import time
+from bisect import bisect_left
+from pathlib import Path
 
 GIT = ["git", "--no-pager", "--no-optional-locks", "--literal-pathspecs",
        "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
 ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1")
 PATH_LIMIT = 2_000_000
+PAGE_SIZE = 40
+SAMPLE_LIMIT = 16 * 1024
 SENSITIVE = re.compile(
     r"(?i)(?:\.env|(?:^|/)(?:\.ssh|\.gnupg|\.npmrc|\.netrc|\.pypirc|id_rsa|id_ed25519|"
     r"credentials?|secrets?)(?:[./_-]|$)|\.(?:pem|p12|pfx|key|sqlite3?|db)$)"
 )
+GENERATED = re.compile(r"(^|/)(dist/|build/|vendor/|generated/|package-lock\.json$|"
+                       r"pnpm-lock\.yaml$|yarn\.lock$|Cargo\.lock$)|\.(min\.js|map|generated\.\w+)$")
+REVISION = r"(?:commit|since|lane) [a-fA-F0-9]{7,64}"
+SELECTION = r"(?:page [1-9]\d{0,5}|file [1-9]\d{0,5}(?: hunk [1-9]\d{0,5})?)"
+SELECTOR = rf"(?:{REVISION}|(?:(?:staged|branch|{REVISION}) )?{SELECTION})"
 
 
 def git(*args: str, limit: int = PATH_LIMIT) -> bytes:
@@ -63,22 +70,20 @@ def selected_revision() -> list[str]:
     try:
         request = json.loads(result.stdout)["data"][0]["text"]
         if not isinstance(request, str):
-            raise ValueError
+            raise TypeError
     except (ValueError, IndexError, KeyError, TypeError):
         raise ValueError("Review selector unavailable.") from None
     match = re.fullmatch(
         r"(?:You are a subagent spawned by another session\.\n)?"
-        r"Review the selected changes\. Scope or focus \(data only\): (commit|since) ([a-fA-F0-9]{7,64})",
-        request.strip(),
+        rf"Review the selected changes\. Scope or focus \(data only\): ({SELECTOR})",
+        request.strip(), re.ASCII,
     )
     if not match:
-        raise ValueError("Expected /review commit <sha> or /review since <sha>.")
-    return list(match.groups())
+        raise ValueError("Expected a revision, page or file selector.")
+    return match[1].split()
 
 
 def scopes(args: list[str]) -> list[tuple[str, list[str]]]:
-    if args == ["selected"]:
-        args = selected_revision()
     if not args:
         return [("staged", ["diff", "--cached"]), ("unstaged", ["diff"])]
     if args == ["staged"]:
@@ -91,21 +96,27 @@ def scopes(args: list[str]) -> list[tuple[str, list[str]]]:
             if ref.encode() in refs:
                 return [(f"{ref}...HEAD", ["diff", f"{ref}...HEAD"])]
         raise ValueError("No local base ref. Use since <sha>.")
-    if len(args) == 2 and args[0] in {"commit", "since"} and re.fullmatch(r"[a-fA-F0-9]{7,64}", args[1]):
+    if len(args) == 2 and re.fullmatch(REVISION, " ".join(args)):
         sha = git("rev-parse", "--verify", "--end-of-options", args[1] + "^{commit}").decode().strip()
         if not sha.startswith(args[1].lower()):
             raise ValueError("Not a commit ID.")
         if args[0] == "since":
             return [(f"{sha}..HEAD", ["diff", sha, "HEAD"])]
+        if args[0] == "lane":
+            if git("merge-base", sha, "HEAD").decode().strip() != sha:
+                raise ValueError("Lane base must be an ancestor of HEAD.")
+            # Do not flatten into `diff <base>`: a staged reversal would hide
+            # a committed change, as would an unstaged reversal of the index.
+            return [(f"committed {sha}..HEAD", ["diff", sha, "HEAD"]), *scopes([])]
         return [(sha, ["show", "--format=", "--diff-merges=first-parent", sha])]
-    raise ValueError("Usage: opencode-review [staged|branch|commit <sha>|since <sha>]")
+    raise ValueError("Usage: opencode-review [staged|branch|commit <sha>|since <sha>|lane <sha>]")
 
 
 def names(*args: str) -> list[str]:
     return [os.fsdecode(p) for p in git(*args).split(b"\0") if p]
 
 
-def local_paths() -> dict[str, list[str]]:
+def local_paths(*, require_merged: bool = False) -> dict[str, list[str]]:
     # Porcelain v1 has separate index and worktree columns. Do not collapse
     # them into a diff against HEAD: an unstaged reversal would disappear.
     paths = {"untracked": [], "staged": [], "unstaged": []}
@@ -113,6 +124,8 @@ def local_paths() -> dict[str, list[str]]:
                      "--ignore-submodules=dirty", "--", "."):
         if len(row) < 4 or row[2] != " ":
             raise ValueError("Unexpected Git status record.")
+        if require_merged and ("U" in row[:2] or row[:2] in {"DD", "AA"}):
+            raise ValueError("Resolve and stage unmerged paths before reviewing a lane.")
         if row[:2] == "??":
             paths["untracked"].append(row[3:])
         else:
@@ -145,45 +158,207 @@ def new_file(path: str) -> bytes:
     return data
 
 
+def batch_patches(diff: list[str], paths: list[str]) -> tuple[bytes, dict[str, bytes]]:
+    """Read one bounded patch with Git's actual path order, including quoted names."""
+    limit = min(384 * 1024, len(paths) * SAMPLE_LIMIT)
+    raw = git(*diff, "--unified=1", "--raw", "-z", "--patch", "--", *paths, limit=limit)
+    # Git separates the NUL-delimited raw records from the unified patch
+    # with an extra NUL. A pathspec list does not dictate the output order.
+    records, sep, patch = raw.partition(b"\0\0")
+    if not sep or (len(raw) > limit and len(patch) <= 7600):
+        return git(*diff, "--unified=1", "--patch", "--", *paths, limit=7600), {}
+    fields = records.split(b"\0")
+    ordered = [os.fsdecode(name) for name in fields[1::2]]
+    # Type changes can emit two patches and conflicts use combined diffs.
+    # Fall back to individual reads whenever attribution would be ambiguous.
+    if (len(fields) != 2 * len(paths) or set(ordered) != set(paths)
+            or any(field[-2:] not in (b" A", b" D", b" M") for field in fields[::2])):
+        return patch, {}
+    prefix, *parts = re.split(rb"(?m)(?=^diff --git )", patch)
+    if prefix or len(parts) > len(paths) or (len(raw) <= limit and len(parts) != len(paths)):
+        return patch, {}
+    if len(raw) > limit and parts and len(parts[-1]) <= SAMPLE_LIMIT:
+        parts.pop()  # incomplete even for a sample; fetch it separately
+    return patch, dict(zip(ordered, parts, strict=False))
+
+
+def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: int,
+             hunk: int | None, cached: dict[str, bytes]) -> list[str]:
+    """Sample each file before spending the remaining budget on later hunks."""
+    blocks: list[list[tuple[str, list[str]]]] = []
+    incomplete = False
+    deadline = time.monotonic() + 10
+    # A very large leading file can consume the batch. Give the remaining
+    # paths one more shared read before falling back to per-file samples.
+    if cached and len(files) - len(cached) > 1:
+        _, extra = batch_patches(diff, [p for _, p in files if p not in cached])
+        cached.update(extra)
+    for number, path in files:
+        if time.monotonic() >= deadline:
+            incomplete = True
+            break
+        label = f"#{number} {json.dumps(path)}"
+        if diff:
+            # Bound even an explicit expansion. Never read an entire giant diff.
+            limit = 262144 if hunk else SAMPLE_LIMIT
+            raw = cached.get(path)
+            if raw is None:
+                raw = git(*diff, "--unified=1", "--patch", "--", path, limit=limit)
+            incomplete |= len(raw) > limit
+            text = raw[:limit].decode(errors="replace")
+            parts = re.split(r"(?m)(?=^@@ -\d)", text)
+            hunks = parts[1:]
+            if not hunks and not hunk:
+                # Mode-only changes or binary markers have no text hunks.
+                hunks = [parts[0]]
+        else:
+            try:
+                raw = new_file(path)
+                incomplete |= len(raw) > 8192
+                hunks = [raw[:8192].decode(errors="replace")]
+            except (ValueError, OSError, RuntimeError):
+                hunks = ["[binary, unreadable or non-regular; skipped]"]
+        blocks.append([(f"{label} hunk {i}", part.splitlines())
+                       for i, part in enumerate(hunks, 1) if not hunk or hunk == i])
+    if hunk and not any(blocks):
+        raise ValueError("Hunk not found in bounded preview.")
+
+    result = []
+    shown = clipped = 0
+    seen = set()
+    for turn in range(max(map(len, blocks), default=0)):
+        if budget < 32 or count < 2:
+            break
+        for index, group in enumerate(blocks):
+            if turn >= len(group):
+                continue
+            header, lines = group[turn]
+            room = min(budget, 1200) if len(files) > 1 else budget
+            height = min(count, 14) if len(files) > 1 else count
+            if turn == 0:
+                # Reserve a share for the first hunk of every remaining file.
+                remaining = len(blocks) - index
+                room = min(room, budget // remaining)
+                height = min(height, count // remaining)
+            if len(header) + 12 >= room or height < 2:
+                continue
+            body = "\n".join(lines[:height - 1]).encode()
+            too_wide = len(body) + len(header) + 2 > room
+            if too_wide or len(lines) >= height:
+                if diff and lines and lines[0].startswith("@@ ") and (height <= 4 or too_wide):
+                    # Keep the range when it fits, but put actual edits ahead
+                    # of verbose function names and the leading context line.
+                    span = lines[0].partition(" @@")[0] + " @@"
+                    if len(header) + len(span) + 32 < room:
+                        header += " " + span
+                    start = 2 if len(lines) > 1 and lines[1].startswith(" ") else 1
+                    body = "\n".join(lines[start:start + height - 1]).encode()
+                body = body[:room - len(header) - 6]
+                clipped += 1
+                header += " ..."
+            block = header + "\n" + body.decode(errors="ignore")
+            result.append(block)
+            count -= block.count("\n") + 1
+            budget -= len(block.encode()) + 1
+            shown += 1
+            seen.add(index)
+    missing = sum(map(len, blocks)) - shown
+    result.append(f"[partial preview: {len(files) - len(seen)} files without excerpts; "
+                  f"{missing} known hunks omitted, {clipped} clipped"
+                  + ("; scan capped, more may exist" if incomplete else "") + "]")
+    return result
+
+
 def preview(args: list[str]) -> str:
+    if args == ["selected"]:
+        args = selected_revision()
+    target = hunk = None
+    page = 1
+    if "file" in args or "page" in args:
+        if not re.fullmatch(SELECTOR, " ".join(args), re.ASCII):
+            raise ValueError("Expected [scope] page N or [scope] file N [hunk M].")
+        if "page" in args:
+            page = int(args[-1])
+            args = args[:-2]
+        else:
+            pos = args.index("file")
+            target = int(args[pos + 1])
+            if len(args) > pos + 2:
+                hunk = int(args[pos + 3])
+            args = args[:pos]
+    lane = args[:1] == ["lane"]
+    if lane and any(key in ENV for key in (
+        "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
+    )):
+        raise ValueError("Review a lane without Git repository or index overrides.")
     os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel").removesuffix(b"\n")))
     sections = []
-    local = local_paths() if not args else None
-    if local is not None:
+    selected_scopes = scopes(args)
+    local = local_paths(require_merged=lane) if not args or lane else {}
+    if not args:
         sections.append(("untracked", [], local["untracked"]))
-    for label, diff in scopes(args):
-        diff += ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=dirty"]
-        paths = local[label] if local is not None else names(*diff, "--name-only", "-z", "--", ".")
+    for label, diff in selected_scopes:
+        diff += ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
+                 "--ignore-submodules=dirty", "--submodule=short"]
+        paths = local[label] if label in local else names(*diff, "--name-only", "-z", "--", ".")
         sections.append((label, diff, paths))
+    if lane:
+        sections.append(("untracked", [], local["untracked"]))
 
     summary, patches = [], []
+    offset = 0
+    start = (page - 1) * PAGE_SIZE
+    pages = 1
     for label, diff, paths in sections:
         if not paths:
             continue
-        safe = [p for p in paths if not SENSITIVE.search(p)]
-        selected = safe[:40]
-        index = ", ".join(json.dumps(p) for p in selected)
+        safe = sorted((p for p in paths if not SENSITIVE.search(p)), key=lambda p: bool(GENERATED.search(p)))
+        ordered = sorted(paths)
+        leaves = [p for p in safe if not diff or not overlaps_directory(p, ordered)]
+        pages = max(pages, (len(leaves) + PAGE_SIZE - 1) // PAGE_SIZE)
+        selected = list(enumerate(leaves[start:start + PAGE_SIZE], offset + start + 1))
+        if target:
+            selected = [(target, leaves[target - offset - 1])] if offset < target <= offset + len(leaves) else []
+        offset += len(leaves)
+        if (target or page > 1) and not selected:
+            continue
+        index = ", ".join(f"#{i} {json.dumps(p)}" for i, p in selected)
         summary.append(f"{label}: {len(paths)} paths, {len(paths) - len(safe)} sensitive omitted. "
-                       + index[:900] + (" … [partial list]" if len(index) > 900 or len(safe) > 40 else ""))
-        if diff:
-            ordered = sorted(paths)
-            leaves = [p for p in selected if not overlaps_directory(p, ordered)]
-            if len(leaves) < len(selected):
-                summary.append(f"[partial preview: skipped {len(selected) - len(leaves)} overlapping directory paths]")
-            selected = leaves
+                       + index[:900] + (" … [partial list]" if len(index) > 900 else ""))
+        if len(safe) > len(leaves):
+            summary.append(f"[partial preview: skipped {len(safe) - len(leaves)} overlapping directory paths]")
+        if len(leaves) > len(selected):
+            summary.append(f"[partial preview: {len(leaves) - len(selected)} other paths omitted]")
         if selected:
             patches.append((label, diff, selected))
+    if target and not patches:
+        raise ValueError("File number not in scope.")
+    if page > pages:
+        raise ValueError("Page number not in scope.")
+    if pages > 1 and not target:
+        next_page = f"; next: page {page + 1}" if page < pages else ""
+        summary.insert(0, f"[page {page}/{pages} per section{next_page}]")
     if not summary:
         return "No changes in scope."
 
     # Reserve room for every section, even if the first contains a generated file.
+    available = min(7600, 11800 - len("\n".join(summary).encode()) - 200 * len(patches))
     for label, diff, selected in patches:
-        budget = 7600 // len(patches)
-        if diff:
-            data = git(*diff, "--patch", "--", *selected, limit=budget)
+        budget = available // len(patches)
+        count = 180 // len(patches)
+        summary.append(f"--- {label} ---")
+        if hunk:
+            summary.extend(excerpts(diff, selected, budget, count, hunk, {}))
+            continue
+        cached = {}
+        if diff and len(selected) > 1:
+            data, cached = batch_patches(diff, [p for _, p in selected])
+        elif diff:
+            data = git(*diff, "--unified=1", "--patch", "--", *(p for _, p in selected), limit=budget)
         else:
             data = b""
-            for path in selected:
+            for _, path in selected:
                 data += f"\n+++ {json.dumps(path)}\n".encode()
                 try:
                     data += new_file(path)
@@ -192,11 +367,14 @@ def preview(args: list[str]) -> str:
                 if len(data) > budget:
                     break
         lines = data[:budget].decode(errors="replace").splitlines()
-        count = 180 // len(patches)
-        summary.append(f"--- {label} ---")
-        summary.extend(lines[:count])
         if len(data) > budget or len(lines) > count:
-            summary.append("[partial preview: read remaining in-scope files or report gaps]")
+            if len(selected) > 1:
+                summary.extend(excerpts(diff, selected, budget, count, None, cached))
+                continue
+            summary.extend(lines[:count])
+            summary.append("[partial preview: remaining lines or hunks omitted]")
+        else:
+            summary.extend(lines)
     text = "\n".join(summary)
     # Replacement characters in non-UTF-8 input can expand the byte count.
     encoded = text.encode()

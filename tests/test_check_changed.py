@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from contextlib import redirect_stdout
 import io
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +16,155 @@ import check_changed
 
 
 class ChangedChecksTest(unittest.TestCase):
+    def test_indirect_consumers_include_cli_siblings_and_follow_helpers_through_cycles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            subprocess.run(["git", "--no-pager", "init", "-q"], cwd=repo, check=True, timeout=8)
+            (repo / "scripts").mkdir()
+            (repo / "tests").mkdir()
+            shutil.copy(ROOT / "scripts/isolated_unittest.py", repo / "scripts")
+            (repo / "scripts/value.py").write_text("LIMIT = 0\n")
+            (repo / "scripts/client.py").write_text(
+                "from . import (\n    value as v,\n)\n"
+                "def limit():\n    from . import facade\n    return v.LIMIT\n"
+            )
+            (repo / "scripts/facade.py").write_text("from scripts.client import limit as read\n")
+            (repo / "tests/__init__.py").touch()
+            (repo / "tests/helper.py").write_text("from scripts import \\\n    facade as api\n")
+            (repo / "tests/test_value.py").write_text(
+                "import unittest\nfrom scripts import value\n"
+                "class Basic(unittest.TestCase):\n    def test_limit(self): self.assertGreaterEqual(value.LIMIT, 0)\n"
+            )
+            (repo / "tests/test_consumer.py").write_text(
+                "import unittest\nfrom .helper import api\n"
+                "class Consumer(unittest.TestCase):\n    def test_indirect(self): self.assertEqual(api.read(), 1)\n"
+            )
+            (repo / "tests/test_client.py").write_text("# CLI smoke test: no Python imports\n")
+            (repo / "tests/test_other.py").write_text("import other.client\nfrom unrelated import facade\n")
+            (repo / "tests/test_both.py").write_text("from scripts import value,client\n")
+            output = io.StringIO()
+            with patch.object(check_changed, "ROOT", repo), redirect_stdout(output):
+                plan = check_changed.checks({"scripts/value.py"}, explain=True)
+                test, = [cmd for cmd in plan if "scripts/isolated_unittest.py" in cmd]
+                self.assertEqual(test[2:], [
+                    "tests/test_both.py", "tests/test_client.py", "tests/test_consumer.py", "tests/test_value.py",
+                ])
+                self.assertIn("Additional direct test consumers: 1", output.getvalue())
+                self.assertIn("Additional indirect test consumers: 2", output.getvalue())
+                self.assertEqual(check_changed.run([p for p in test if p != "tests/test_consumer.py"]), 0)
+                self.assertNotEqual(check_changed.run(test), 0)
+                self.assertIn("FAIL: test_indirect", output.getvalue())
+
+    def test_incomplete_intermediate_script_scan_requires_full_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            subprocess.run(["git", "--no-pager", "init", "-q"], cwd=repo, check=True, timeout=8)
+            (repo / "scripts").mkdir()
+            (repo / "tests").mkdir()
+            (repo / "scripts/module.py").touch()
+            (repo / "tests/test_module.py").touch()
+            middle = repo / "scripts/bridge.py"
+            with patch.object(check_changed, "ROOT", repo):
+                for body in (b"from module import (\n", b"x" * (1024 * 1024 + 1)):
+                    middle.write_bytes(body)
+                    plan = check_changed.checks({"scripts/module.py"})
+                    self.assertEqual([cmd[:2] for cmd in plan], [["make", "validate"]])
+                middle.unlink()
+                middle.symlink_to("module.py")
+                self.assertIsNone(check_changed.importing_tests({"scripts/module.py"}))
+
+    def test_direct_test_consumers_catch_a_failure_the_named_test_misses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            subprocess.run(["git", "--no-pager", "init", "-q"], cwd=repo, check=True, timeout=8)
+            (repo / "scripts").mkdir()
+            (repo / "tests").mkdir()
+            (repo / "tests/__init__.py").touch()
+            shutil.copy(ROOT / "scripts/isolated_unittest.py", repo / "scripts")
+            (repo / "scripts/example.py").write_text("VALUE = 0\n")
+            (repo / "tests/test_example.py").write_text(
+                "import unittest\nfrom scripts import example\n"
+                "class Basic(unittest.TestCase):\n    def test_type(self): self.assertIsInstance(example.VALUE, int)\n"
+            )
+            (repo / "tests/test_client.py").write_text(
+                "import unittest\nfrom scripts import example as api\n"
+                "class Client(unittest.TestCase):\n    def test_contract(self): self.assertEqual(api.VALUE, 1)\n"
+            )
+            (repo / "tests/test_lazy.py").write_text("def func():\n    from scripts.example import VALUE\n")
+            (repo / "tests/test_noise.py").write_text("# import example\ns = 'from example import VALUE'\n")
+            (repo / ".gitignore").write_text("tests/test_ignored.py\n")
+            (repo / "tests/test_ignored.py").write_text("import example\n")
+            with patch.object(check_changed, "ROOT", repo):
+                plan = check_changed.checks({"scripts/example.py"})
+                test, = [cmd for cmd in plan if "scripts/isolated_unittest.py" in cmd]
+                self.assertEqual(test[2:], ["tests/test_client.py", "tests/test_example.py", "tests/test_lazy.py"])
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    self.assertEqual(check_changed.run([*test[:2], "tests/test_example.py"]), 0)
+                    self.assertNotEqual(check_changed.run(test), 0)
+                self.assertIn("test_contract", output.getvalue())
+                (repo / "tests/test_client.py").write_text("from example import (\n")
+                self.assertTrue(any(cmd[:2] == ["make", "validate"]
+                                    for cmd in check_changed.checks({"scripts/example.py"})))
+
+    def test_unmerged_index_cannot_pass_without_staging_the_resolution(self):
+        status = b"# branch.oid " + b"a" * 40 + b"\0u UU N... 100644 100644 100644 100644 a b c README.md\0"
+        with patch.object(check_changed, "git", return_value=status), self.assertRaisesRegex(ValueError, "unmerged"):
+            check_changed.changed_files("HEAD")
+
+    def test_only_clipped_failures_keep_a_private_log(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(tempfile, "tempdir", directory):
+            for status in (0, 3):
+                command = [sys.executable, "-c", f"print('x'*6000+'needle'+'y'*12000);exit({status})"]
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    self.assertEqual(check_changed.run(command), status)
+                logs = list(Path(directory).glob("opencode-check-*.log"))
+                if status:
+                    log, = logs
+                    self.assertIn(str(log), output.getvalue())
+                    self.assertNotIn("needle", output.getvalue())
+                    self.assertIn("needle", log.read_text())
+                    self.assertFalse(log.stat().st_mode & 0o077)
+                else:
+                    self.assertEqual(logs, [])
+
+    def test_noisy_unittest_failure_keeps_traceback_and_replayable_full_log(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(tempfile, "tempdir", directory):
+            root = Path(directory)
+            test = root / "test_noisy.py"
+            test.write_text(
+                "import unittest\nclass Broken(unittest.TestCase):\n"
+                "    def test_a(self): print('expected fixture noise ' * 600, flush=True)\n"
+                "    def test_b(self): self.assertEqual({'missing-target'}, set())\n"
+                "    def test_c(self): raise ValueError('bad tag')\n"
+            )
+            output = io.StringIO()
+            with redirect_stdout(output):
+                status = check_changed.run([sys.executable, "-B", "scripts/isolated_unittest.py",
+                                            "discover", "-s", str(root)])
+            self.assertEqual(status, 1)
+            log, = root.glob("opencode-check-*.log")
+            self.assertIn("expected fixture noise", log.read_text())
+            self.assertFalse(log.stat().st_mode & 0o077)
+            preview = output.getvalue()
+            self.assertIn(str(log), preview)
+            self.assertNotIn("expected fixture noise", preview)
+            self.assertIn("FAIL: test_b", preview)
+            self.assertIn("'missing-target'", preview)
+            self.assertIn("ERROR: test_c", preview)
+            self.assertIn("ValueError: bad tag", preview)
+            self.assertIn("FAILED (failures=1, errors=1)", preview)
+            self.assertLess(len(preview.encode()), 2400)
+
+    def test_static_check_details_and_incomplete_test_output(self):
+        prefix = b"checking\n" * 500
+        failure = b"script-reachability-check: FAIL\n- unreachable script: scripts/foo.py\n"
+        data = prefix + failure
+        self.assertEqual(data[check_changed.failure_offset(data):], failure)
+        partial = prefix + b"=" * 70 + b"\nFAIL: test_x\nkilled\n"
+        self.assertEqual(check_changed.failure_offset(partial), 0)
+
     def test_feature_commit_stage_reversal_and_untracked_test_are_all_seen(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
@@ -73,6 +222,22 @@ class ChangedChecksTest(unittest.TestCase):
                 with redirect_stdout(output):
                     self.assertNotEqual(check_changed.run(test), 0)
                 self.assertIn("expected diagnostic", output.getvalue())
+
+    def test_local_plan_ignores_inherited_base_and_explains_without_running_checks(self):
+        changes = check_changed.Changes("a" * 40, {"profiles/lean-v2.json", "private.env"}, [])
+        output = io.StringIO()
+        with (patch.object(sys, "argv", ["check_changed.py", "--base", "HEAD", "--plan"]),
+              patch.dict(check_changed.os.environ, {"CHECK_BASE": "main"}),
+              patch.object(check_changed, "changed_files", return_value=changes) as changed,
+              patch.object(check_changed, "run") as run, redirect_stdout(output)):
+            self.assertEqual(check_changed.main(), 0)
+        changed.assert_called_once_with("HEAD")
+        run.assert_not_called()
+        self.assertIn("Local only", output.getvalue())
+        self.assertIn("build or runtime input: 1", output.getvalue())
+        self.assertIn("unmapped or removed path: 1", output.getvalue())
+        self.assertIn("+ make selftest", output.getvalue())
+        self.assertNotIn("private.env", output.getvalue())
 
     def test_unmapped_and_plugin_edits_keep_both_validation_lanes(self) -> None:
         plan = check_changed.checks({"scripts/deleted.py", "plugin/gateway-core/src/index.ts"})

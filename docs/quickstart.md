@@ -27,8 +27,9 @@ ln -s lean-v2.json "$HOME/.config/opencode/opencode.json"
 opencode debug agents --standalone
 ```
 
-For an existing installation, back up the original config and link targets
-first. Render to a fresh file and merge local settings before changing the
+For an existing standard installation, [preview the workflow update](#preview-a-workflow-refresh)
+first. Before applying any changes, back up the original config and link targets.
+For a manual merge, render to a fresh file and merge local settings before changing the
 active link. Do not redirect output through an existing `opencode.json`
 symlink: it may point into a separate checkout. Review the external-directory
 exception for `~/Codes/Projects/**`. OpenCode reloads config changes live;
@@ -50,6 +51,12 @@ for each ID you need, for example
 `{ "action": "skill", "resource": "orca-cli", "effect": "allow" }` in the
 project's `permissions` array. Rules match IDs regardless of the skill's source.
 
+The lean profile also scopes Google ADK skills to projects that need them.
+In an ADK project's `opencode.jsonc`, append
+`{ "action": "skill", "resource": "google-agents-cli-*", "effect": "allow" }`
+to `permissions`. A deny rule blocks explicit loads as well as advertisement.
+Keep this selection stable across turns.
+
 The profile uses the built-in agents, one short instruction file and a
 220-line / 12,000-byte tool output limit. Its four shortcuts are opt-in:
 
@@ -58,27 +65,109 @@ The profile uses the built-in agents, one short instruction file and a
   `/review staged` isolates the index. `/review branch` compares committed
   changes against the merge base with local `origin/HEAD`, `origin/main`,
   `main`, `origin/master` or `master` in that order, without fetching.
+  `/review correctness` and `/review performance` focus local reviews.
   `/review commit <sha>` shows one commit (first parent for merges);
   `/review since <sha>` compares that commit to `HEAD`. Use 7–64 hex digits.
+  In a worker's checkout, `/review lane <sha>` shows the difference from
+  its verified base to `HEAD`, then staged, unstaged and untracked changes
+  separately. A reversal in one layer won't hide another. The base must
+  be an ancestor of `HEAD`; resolve conflicts first. Use the same base
+  when expanding, e.g. `/review lane <sha> file 2 hunk 1`.
   The helper reads the selector from the child request via the local V2 API
   so no revision is interpolated into a shell command. If the service is
   unavailable, run `~/.local/bin/opencode-review commit <sha>` directly.
   Previews cap paths, lines and bytes, omit common credential filenames and
   skip untracked symlinks and binary files. File/directory replacements can
   omit an overlapping path to avoid expanding a directory into excluded files.
-  Check any reported coverage gaps.
+  For large patches the helper samples files before later hunks. Generated
+  paths and lockfiles sort last. Each page takes up to 40 safe paths **per
+  section**. When prompted, repeat the same scope with `page N`, e.g.
+  `/review page 2` locally or `/review commit <sha> page 2` for history.
+  File numbers span all sections and pages. Use `/review staged file 2 hunk 3` to expand
+  one excerpt, `/review file 2` for a local file or `/review commit <sha>
+  file 2` for history. Numbers refer to the current selection, not stable IDs:
+  verify the path again after edits. Hunks use one line of Git context.
+  Expansion scans at most 256 KiB per tracked file. Check reported gaps;
+  a sampled hunk is not a complete review.
 - `/handoff` summarizes the conversation without tools. For an explicitly
   tracked task, `/handoff oc dmoliveira/my_opencode task_123` requests one
   [bounded pickup](codememory-workflow.md) in the current session.
 - `/pickup task_123`, `/pickup next` or `/pickup current` requests one read
   from the configured Codememory scope. No new session or tracking writes.
-- `/check` requests targeted validation in the current session. `/check plan`
-  previews the selection. Use `make check-changed` or
-  `python3 scripts/check_changed.py --plan` directly without a model.
+- `/check` validates branch and local changes. `/check plan` explains
+  broad checks without running them. On a long-running branch use
+  `/check local` or `/check local plan` for **uncommitted edits only**,
+  then run the branch check before delivery. Without a model, use
+  `make check-changed CHECK_BASE=HEAD` or
+  `python3 -B scripts/check_changed.py --base HEAD --plan` locally.
+  Omit the base override to include committed branch changes.
+  For noisy failures, the checker skips setup output before a complete
+  unittest failure report or a failed check's bullet list. A clipped
+  failure prints a private temporary log path. Use it with `--from-log`
+  below to see the diagnostics without repeating the check.
+
+For a targeted Python script, the checker follows direct and indirect
+imports through `scripts/` and `tests/`, including relative imports,
+aliases and imports inside functions. It runs affected `test_*.py` files
+and same-named tests of affected top-level scripts, including CLI tests.
+After editing a widely shared module, preview the extra direct and
+indirect test counts with `/check local plan`.
+
+The selector reads tracked and non-ignored Python files without importing
+them. An incomplete scan or a parse error in a candidate selects full
+validation (1,200 files, 1 MiB each, 8 MiB total). Dynamic loading and
+subprocess calls without a matching test name may need additional checks.
+Unmerged index entries stop validation until the resolution is staged.
+
+### Filter large command results
+
+With the updated shared checkout, the portable runner supports opt-in
+output views. Resolve it once from the real `AGENTS.md` or set `shared_scripts`
+to the `scripts` directory of a trusted checkout. Keep the cwd in the working repository.
+
+```sh
+shared_scripts=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent / "scripts")')
+python3 "${shared_scripts}/agent_bash.py" --view checks --max-bytes 2400 -- make validate
+python3 "${shared_scripts}/agent_bash.py" --view auto -- rg -n --with-filename 'changed_files' scripts tests
+```
+
+Views keep the original local log and exit code. For longer runs a timeout
+returns a PID and log. To inspect a saved failure, set `log` to its path:
+
+```sh
+python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --view checks --max-bytes 1200
+python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --failure 2 --max-bytes 1200
+```
+
+The first command prioritizes exceptions, source locations and failed check
+details. It numbers `FAIL:` and `ERROR:` blocks in completed Python `unittest`
+reports. The second opens just block 2 from the same log, up to 4 MiB of
+input. The exit status describes rendering only. Use `--since-log PATH`
+with `--view checks` to compare saved results. See the shared execution
+contract for JSON and Git views.
+
+### Context pressure and cache reuse
+
+Inside an active session, `make context BRIEF=1` or `python3 scripts/lean_context.py --brief`
+uses one text-free V2 usage request. It reports the measured window,
+compaction headroom, cache share and largest context categories without
+loading the profile, skill catalog or plugin list.
+
+Both views compare up to eight consecutive steps ending at the last
+measurement. The recent line distinguishes prompt growth from input
+excluding cache reads. It stops at a reset, missing measurement or
+inconsistent delta. The peak category comes from V2 when recognized.
+If another increase that large would hit the trigger, consider a narrower
+read or `/handoff`. This is a comparison, not a prediction of turns left.
 
 Use `make context` to see the measured model and variant, live subagent
 defaults, and compare commands, reviewer permissions and installed helper
-against this checkout. It uses the current
+against this checkout. Differences name the affected profile fields, e.g.
+`/check: template` or `reviewer: system`. Personal commands are counted
+without triggering drift warnings. For visible ADK skills, the report
+distinguishes a missing profile deny rule from a later override. A project
+opt-in can be intentional. Missing agent permission data is reported as
+unavailable. It uses the current
 `OPENCODE_SESSION_ID` for the last measured window, distance to the service's
 compaction trigger, the three largest estimated context categories, and the
 estimated instruction and skill catalog cost. The system estimate already
@@ -91,6 +180,101 @@ do not imply a zero hit rate. Before the first measured step, including after a
 compaction, the report labels any available estimate and omits headroom.
 `CONTEXT_BUDGET=3200` sets the default guidance threshold; exceeding it returns
 nonzero. Other warnings are informational.
+
+`make context` also reports input excluding cache reads, including writes.
+For adjacent available steps with at least 4,096 prompt tokens each, it
+flags reads below 75% of the **smaller** prompt with a gap of at least
+2,048 tokens. A shrink is a drop in prompt size over 20%. This is a
+diagnostic estimate, not lost billing credit or proof of eviction. The API
+may return only recent steps. Check resets and compaction first, then idle
+time, model switches and changes to instructions, skills and tools. Keep
+variable task data in the user request, after stable instructions. Compare
+uncached input on matched tasks; a growing thread can have a higher hit
+rate and still use more input. Warming makes extra provider calls and
+remains opt-in.
+
+### Preview a workflow refresh
+
+Use the commit you originally installed as the base. The example below
+assumes `7f53c4b1`. Run the first command to see the update list. Add
+`--stage` to prepare a private candidate for inspection:
+
+```sh
+make lean-refresh BASE=7f53c4b1
+python3 -B scripts/lean_refresh.py --base 7f53c4b1 --stage
+```
+
+This expects the standard `~/.config/opencode/opencode.json` symlink to
+the adjacent regular `lean-v2.json`, plus `lean-shell.md` and the installed
+`~/.local/bin/opencode-review`. Use a local commit with all four commands
+and both helper files. For redirected config, JSONC overlays or a different
+link layout, use the manual merge instructions above.
+
+The comparison reads the original workflow, installed files and this
+checkout. It updates changed command and reviewer fields, unmodified
+helper files and new skill denies in an intact permission prefix. Local
+exceptions stay last; provider settings, MCP choices, models and personal
+commands carry over. Overlapping edits block staging and name the components
+to merge. Exit codes: `0` ready, `1` conflicts, `2` unavailable.
+
+`--stage` prints a fresh temporary home containing the candidate profile,
+instruction file and executable. The directory can contain private settings.
+To test it, set `candidate` to the printed path and run from that directory
+so project overrides do not affect the result:
+
+```sh
+cd "$candidate"
+env -i HOME="$candidate" PATH="$PATH" opencode debug agents --standalone
+```
+
+Review the files locally before transferring any changes to the installed
+targets. Staging never swaps the active link. Remove the temporary home
+after inspection.
+
+### On-demand code navigation
+
+Run from a Git worktree, pointing at the script in this checkout. No server,
+index or model is needed. Start with a signature or candidate and read only
+the relevant region. For example:
+
+```sh
+make code-context MODE=symbol QUERY=changed_files
+python3 scripts/code_context.py outline scripts/lean_review.py
+python3 scripts/code_context.py impact scripts/check_changed.py --scope tests
+python3 scripts/code_context.py symbol changed_files --limit 6 --max-bytes 1200
+python3 scripts/code_context.py show scripts/check_changed.py changed_files --max-bytes 4096
+python3 scripts/code_context.py show tests/test_code_context.py CodeContextTest.run_cli
+python3 scripts/code_context.py show scripts/selftest.py run_script run_script_layered run_oc_json
+python3 scripts/code_context.py show scripts/code_context.py imports_target --also scripts/check_changed.py importing_tests
+```
+
+When you know the Python file and name, `show` skips the search and prints
+only that function, method or class, including decorators and source line
+numbers. It never imports the target. Use `Class.method` or `--line N` to
+resolve a duplicate name. For a large body, repeat with the suggested
+absolute `--line N` to continue. The default is 100 source lines and 3,200
+bytes. A clipped single line is marked; use a larger byte budget to see more.
+
+For related definitions, list names from the first file together and add
+`--also PATH NAME` for each other lookup. Up to eight names share the
+line and byte budgets. Short results return spare room to longer ones;
+allow at least one source line and 128 bytes per distinct definition.
+The helper lists eligible paths once, parses each file once and returns
+results in request order, collapsing duplicate definitions. If any name
+is ambiguous or unavailable, the whole batch fails before printing source.
+Use `--line` with a single name to resolve or continue just that result.
+
+Python uses the AST for signatures, module and class bindings, imports and
+possible references. Import aliases follow nested functions and respect
+local parameter shadowing. `impact` matches explicit imports, including
+relative Python imports, and conventional test paths. It can miss dynamic
+loading and runtime name changes. JS/TS, Rust and Go use the LSP helper's
+patterns; `text` is a possible match. Impact stays within the language
+family. Verify hits and use the language server for precise types.
+Results include eligible tracked and non-ignored new files under the cwd.
+Generated paths, common credential names and linked files are excluded.
+Scans stop after 1,200 files or approximately 16 MiB, skip sources over
+1 MiB and report gaps. Default output is 25 hits / 3,200 bytes.
 
 ### Side questions
 

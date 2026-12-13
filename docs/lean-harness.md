@@ -1,5 +1,307 @@
 # Lean harness measurements
 
+## Paired flow benchmark
+
+Use the updated shared checkout (override `shared` for a separate worktree).
+The first command checks capabilities. Only the benchmark uses authenticated
+model calls. Specify cases explicitly. It runs archived standalone sessions,
+with isolated homes, existing OpenCode credential storage, disposable Git
+fixtures and task-specific tool permissions. Reports contain counts, not
+answers, code or commands.
+
+```sh
+shared=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent)')
+make integration-check SHARED_TOOLS="$shared"
+python3 tests/benchmark_lean_flow.py --shared "$shared" --model 'openai/gpt-6.3-astra#low' \
+    --case review --case checks --case traceback --case outline --case definition --case related --case skills --case parallel > flow.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --compact --input flow.json
+```
+
+Review compares a sequential staged preview with the new helper on two
+seeded boundary errors. Checks, outline and definition compare raw versus selected
+evidence. `traceback` compares a seven-failure unittest log with the fourth
+block replayed from that same log. Skills uses seven unrelated synthetic descriptions. These tasks
+measure model consumption of one evidence file; local preparation is
+outside the model timer. `related` compares three individual `show`
+commands with one batch, timing the actual tool calls and checking that
+both return identical source. Runs alternate which side goes first;
+`--candidate-first` reverses that order. `parallel` explicitly launches two restricted
+writer CLIs in different worktrees, verifies their paths and uses a
+separate parent CLI for integration review. It sums all three sessions'
+usage once, and measures wall time including setup and integration against
+one direct implementation. Both must produce the exact expected files.
+The parallel fixture uses the same model in every role to isolate overhead.
+
+Prefer a new default only with no lost cases or unexplained extra turns
+and at least 15% less uncached input or 20% faster completion. Compare
+individual tasks, not just aggregate savings.
+`--strict-tasks` fails on task-level increases in tokens, uncached input,
+time or tool calls even when other tasks compensate. Drop `--compact` to
+find the affected IDs in the saved results. Inspect timing and cache
+variance before drawing conclusions.
+
+Both V2 benchmarks record the first request's prompt and cache-read
+counts within the totals. The updated shared evaluator reports
+`comparison.prompt_delta_by_phase`: `initial` covers the first request
+of each session, `followup` the rest. For parallel work, each writer
+and the parent contribute one initial request. The detailed report shows
+`tasks.<id>.delta.prompt_by_phase`. Earlier runs without these fields
+still compare normally; don't mix instrumented and older rows in one file.
+
+### Local evidence (OpenCode 2.5.1, macOS, 2026-12-13)
+
+One alternating run on `openai/gpt-6.3-astra#low`, with `review`, `checks`,
+`outline`, `parallel` in that order. Uncached input includes writes. Prices
+were unavailable. Each row is a small fixture, not an average across projects.
+
+| Case | Pass | Turns | Total tokens | Uncached input | Seconds |
+| --- | --- | --- | --- | --- | --- |
+| Two boundary defects | no → yes | 2 → 2 | 3,864 → 2,775 | 2,684 → 1,587 | 5.037 → 4.848 |
+| Failure surrounded by progress | yes → yes | 2 → 2 | 3,498 → 2,544 | 2,422 → 1,464 | 4.410 → 5.366 |
+| Python signature lookup | yes → yes | 2 → 2 | 4,203 → 2,561 | 4,144 → 1,475 | 5.223 → 4.795 |
+| Two constant edits vs parallel writers + review | yes → yes | 3 → 8 | 5,943 → 14,047 | 2,339 → 5,772 | 8.220 → 13.274 |
+
+The first three together used 11,565 → 7,880 total tokens, with six
+turns on either side. Elapsed time increased 0.339 s. Including parallel
+work, the evaluator flagged five extra turns, three extra calls, 4,419 more
+tokens and 5.393 s more elapsed. Replaying that saved report with
+`--strict-tasks` also flagged **3,433 more uncached input tokens** on
+`parallel`, hidden by a **1,291-token reduction** across all four tasks.
+The separate two-trial `skills` report passed the strict check even though
+the cache hit rate fell in one trial. Keep direct work as the default. The
+parallel flow is for explicitly requested independent work, not tiny edits.
+
+With `7f53c4b1` as the tip, replaying the last 50 first-parent commit
+previews showed at least one changed line in 160 → 295 of 440 eligible
+file/commit pairs. All eligible files had such a line in 17 → 49 commits;
+combined preview bytes fell from 380,702 to 312,031. The 40-path cap still
+matters. This measures breadth, not completeness or general defect recall.
+
+### Worker verification and review
+
+Two disposable writer worktrees at the parent's commit, nine alternating
+measurements after warm-up on macOS. Times include Git operations inside
+the shared lane checker, excluding Python startup. Output counts matched.
+
+| Check | Git calls | Median ms (`11ad41d` → `483a434` in agents_md) |
+| --- | ---: | ---: |
+| Clean preflight | 20 → 6 | 118.0 → 36.2 |
+| Verify pending edits | 22 → 6 | 112.2 → 32.6 |
+| Verify commits plus pending edits | 22 → 10 | 99.3 → 46.7 |
+
+An inherited parent index previously hid a worker's staged out-of-scope
+edit when the worktree had reverted it. The new checker rejects redirected
+indexes and duplicate writer branches. Use `--verify` before reviewing
+the worker diff; a preview cannot establish path ownership.
+
+In the mixed fixture, `opencode-review lane <base>` kept all six change
+markers in one call. Median CLI time was 87.5 ms versus 112.4 ms for
+`since <base>` and a local preview separately, with 952 vs 932 output
+bytes. In a disposable OpenCode 2.5.1 service with a loopback provider,
+the same comparison used two vs four reviewer requests and 6,049 vs
+11,180 serialized message bytes. This measures request size, not billed
+tokens or review accuracy. On 41 files per layer, page two reached all
+four last files, and `file 164` isolated the last untracked file.
+
+### Offline review replay
+
+Run from the repository root with local history. The first command measures
+the default preview; the second follows up to four pages of one large commit.
+Neither calls a model.
+
+```sh
+python3.12 -B tests/benchmark_review.py --tip 7f53c4b1
+python3.12 -B tests/benchmark_review.py --tip 0629111ee --count 1 --pages 4
+```
+
+On the same 50 first-parent commits, comparing `a02530ca` to batched Git
+reads on macOS reduced Git calls from 499 to 202 (worst preview 44 → 5).
+Median in-process preview time was 47.6 → 21.7 ms, maximum 268.9 → 32.0 ms.
+First-page output was nearly flat (312,031 → 312,179 bytes). The replay
+counts file sections with a visible `+` or `-` line, excluding `+++ ` and
+`--- ` headers. Using that same counter on both versions gave 294 → 320
+file/commit pairs and 3,485 → 3,495 changed lines. This counter differs
+from the earlier exploratory comparison above.
+
+The four-page run showed changed lines for all 160 eligible files in
+`0629111ee`, with 16 Git calls and 35,252 bytes across four bounded results.
+A disposable OpenCode 2.5.1 service with a local test provider also confirmed
+`/review staged page 2` returned only file 41 from a 41-file fixture.
+
+### Local navigation
+
+Five alternating CLI runs per version on the same checkout, comparing the
+scripts from `1d76482c` with scoped Git listings, shared symbol patterns
+and the revised Python traversal. Times are median wall time, including
+Python startup, with `python3.12 -B scripts/code_context.py` on macOS.
+
+| Arguments | Before | After |
+| --- | ---: | ---: |
+| `symbol changed_files` | 142.6 ms | 102.8 ms |
+| `impact scripts/check_changed.py` | 100.0 ms | 58.3 ms |
+| `outline scripts/selftest.py` | 170.4 ms | 120.5 ms |
+| `symbol main` | 1,359.6 ms | 741.1 ms |
+
+In a two-package fixture, `impact product/engine.py` found the same two
+real importers and removed three false positives: a parameter called
+`engine` and two imports of `unrelated.engine`. The outline kept 25 of
+34 signatures in view; adding return types grew it from 1,827 to 2,120
+bytes. These are local CLI times, not model latencies.
+
+For a known Python definition, `show PATH NAME --max-bytes 4096` returned
+all 153 source lines across these five requests in 8,272 bytes, including
+headers and line numbers: `lean_review.batch_patches`, `check_changed.changed_files`,
+`selftest.run_script`, `lsp_command._extract_symbols` and
+`lean_context.cache_diagnostics` under `scripts/`. The default 3,200-byte
+budget split `changed_files` across two reads. Following the suggested
+line reproduced the larger result without gaps or repeated source.
+
+In a separate `--case definition` pair on `openai/gpt-6.3-astra#low`,
+the prompt asked for three boundary outcomes of `WarmWindow.accepts` in
+a synthetic module with a similarly named method. Both answers passed
+using one read and two turns. The evidence file shrank from 6,018 to
+153 bytes. Total tokens were 4,893 → 2,600, uncached input 3,715 → 1,422
+and elapsed time 5.131 → 4.558 s. One pair cannot establish typical savings.
+
+### Related definitions
+
+Five alternating local CLI trials per group after warm-up, comparing
+three sequential calls from `a7e355c8` with one batch (Python 3.12,
+macOS). Output was byte-identical, including headers and line numbers.
+
+| Definitions | Source lines | Bytes | Median, separate → batch |
+| --- | ---: | ---: | ---: |
+| `selftest`: `run_script`, `run_script_layered`, `run_oc_json` | 49 | 2,123 | 544.5 → 193.5 ms |
+| `lean_review`: `names`, `local_paths`, `new_file` | 30 | 1,718 | 159.2 → 54.0 ms |
+| `lean_context`: `cache_share`, `cache_diagnostics` plus `ContextTests.test_growth_excludes_resets_stale_snapshots_and_unknown_cache_counts` | 51 | 3,144 | 166.9 → 55.3 ms |
+
+Two `--case related` pairs (`openai/gpt-6.3-astra#low`), one per run
+order. Both sides answered all four retry-policy cases correctly in two
+turns, using three calls versus one. Each returned the same 338 bytes.
+
+| First side | Total tokens | Cache reads | Uncached input | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 3,235 → 3,063 | 1,408 → 1,280 | 1,722 → 1,736 | 12.174 → 9.122 |
+| Candidate | 3,239 → 3,067 | 1,408 → 0 | 1,726 → 3,020 | 7.548 → 6.177 |
+
+Both batches sent 114 fewer prompt tokens. **Both failed the strict
+uncached-input check**: cache reads fell by 128 and 1,408 tokens, more
+than the prompt savings. These results support an optional shortcut for
+related lookups; they do not establish cache or billing savings.
+
+### Command output size
+
+In separate disposable fixtures with 400 repeated lines and a final marker
+in a second file, raw Git diff / search output was 5,422 / 9,517 bytes.
+RTK 1.3.0 returned 1,607 / 682 and the shared views returned 152 / 113
+stdout bytes. All retained the marker. The shared Python CLI was slower:
+44 / 41 ms vs RTK 21 / 12 ms (three warm median samples). These are
+different previews, not interchangeable full results. No RTK dependency
+or command interception is required.
+
+With the updated shared runner, an actual failing `python3.12 -B -m
+unittest discover` fixture with 300 warnings retained `ValueError` and
+the innermost `test_decode.py:6` location in a 480-byte preview of an
+8,091-byte log. `--from-log` reproduced that preview byte-for-byte. A
+second fixture placed a compiler error between two groups of 550 warnings.
+The ordinary clipped output missed it. Replaying the 21,287-byte private
+`check_changed.py` log with `--view checks --max-bytes 400` recovered
+both the error and the totals without rerunning the failed command.
+
+Three saved `make check-changed` failures exposed two gaps in the
+1,200-byte `checks` view: the missing script under a `: FAIL` heading and
+the missing target in a multiline `AssertionError`. The updated view kept
+eight of eight diagnostic markers, up from six. For a log with four
+unittest errors/failures, the 1,169-byte index showed every test name,
+location and final count. `--from-log "$log" --failure N --max-bytes 1200`
+returned each block separately in 514–1,159 bytes (median CLI time 44 ms).
+
+Replaying those three logs through the native check runner with the same
+nonzero exits reduced output from 19,936 to 4,706 bytes including the
+private log paths. All ten checked markers (paths, test names, frames,
+missing items and totals) survived. The runner only looks for redundant
+setup output on failures between 2,400 bytes and 4 MiB and retains the
+original when it trims a report. Exact sizes depend on local paths.
+
+Two `--case traceback` pairs used `openai/gpt-6.3-astra#low` in opposite
+orders. All four answers identified the right profile and both differing
+set items in order, using one read and two turns. Total tokens fell from
+7,479 to 5,503; elapsed time was 10.902 vs 9.720 s.
+
+| First side | Prompt tokens | Cache reads | Uncached input |
+| --- | ---: | ---: | ---: |
+| Baseline | 3,716 → 2,725 | 1,152 → 1,152 | 2,564 → 1,573 |
+| Candidate | 3,705 → 2,720 | 1,152 → 0 | 2,553 → 2,720 |
+
+Uncached input fell 16.1% overall, but the second trial **failed the
+strict check** by 167 tokens. The archived usage counts showed identical
+initial inputs within each pair (1,263 and 1,261 respectively), all with
+zero reads. The entire difference came after reading the evidence.
+
+### Profile refresh
+
+`python3.12 -B scripts/lean_refresh.py --base 7f53c4b1` identified three
+changed commands, the reviewer, the permission prefix and the helper.
+The preview returned 82 bytes in 140.2 ms median over five runs. Staging
+this installation produced the same JSON values as `make lean-v2-config`.
+The installed files and active link were identical before and after.
+
+With OpenCode 2.5.1, standalone `debug agents` in isolated homes gave
+the following results against the same 15 registered skills. The staged
+review helper also returned the expected marker from a staged Git change.
+
+| Profile | Permitted descriptions | ADK skills visible | Description characters |
+| --- | ---: | ---: | ---: |
+| Original | 11 | 7 | 4,747 |
+| Staged | 4 | 0 | 786 |
+| Staged with project opt-in | 11 | 7 | 4,747 |
+
+These are character counts for the catalog, not billed prompt tokens.
+
+### Local prompt replay
+
+Run `python3.12 -B tests/benchmark_lean_prompt.py` with OpenCode V2 on
+`PATH`. Four standalone sessions use a disposable project, independent
+runtime stores, the seven synthetic descriptions from `--case skills`
+and a loopback provider. The report contains counts and comparisons only.
+
+On OpenCode 2.5.1, two requests with the same instruction path had
+identical system messages. The scoped catalog exposed zero fixture
+skills (7,641 system text bytes); the project opt-in exposed all seven
+(12,392 bytes). All four tool lists matched, including schema order.
+Moving the home changed only the instruction path, ending the common
+system-text prefix at byte 6,141. Paths affect the exact sizes. This
+measures request content, not provider cache keys, reads or billing.
+
+`tests/benchmark_lean_v2.py` therefore gives each pair a private root and
+rebuilds the home at the same absolute path for the second arm. Edits,
+config files and temporary state from the first home are discarded. Each
+new task gets a different root. Run order alternates; `--candidate-first`
+reverses it for a second trial without changing the report labels.
+
+Across five pairs with model calls stubbed, matching home and project
+paths went from 0/5 to 5/5. All ten prompts and input file checksums
+matched the previous version. With the same model and profile on both
+sides of `--task refs`, the loopback provider saw a common system-text
+prefix of 1,240/2,524 bytes before and 2,539/2,539 after. Tool schemas
+matched in both comparisons.
+
+### Prompt reuse
+
+In two separate matched `skills` trials (reversed order on the second),
+scoping seven synthetic ADK descriptions reduced prompt tokens from
+9,738 to 6,242. All four answers passed with a single read each. Uncached
+input fell from 7,434 to 3,426, but one baseline run had no reported cache
+reads. The reduction in prompt size is more repeatable than that cache delta.
+
+In two three-turn synthetic sessions, changing a revision in `AGENTS.md`
+between requests still produced cache reads on both follow-ups. They used
+293 non-read input tokens vs 104 with stable guidance and the revision in
+the request. This does not establish how often the host reloads guidance
+or prove eviction. Follow [prompt prefix guidance](https://developers.openai.com/api/docs/guides/prompt-caching/)
+and use `make context` to investigate rather than forcing cache warming.
+Session warming makes additional requests even when the user never returns.
+
 ## Matched coding tasks
 
 OpenCode 2.5.1 on macOS, `openai/gpt-6.3-astra#low`, baseline `0eb16bbd`.
@@ -60,6 +362,51 @@ went from 72 Git invocations to 3 and 449.56 to 49.70 ms (median of seven
 alternating trials after warm-up, including input hashing). All ten homes had
 identical input checksums before and after. This setup time is outside the
 per-request timings in the tables.
+
+## Local check selection
+
+`make validate-static PYTHON=python3.12` ran in 2.29 s on this branch.
+Full `make validate` now runs those checks before discovery. A dry-run
+comparison retained all 16 commands once and extended syntax checks to
+`tests/benchmark*.py`, which discovery does not run.
+
+The first missing `lean_refresh.py` entry point surfaced after 197.6 s
+of passing unit tests. Removing the same entry point in a disposable
+checkout now failed in 1.31 s; a syntax error in `benchmark_lean_prompt.py`
+failed in 0.45 s (medians of three runs each, no test discovery). This
+shortens feedback for invalid builds; passing builds still run the suite.
+
+Replaying one changed script at a time against 92 test files in the
+`35d6d0a5` checkout yielded 26 targeted plans. Adding direct importers
+increased script/test pairs from 26 to 44 across the same plans. Nine
+scripts gained coverage. Median in-process selection was 13.8 ms (max
+26.1 ms, Python 3.12 on macOS). A disposable regression fixture passed
+its same-named test but failed a client test importing the script under
+an alias. The expanded plan caught the failure. A real Git merge fixture
+also rejected an unmerged index after conflict markers had been removed.
+
+On this branch, four uncommitted Python/test/doc edits took 0.572 s with
+`make check-changed CHECK_BASE=HEAD PYTHON=python3.12`. The full 22-file
+branch plan also selected validation and self-test. These scopes are
+different; the local run is an iteration aid. In disposable standalone
+sessions (`openai/gpt-6.3-astra#low`) the first local-plan prompt needed
+three calls. With explicit single-command instructions both `local plan`
+and `local` took one successful shell call each. The former only printed
+the plan. An invalid selector produced usage without a tool call.
+
+Following indirect imports on the same 26 targeted scripts increased
+selected script/test pairs from 44 to 102 versus `a85ff7cc`. Thirteen
+scripts gained coverage: 55 additional import relationships up to four
+edges deep, plus three same-named tests for dependent scripts. A full
+AST walk over all 278 Python files under `scripts/` and `tests/` agreed
+with all 26 plans. A fixture with a circular import passed its direct
+checks but failed through a helper importing an intermediate script.
+
+In-process `checks({path})` time rose from 14.9 to 31.5 ms median and
+26.0 to 393.0 ms maximum (one call per script and version, alternating
+order, Python 3.12 on macOS). The larger cost can be test execution:
+`scripts/bounded_subprocess.py` selected 28 test files instead of four.
+All 405 tests in that plan passed in 47.5 seconds with `isolated_unittest.py`.
 
 ## Model routing
 
@@ -157,6 +504,15 @@ quality. In one live session, 99.55% of input to seven automatic summaries
 was already served from cache. `make context` shows how much room remains,
 the compaction count, and the largest context categories without reading
 the session transcript.
+
+For a pressure check alone, `make context BRIEF=1` used one service
+request instead of six. In five local runs of each mode on one active
+OpenCode 2.5.1 session, median stdout was 316 vs 1,019 bytes and median
+wall time was 94.9 vs 119.3 ms (`python3.12 -B scripts/lean_context.py`
+with and without `--brief`). In that snapshot the last eight steps grew
+the prompt by 10,458 tokens while using 3,982 input tokens excluding
+cache reads. The two numbers answer different questions: how fast the
+window fills, and how much input the provider did not serve from cache.
 
 ## Opt-in Codememory integration
 
