@@ -166,11 +166,14 @@ def measure(task: str, project: Path, home: Path, model: str, prompt: str) -> tu
     answer = " ".join(e["part"]["text"] for e in events if e["type"] == "text")
     tools = [e["part"] for e in events if e["type"] == "tool_use"]
     usage = [step["tokens"] for step in steps]
+    prompts = [t["input"] + t["cache"]["read"] + t["cache"]["write"] for t in usage]
     return {
         "task_id": task, "model": model, "elapsed_seconds": elapsed, "turns": len(steps),
         "tools": [tool["tool"] for tool in tools],
-        "prompt_tokens": sum(t["input"] + t["cache"]["read"] + t["cache"]["write"] for t in usage),
+        "prompt_tokens": sum(prompts),
         "cached_prompt_tokens": sum(t["cache"]["read"] for t in usage),
+        "initial_prompt_tokens": prompts[0],
+        "initial_cached_prompt_tokens": usage[0]["cache"]["read"],
         "completion_tokens": sum(t["output"] + t["reasoning"] for t in usage),
         "cost_usd": sum(step["cost"] for step in steps),
     }, answer, tools

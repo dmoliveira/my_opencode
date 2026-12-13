@@ -11,6 +11,23 @@ import benchmark_lean_v2 as bench
 
 
 class MatchedRunTest(unittest.TestCase):
+    def test_measure_counts_writes_as_input_and_keeps_first_request_separate(self):
+        def step(input_tokens, read, write):
+            return json.dumps({"type": "step_finish", "part": {"cost": 0, "tokens": {
+                "input": input_tokens, "cache": {"read": read, "write": write}, "output": 4, "reasoning": 3,
+            }}})
+
+        events = "\n".join([step(80, 100, 20), step(50, 200, 0), step(20, 250, 10)])
+        with patch.object(bench.subprocess, "run") as cli:
+            cli.return_value.stdout = events
+            result, _, _ = bench.measure("refs", Path.cwd(), Path.cwd(), "fixture", "read")
+        self.assertEqual(result["turns"], 3)
+        self.assertEqual(result["initial_prompt_tokens"], 200)
+        self.assertEqual(result["initial_cached_prompt_tokens"], 100)
+        self.assertEqual(result["prompt_tokens"], 730)
+        self.assertEqual(result["cached_prompt_tokens"], 550)
+        self.assertEqual(result["completion_tokens"], 21)
+
     def setUp(self):
         # Offline tests must also work in shallow clones and source archives.
         fixtures = {"changes_command.py": b"def command_explain():\n    run(check=False)\n"

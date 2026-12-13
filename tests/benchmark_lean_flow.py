@@ -276,8 +276,10 @@ def delivery(root: Path, shared: Path, model: str, split: bool) -> dict:
     passed &= all(not (project / f).is_symlink() and (project / f).read_text() == pair[1]
                   for f, pair in SOURCE.items())
     git(project, "diff", "--check", "HEAD", "--", ".")
+    # Each writer and the integration session has its own first request.
     totals = {field: sum(row[field] for row, _ in results) for field in (
-        "turns", "prompt_tokens", "cached_prompt_tokens", "completion_tokens", "cost_usd")}
+        "turns", "prompt_tokens", "cached_prompt_tokens", "initial_prompt_tokens",
+        "initial_cached_prompt_tokens", "completion_tokens", "cost_usd")}
     return dict(totals, task_id="parallel", model=model, passed=passed,
                 tools=[tool for row, _ in results for tool in row["tools"]],
                 elapsed_seconds=round(time.monotonic() - start, 3))

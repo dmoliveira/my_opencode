@@ -40,6 +40,14 @@ time or tool calls even when other tasks compensate. Drop `--compact` to
 find the affected IDs in the saved results. Inspect timing and cache
 variance before drawing conclusions.
 
+Both V2 benchmarks record the first request's prompt and cache-read
+counts within the totals. The updated shared evaluator reports
+`comparison.prompt_delta_by_phase`: `initial` covers the first request
+of each session, `followup` the rest. For parallel work, each writer
+and the parent contribute one initial request. The detailed report shows
+`tasks.<id>.delta.prompt_by_phase`. Earlier runs without these fields
+still compare normally; don't mix instrumented and older rows in one file.
+
 ### Local evidence (OpenCode 2.5.1, macOS, 2026-12-13)
 
 One alternating run on `openai/gpt-6.3-astra#low`, with `review`, `checks`,
