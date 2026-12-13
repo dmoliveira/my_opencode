@@ -82,6 +82,28 @@ The four-page run showed changed lines for all 160 eligible files in
 A disposable OpenCode 2.5.1 service with a local test provider also confirmed
 `/review staged page 2` returned only file 41 from a 41-file fixture.
 
+### Local navigation
+
+Five alternating CLI runs per version on the same checkout, comparing the
+scripts from `1d76482c` with scoped Git listings, shared symbol patterns
+and the revised Python traversal. Times are median wall time, including
+Python startup, with `python3.12 -B scripts/code_context.py` on macOS.
+
+| Arguments | Before | After |
+| --- | ---: | ---: |
+| `symbol changed_files` | 142.6 ms | 102.8 ms |
+| `impact scripts/check_changed.py` | 100.0 ms | 58.3 ms |
+| `outline scripts/selftest.py` | 170.4 ms | 120.5 ms |
+| `symbol main` | 1,359.6 ms | 741.1 ms |
+
+In a two-package fixture, `impact product/engine.py` found the same two
+real importers and removed three false positives: a parameter called
+`engine` and two imports of `unrelated.engine`. The outline kept 25 of
+34 signatures in view; adding return types grew it from 1,827 to 2,120
+bytes. These are local CLI times, not model latencies.
+
+### Command output size
+
 In separate disposable fixtures with 400 repeated lines and a final marker
 in a second file, raw Git diff / search output was 5,422 / 9,517 bytes.
 RTK 1.3.0 returned 1,607 / 682 and the shared views returned 152 / 113

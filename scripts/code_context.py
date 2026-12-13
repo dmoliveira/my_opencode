@@ -5,119 +5,225 @@ from __future__ import annotations
 import argparse
 import ast
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from lean_review import GENERATED, SENSITIVE, names
-from lsp_command import _symbol_patterns
+from symbol_patterns import JS_SUFFIXES, symbol_patterns
 
 FILE_LIMIT = 1024 * 1024
 SCAN_LIMIT = 16 * FILE_LIMIT
-FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 
-def source(path: Path) -> str:
+class Hit(NamedTuple):
+    line: int
+    label: str
+    definition: bool = False
+
+
+def source(path: Path) -> bytes:
     metadata = path.lstat()
-    if (path.is_absolute() or ".." in path.parts or path.resolve() != Path.cwd() / path
-            or not path.is_file() or metadata.st_nlink != 1 or metadata.st_size > FILE_LIMIT):
+    if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1 or metadata.st_size > FILE_LIMIT
+            or path.is_absolute() or ".." in path.parts or path.resolve() != Path.cwd() / path):
         raise ValueError("unsupported file")
     with path.open("rb") as stream:
-        data = stream.read(FILE_LIMIT + 1)
-    if len(data) > FILE_LIMIT or b"\0" in data:
-        raise ValueError("unsupported file")
-    return data.decode("utf-8")
+        return stream.read(FILE_LIMIT + 1)
 
 
-def definitions(path: Path, text: str, tree: ast.Module | None):
-    if tree is not None:
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ClassDef):
-                yield node.name, node.lineno, "class " + node.name
-            elif isinstance(node, FUNCTIONS):
-                prefix = "async " if isinstance(node, ast.AsyncFunctionDef) else ""
-                yield node.name, node.lineno, f"{prefix}def {node.name}({ast.unparse(node.args)})"
-        return
-    patterns = _symbol_patterns(path.suffix)
+def signature(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> Hit:
+    if isinstance(node, ast.ClassDef):
+        return Hit(node.lineno, "class " + node.name, True)
+    prefix = "async " if isinstance(node, ast.AsyncFunctionDef) else ""
+    result = f" -> {ast.unparse(node.returns)}" if node.returns else ""
+    return Hit(node.lineno, f"{prefix}def {node.name}({ast.unparse(node.args)}){result}", True)
+
+
+def statements(tree: ast.Module):
+    # Outlines and imports don't need to visit expression trees.
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(child for child in ast.iter_child_nodes(node)
+                     if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)))
+
+
+def imports_target(node: ast.Import | ast.ImportFrom, path: Path, target: Path) -> bool:
+    """Match package suffixes for absolute imports and resolve explicit relative imports."""
+    expected = target.parent if target.name == "__init__.py" else target.with_suffix("")
+    if isinstance(node, ast.ImportFrom):
+        prefix = tuple(node.module.split(".")) if node.module else ()
+        modules = [prefix, *(prefix + (alias.name,) for alias in node.names)]
+        if node.level:
+            return node.level <= len(path.parents) and any(
+                path.parents[node.level - 1].joinpath(*parts) == expected for parts in modules
+            )
+    else:
+        modules = [tuple(alias.name.split(".")) for alias in node.names]
+    return any(parts and expected.parts[-len(parts):] == parts for parts in modules)
+
+
+def python_symbols(scope: ast.AST, key: str, inherited: frozenset[str] = frozenset()):
+    """Walk once per scope. Resolve import aliases locally, never across sibling functions."""
+    nested, reads = [], []
+    aliases, bound = set(), set()
+    stack = list(ast.iter_child_nodes(scope))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Load):
+                reads.append(node)
+            else:
+                bound.add(node.id)
+            continue
+        if isinstance(node, ast.Constant):
+            continue
+        if isinstance(node, DEFINITIONS):
+            if node.name == key:
+                yield signature(node)
+            bound.add(node.name)
+            nested.append(node)
+            continue
+        if isinstance(node, ast.Lambda):
+            nested.append(node)
+            continue
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == key:
+                yield Hit(node.lineno, "import")
+            for alias in node.names:
+                bound.add(alias.asname or alias.name.split(".")[0])
+                if alias.name.split(".")[-1] == key:
+                    yield Hit(alias.lineno, "import")
+                    if alias.asname:
+                        aliases.add(alias.asname)
+            continue
+        if isinstance(node, ast.arg):
+            bound.add(node.arg)
+        elif isinstance(node, ast.Attribute) and node.attr == key and isinstance(node.ctx, ast.Load):
+            yield Hit(node.lineno, "ref")
+        elif isinstance(scope, (ast.Module, ast.ClassDef)) and isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(t, ast.Name) and t.id == key for t in targets):
+                yield Hit(node.lineno, f"binding {key}", True)
+        stack.extend(ast.iter_child_nodes(node))
+    visible = (inherited - bound) | aliases
+    for node in reads:
+        if node.id == key or node.id in visible:
+            yield Hit(node.lineno, "ref")
+    for child in nested:
+        # Methods don't close over a class's local names.
+        yield from python_symbols(child, key, inherited if isinstance(scope, ast.ClassDef) else visible)
+
+
+def text_hits(path: Path, text: str, mode: str, key: str, word: re.Pattern[str]):
+    patterns = symbol_patterns(path.suffix)
     for number, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith(("//", "/*")):
+            continue
+        if mode != "outline" and (key not in line or not word.search(line)):
+            continue
+        if mode == "impact":
+            yield Hit(number, "text")
+            return
         for pattern in patterns:
-            if match := pattern.search(line):
-                yield match[1], number, line.split("{", 1)[0].strip()
+            if (match := pattern.search(line)) and (mode == "outline" or match[1] == key):
+                yield Hit(number, line.split("{", 1)[0].strip(), True)
                 break
+        else:
+            if mode == "symbol":
+                yield Hit(number, "text")
 
 
-def references(text: str, tree: ast.Module | None, name: str):
-    if tree is None:
-        pattern = re.compile(rf"\b{re.escape(name)}\b")
-        for i, line in enumerate(text.splitlines(), 1):
-            if pattern.search(line):
-                yield i, "text"
-        return
-    aliases = {name}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == name:
-            yield node.lineno, "import"
-        if isinstance(node, ast.alias) and node.name.split(".")[-1] == name:
-            yield node.lineno, "import"
-            if node.asname:
-                aliases.add(node.asname)
-    for node in ast.walk(tree):
-        if ((isinstance(node, ast.Name) and node.id in aliases and isinstance(node.ctx, ast.Load))
-                or (isinstance(node, ast.Attribute) and node.attr == name)):
-            yield node.lineno, "ref"
-
-
-def scan(mode: str, query: str, scope: Path) -> tuple[list[str], int, bool]:
+def sources(mode: str, target: Path | None, scope: Path) -> list[Path]:
     # Stay inside the caller's Git subtree and ignore worktree-external inputs.
     if scope.is_absolute() or ".." in scope.parts:
         raise ValueError("expected a relative scope")
-    candidates = sorted({Path(p) for p in names("ls-files", "-z", "--cached", "--others",
-                                                "--exclude-standard", "--", ".")
-                         if not SENSITIVE.search(p) and not GENERATED.search(p)
-                         and "node_modules" not in Path(p).parts and _symbol_patterns(Path(p).suffix)})
-    target = Path(query) if mode != "symbol" else None
+    if target and (target.is_absolute() or ".." in target.parts):
+        raise ValueError("expected a relative source path")
+    # Restrict Git itself so a small lookup also works in a very large checkout.
+    specs = [str(target)] if target else []
+    if mode != "outline":
+        specs.append(str(scope))
+    candidates = set()
+    for name in names("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *specs):
+        path = Path(name)
+        if target and path.suffix != target.suffix and not (path.suffix in JS_SUFFIXES and target.suffix in JS_SUFFIXES):
+            continue
+        if (symbol_patterns(path.suffix) and "node_modules" not in path.parts
+                and not SENSITIVE.search(name) and not GENERATED.search(name)):
+            candidates.add(path)
     if target is not None and target not in candidates:
         raise ValueError("expected an eligible Git source path relative to the working directory")
+    paths = [target] if target else []
+    if mode != "outline":
+        paths.extend(p for p in sorted(candidates) if p != target and p.is_relative_to(scope))
+    return paths
+
+
+def file_hits(path: Path, text: str, mode: str, target: Path | None, key: str, word: re.Pattern[str]):
+    tree = ast.parse(text) if path.suffix == ".py" else None
+    if path == target and mode == "impact":
+        return [Hit(1, "source", True)]
+    if tree is None:
+        return text_hits(path, text, mode, key, word)
+    if mode == "outline":
+        return sorted(signature(node) for node in statements(tree) if isinstance(node, DEFINITIONS))
+    if mode == "symbol":
+        return sorted(set(python_symbols(tree, key)))
+    line = min((node.lineno for node in statements(tree)
+                if isinstance(node, (ast.Import, ast.ImportFrom)) and imports_target(node, path, target)),
+               default=None)
+    return [Hit(line, "import")] if line else []
+
+
+def scan(mode: str, query: str, scope: Path, limit: int) -> tuple[list[str], int, int, bool]:
+    target = Path(query) if mode != "symbol" else None
     if target is None and not query.isidentifier():
         raise ValueError("expected an identifier")
     key = target.stem if target else query
-    hits = []
-    skipped = scanned = 0
+    if target and target.name == "__init__.py" and target.parent.name:
+        key = target.parent.name
+    word = re.compile(rf"\b{re.escape(key)}\b")
+    groups = ([], [], [])  # definitions, tests, other references
+    total = skipped = scanned = 0
     capped = False
-    paths = [target] if target else []
-    if mode != "outline":
-        paths.extend(p for p in candidates if p != target and p.is_relative_to(scope))
-    for index, path in enumerate(paths):
+    for index, path in enumerate(sources(mode, target, scope)):
         if index >= 1200 or scanned >= SCAN_LIMIT:
             capped = True
             break
         try:
-            text = source(path)
-            scanned += len(text.encode())
+            data = source(path)
+            scanned += len(data)
+            if len(data) > FILE_LIMIT or b"\0" in data:
+                raise ValueError("unsupported file")
+            text = data.decode("utf-8")
             nearby = mode == "impact" and path.stem in (f"test_{key}", f"{key}_test", f"{key}.test", f"{key}.spec")
-            if path != target and key not in text and not nearby:
+            if path != target and not nearby and (key not in text or not word.search(text)):
                 continue
-            tree = ast.parse(text) if path.suffix == ".py" else None
-            if path == target and mode == "impact":
-                hits.append((0, path, 1, "source"))
-                continue
-            if mode != "impact":
-                for name, line, signature in definitions(path, text, tree):
-                    if mode == "outline" or name == key:
-                        hits.append((0, path, line, signature))
-            if mode != "outline":
-                test = nearby or "tests" in path.parts or path.name.startswith("test_")
-                refs = sorted(set(references(text, tree, key)))
-                if nearby and not refs:
-                    hits.append((1, path, 1, "test candidate"))
-                for line, kind in (refs[:1] if mode == "impact" else refs):
-                    hits.append((1 if test else 2, path, line, f"{'test ' if test else ''}{kind} {key}"))
+            test = (nearby or "tests" in path.parts or "test" in path.parts or path.name.startswith("test_")
+                    or path.stem.endswith(("_test", ".test", ".spec")))
+            found = False
+            for hit in file_hits(path, text, mode, target, key, word):
+                found = True
+                group = groups[0 if hit.definition else 1 if test else 2]
+                if len(group) < limit:
+                    label = hit.label if hit.definition else f"{'test ' if test else ''}{hit.label} {key}"
+                    group.append(f"{ascii(str(path))[1:-1]}:{hit.line} {label[:180]}")
+                total += 1
+            if nearby and not found:
+                if len(groups[1]) < limit:
+                    groups[1].append(f"{ascii(str(path))[1:-1]}:1 test candidate")
+                total += 1
         except (OSError, ValueError, SyntaxError, RecursionError):
             if path == target:
                 raise ValueError("target unavailable, oversized or invalid") from None
             skipped += 1
-    rows = [f"{ascii(str(path))[1:-1]}:{line} {label[:180]}" for _, path, line, label in sorted(hits)]
-    return rows, skipped, capped
+    rows = [row for group in groups for row in group]
+    return rows[:limit], total, skipped, capped
 
 
 def main() -> int:
@@ -131,13 +237,13 @@ def main() -> int:
     if not 128 <= args.max_bytes <= 12000 or not 1 <= args.limit <= 200:
         parser.error("use 128–12000 bytes and 1–200 results")
     try:
-        rows, skipped, capped = scan(args.mode, args.query, args.scope)
+        rows, total, skipped, capped = scan(args.mode, args.query, args.scope, args.limit)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(str(exc) if isinstance(exc, ValueError) else "Git source scan unavailable", file=sys.stderr)
         return 1
     output = bytearray()
     shown = 0
-    for row in rows[:args.limit]:
+    for row in rows:
         available = args.max_bytes - len(output) - 80
         if available < 16:
             break
@@ -148,7 +254,7 @@ def main() -> int:
             raw = raw[:available - 4].decode(errors="ignore").encode() + b"..."
         output.extend(raw + b"\n")
         shown += 1
-    output.extend(f"{shown}/{len(rows)} results; {skipped} skipped{'; scan capped' if capped else ''}\n".encode())
+    output.extend(f"{shown}/{total} results; {skipped} skipped{'; scan capped' if capped else ''}\n".encode())
     sys.stdout.buffer.write(output)
     return 0
 

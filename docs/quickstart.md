@@ -144,10 +144,13 @@ python3 scripts/code_context.py impact scripts/check_changed.py --scope tests
 python3 scripts/code_context.py symbol changed_files --limit 6 --max-bytes 1200
 ```
 
-Python uses the AST for signatures, imports and possible references, including
-import aliases. JS/TS, Rust and Go use the LSP helper's pattern fallback.
-Impact searches for module names and conventional test paths, not a complete
-dependency graph. Verify hits and use the language server for precise types.
+Python uses the AST for signatures, module and class bindings, imports and
+possible references. Import aliases follow nested functions and respect
+local parameter shadowing. `impact` matches explicit imports, including
+relative Python imports, and conventional test paths. It can miss dynamic
+loading and runtime name changes. JS/TS, Rust and Go use the LSP helper's
+patterns; `text` is a possible match. Impact stays within the language
+family. Verify hits and use the language server for precise types.
 Results include eligible tracked and non-ignored new files under the cwd.
 Generated paths, common credential names and linked files are excluded.
 Scans stop after 1,200 files or approximately 16 MiB, skip sources over
