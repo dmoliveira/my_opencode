@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find definitions, references and test candidates without an index or server."""
+"""Find definitions, references, Python callers and test candidates without an index or server."""
 from __future__ import annotations
 
 import argparse
@@ -17,6 +17,11 @@ from symbol_patterns import JS_SUFFIXES, symbol_patterns
 FILE_LIMIT = 1024 * 1024
 SCAN_LIMIT = 16 * FILE_LIMIT
 DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+SCOPES = frozenset((*DEFINITIONS, ast.Lambda, *COMPREHENSIONS))
+BINDINGS = SCOPES | {ast.Name, ast.Import, ast.ImportFrom}
+SYMBOL_NODES = BINDINGS | {ast.Attribute, ast.Assign, ast.AnnAssign}
+CALL_NODES = BINDINGS | {ast.Call}
 
 
 class Hit(NamedTuple):
@@ -69,56 +74,106 @@ def imports_target(node: ast.Import | ast.ImportFrom, path: Path, target: Path) 
     return any(parts and expected.parts[-len(parts):] == parts for parts in modules)
 
 
-def python_symbols(scope: ast.AST, key: str, inherited: frozenset[str] = frozenset()):
-    """Walk once per scope. Resolve import aliases locally, never across sibling functions."""
-    nested, reads = [], []
-    aliases, bound = set(), set()
-    stack = list(ast.iter_child_nodes(scope))
+def scope_nodes(scope: ast.AST, selected: frozenset[type]):
+    """Keep defaults, decorators and the outermost iterable in the parent scope."""
+    if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        stack = [scope.body] if isinstance(scope, ast.Lambda) else list(scope.body)
+        yield from (arg for arg in ast.iter_child_nodes(scope.args) if isinstance(arg, ast.arg))
+    elif isinstance(scope, COMPREHENSIONS):
+        first, *rest = scope.generators
+        stack = [first.target, *first.ifs, *rest]
+        stack.extend([scope.key, scope.value] if isinstance(scope, ast.DictComp) else [scope.elt])
+    else:
+        stack = list(scope.body)
     while stack:
         node = stack.pop()
-        if isinstance(node, ast.Name):
-            if isinstance(node.ctx, ast.Load):
-                reads.append(node)
-            else:
-                bound.add(node.id)
+        # ast.parse returns concrete types. Skip leaf nodes and avoid dispatching
+        # every expression to a consumer that only needs names or call sites.
+        kind = type(node)
+        if kind in selected:
+            yield node
+        if not kind._fields or kind in (ast.Constant, ast.Name, ast.Import, ast.ImportFrom):
             continue
-        if isinstance(node, ast.Constant):
+        if kind not in SCOPES:
+            stack.extend(ast.iter_child_nodes(node))
             continue
         if isinstance(node, DEFINITIONS):
-            if node.name == key:
+            stack.extend(node.decorator_list)
+            stack.extend(getattr(node, "type_params", ()))
+        if isinstance(node, ast.ClassDef):
+            stack.extend(node.bases)
+            stack.extend(node.keywords)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            for arg in ast.iter_child_nodes(node.args):
+                if not isinstance(arg, ast.arg):
+                    stack.append(arg)
+                elif arg.annotation:
+                    stack.append(arg.annotation)
+            if not isinstance(node, ast.Lambda) and node.returns:
+                stack.append(node.returns)
+        else:
+            stack.append(node.generators[0].iter)
+
+
+def python_symbols(scope: ast.AST, key: str, inherited: frozenset[str] = frozenset(),
+                   *, owner: str = "", calls: list[int] | None = None):
+    """Resolve import aliases locally, never across sibling functions."""
+    nested, reads = [], []
+    aliases, bound = set(), set()
+    for node in scope_nodes(scope, SYMBOL_NODES if calls is None else CALL_NODES):
+        if isinstance(node, ast.Name):
+            if not isinstance(node.ctx, ast.Load):
+                bound.add(node.id)
+            elif calls is None:
+                reads.append(node)
+        elif isinstance(node, DEFINITIONS):
+            if calls is None and node.name == key:
                 yield signature(node)
             bound.add(node.name)
             nested.append(node)
-            continue
-        if isinstance(node, ast.Lambda):
+        elif type(node) in SCOPES:
             nested.append(node)
-            continue
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == key:
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            if calls is None and isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == key:
                 yield Hit(node.lineno, "import")
             for alias in node.names:
                 bound.add(alias.asname or alias.name.split(".")[0])
                 if alias.name.split(".")[-1] == key:
-                    yield Hit(alias.lineno, "import")
+                    if calls is None:
+                        yield Hit(alias.lineno, "import")
                     if alias.asname:
                         aliases.add(alias.asname)
-            continue
-        if isinstance(node, ast.arg):
+        elif isinstance(node, ast.arg):
             bound.add(node.arg)
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                reads.append(node.func)
+            elif isinstance(node.func, ast.Attribute) and node.func.attr == key:
+                calls.append(node.lineno)
         elif isinstance(node, ast.Attribute) and node.attr == key and isinstance(node.ctx, ast.Load):
             yield Hit(node.lineno, "ref")
         elif isinstance(scope, (ast.Module, ast.ClassDef)) and isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             if any(isinstance(t, ast.Name) and t.id == key for t in targets):
                 yield Hit(node.lineno, f"binding {key}", True)
-        stack.extend(ast.iter_child_nodes(node))
     visible = (inherited - bound) | aliases
     for node in reads:
         if node.id == key or node.id in visible:
-            yield Hit(node.lineno, "ref")
+            if calls is None:
+                yield Hit(node.lineno, "ref")
+            else:
+                calls.append(node.lineno)
+    # Methods don't close over a class's local names. Anonymous scopes have
+    # their own bindings, but their calls belong to the nearest named owner.
+    outer = inherited if isinstance(scope, ast.ClassDef) else visible
     for child in nested:
-        # Methods don't close over a class's local names.
-        yield from python_symbols(child, key, inherited if isinstance(scope, ast.ClassDef) else visible)
+        if calls is not None and isinstance(child, DEFINITIONS):
+            name = f"{owner}.{child.name}" if owner else child.name
+            yield from python_symbols(child, key, outer, owner=name, calls=[])
+        else:
+            yield from python_symbols(child, key, outer, owner=owner, calls=calls)
+    if calls and isinstance(scope, (ast.Module, *DEFINITIONS)):
+        yield Hit(min(calls), f"{owner or '<module>'} -> {key} x{len(calls)}")
 
 
 def text_hits(path: Path, text: str, mode: str, key: str, word: re.Pattern[str]):
@@ -285,6 +340,8 @@ def file_hits(path: Path, text: str, mode: str, target: Path | None, key: str, w
         return sorted(signature(node) for node, _ in statements(tree) if isinstance(node, DEFINITIONS))
     if mode == "symbol":
         return sorted(set(python_symbols(tree, key)))
+    if mode == "callers":
+        return sorted(python_symbols(tree, key, calls=[]))
     line = min((node.lineno for node, _ in statements(tree)
                 if isinstance(node, (ast.Import, ast.ImportFrom)) and imports_target(node, path, target)),
                default=None)
@@ -292,7 +349,7 @@ def file_hits(path: Path, text: str, mode: str, target: Path | None, key: str, w
 
 
 def scan(mode: str, query: str, scope: Path, limit: int) -> tuple[list[str], int, int, bool]:
-    target = Path(query) if mode != "symbol" else None
+    target = Path(query) if mode not in ("symbol", "callers") else None
     if target is None and not query.isidentifier():
         raise ValueError("expected an identifier")
     key = target.stem if target else query
@@ -303,6 +360,8 @@ def scan(mode: str, query: str, scope: Path, limit: int) -> tuple[list[str], int
     total = skipped = scanned = 0
     capped = False
     paths = sources([target] if target else [], scope if mode != "outline" else None)
+    if mode == "callers":
+        paths = [p for p in paths if p.suffix == ".py"]
     for index, path in enumerate(paths):
         if index >= 1200 or scanned >= SCAN_LIMIT:
             capped = True
@@ -323,8 +382,10 @@ def scan(mode: str, query: str, scope: Path, limit: int) -> tuple[list[str], int
                 found = True
                 group = groups[0 if hit.definition else 1 if test else 2]
                 if len(group) < limit:
-                    label = hit.label if hit.definition else f"{'test ' if test else ''}{hit.label} {key}"
-                    group.append(f"{ascii(str(path))[1:-1]}:{hit.line} {label[:180]}")
+                    label = hit.label
+                    if not hit.definition and mode != "callers":
+                        label = f"{'test ' if test else ''}{label} {key}"
+                    group.append(f"{ascii(str(path))[1:-1]}:{hit.line} {label if mode == 'callers' else label[:180]}")
                 total += 1
             if nearby and not found:
                 if len(groups[1]) < limit:
@@ -340,8 +401,8 @@ def scan(mode: str, query: str, scope: Path, limit: int) -> tuple[list[str], int
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("outline", "symbol", "impact", "show"))
-    parser.add_argument("query", help="relative source file, or identifier for symbol")
+    parser.add_argument("mode", choices=("outline", "symbol", "callers", "impact", "show"))
+    parser.add_argument("query", help="relative source file, or identifier for symbol/callers")
     parser.add_argument("definition", nargs="*", help="show: 1–8 Python names, optionally qualified")
     parser.add_argument("--also", action="append", nargs=2, metavar=("PATH", "NAME"), default=[],
                         help="show: add a definition from another Python file (repeatable)")

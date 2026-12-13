@@ -242,6 +242,7 @@ make code-context MODE=symbol QUERY=changed_files
 python3 scripts/code_context.py outline scripts/lean_review.py
 python3 scripts/code_context.py impact scripts/check_changed.py --scope tests
 python3 scripts/code_context.py symbol changed_files --limit 6 --max-bytes 1200
+python3 scripts/code_context.py callers changed_files --scope tests
 python3 scripts/code_context.py show scripts/check_changed.py changed_files --max-bytes 4096
 python3 scripts/code_context.py show tests/test_code_context.py CodeContextTest.run_cli
 python3 scripts/code_context.py show scripts/selftest.py run_script run_script_layered run_oc_json
@@ -263,6 +264,15 @@ The helper lists eligible paths once, parses each file once and returns
 results in request order, collapsing duplicate definitions. If any name
 is ambiguous or unavailable, the whole batch fails before printing source.
 Use `--line` with a single name to resolve or continue just that result.
+
+Use `callers NAME` to find Python functions and tests that call a name.
+Each row gives the first call line, qualified owner and number of static
+call sites, including repeated calls on one line. Pass a named owner to
+`show` to inspect its body. Calls in lambdas and comprehensions count
+toward the enclosing owner; defaults and decorators count toward the
+defining scope. `<module>` means top-level code. This is a name search:
+`obj.NAME()` can match unrelated methods, and calls via dynamically
+assigned names can be missed. Use `symbol` for non-call references.
 
 Python uses the AST for signatures, module and class bindings, imports and
 possible references. Import aliases follow nested functions and respect

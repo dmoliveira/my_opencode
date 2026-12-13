@@ -52,6 +52,56 @@ class CodeContextTest(unittest.TestCase):
         rows = self.run_cli("symbol", "parse_item", "--scope", "calls.py").splitlines()
         self.assertEqual([line.split()[0] for line in rows[:-1]], ["calls.py:2", "calls.py:3", "calls.py:8"])
 
+    def test_callers_group_direct_calls_by_owner_and_keep_the_first_line(self):
+        (self.root / "client.py").write_text(
+            "from parser import parse_item as parse\n"
+            "parse(0)\n"
+            "alias = parse_item\n"
+            "class Worker:\n"
+            "    async def run(self):\n"
+            "        results = (parse(1), parse(2))\n"
+            "        def nested(): return self.parse_item(3)\n"
+            "        return [parse(x) for x in results], nested\n"
+            "def other(parse): return parse(4)\n"
+            "def reassigned():\n"
+            "    parse = str\n"
+            "    return parse(5)\n"
+        )
+        (self.root / "secrets.py").write_text("parse_item(0)\n")
+        (self.root / "bad.py").write_text("parse_item(\n")
+        self.assertEqual(self.run_cli("callers", "parse_item").splitlines(), [
+            "test_parser.py:2 <module> -> parse_item x1",
+            "client.py:2 <module> -> parse_item x1",
+            "client.py:6 Worker.run -> parse_item x3",
+            "client.py:7 Worker.run.nested -> parse_item x1",
+            "4/4 results; 1 skipped",
+        ])
+        self.assertIn("1/3 results; 0 skipped", self.run_cli(
+            "callers", "parse_item", "--scope", "client.py", "--limit", "1"
+        ))
+
+    def test_callers_keep_defaults_and_anonymous_bindings_in_the_right_scope(self):
+        (self.root / "bindings.py").write_text(
+            "from parser import parse_item as p\n"
+            "@p()\n"
+            "def build(p=p()): return p()\n"
+            "def consume():\n"
+            "    a = [p() for p in p()]\n"
+            "    b = lambda p: p()\n"
+            "    return p(), (lambda: p()), (lambda: p())\n"
+            "class Handler:\n"
+            "    p = str\n"
+            "    def run(self): return p()\n"
+        )
+        self.assertEqual(self.run_cli("callers", "parse_item", "--scope", "bindings.py").splitlines(), [
+            "bindings.py:2 <module> -> parse_item x2",
+            "bindings.py:5 consume -> parse_item x4",
+            "bindings.py:10 Handler.run -> parse_item x1",
+            "3/3 results; 0 skipped",
+        ])
+        rows = self.run_cli("symbol", "parse_item", "--scope", "bindings.py").splitlines()
+        self.assertEqual([int(line.split()[0].split(":")[1]) for line in rows[:-1]], [1, 2, 3, 5, 7, 10])
+
     def test_impact_disambiguates_relative_imports_and_same_named_modules(self):
         for name in ("pkg", "other"):
             folder = self.root / name
