@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import os
-from pathlib import Path
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,14 +23,15 @@ class Changes(NamedTuple):
     whitespace_checks: list[list[str]]
 
 
-def changed_files(base: str | None) -> Changes:
-    def git(*args: str) -> bytes:
-        return subprocess.check_output(
-            ["git", "--no-pager", "--no-optional-locks", *args], cwd=ROOT, timeout=15,
-            stdin=subprocess.DEVNULL,
-            env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
-        )
+def git(*args: str) -> bytes:
+    return subprocess.check_output(
+        ["git", "--no-pager", "--no-optional-locks", *args], cwd=ROOT, timeout=15,
+        stdin=subprocess.DEVNULL,
+        env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
+    )
 
+
+def changed_files(base: str | None) -> Changes:
     # Porcelain v2 includes the current commit in the same snapshot as the
     # index and worktree. Do not walk upstream history for ahead/behind counts.
     status = git("status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z",
@@ -44,10 +46,11 @@ def changed_files(base: str | None) -> Changes:
             continue
         elif row.startswith(b"? "):
             paths.add(os.fsdecode(row[2:]))
-        elif row.startswith((b"1 ", b"u ")):
-            # Ordinary and unmerged records have different fixed prefixes.
-            # Split only those fields: the path can start with spaces.
-            fields = 8 if row.startswith(b"1 ") else 10
+        elif row.startswith(b"u "):
+            raise ValueError("Resolve and stage unmerged paths before validation.")
+        elif row.startswith(b"1 "):
+            # Split only the fixed fields: the path can start with spaces.
+            fields = 8
             parts = row.split(b" ", fields)
             if len(parts) != fields + 1 or len(parts[1]) != 2:
                 raise ValueError("Malformed Git status record")
@@ -88,6 +91,41 @@ def changed_files(base: str | None) -> Changes:
     return Changes(ancestor, paths, checks)
 
 
+def importing_tests(sources: set[str]) -> set[str] | None:
+    """Add direct test consumers without importing test code. None requests full validation."""
+    from code_context import imports_target
+
+    targets = {Path(p).stem.encode(): Path(p) for p in sources}
+    found = set()
+    remaining = 8 * 1024 * 1024
+    root = ROOT.resolve()
+    try:
+        paths = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "tests")
+        for raw in paths.split(b"\0"):
+            relative = Path(os.fsdecode(raw))
+            if not relative.match("test_*.py"):
+                continue
+            path = root / relative
+            if not path.is_file() or path.resolve() != path or path.stat().st_size > remaining:
+                return None
+            with path.open("rb") as stream:
+                data = stream.read(min(remaining, 1024 * 1024) + 1)
+            remaining -= len(data)
+            if remaining < 0 or len(data) > 1024 * 1024:
+                return None
+            possible = [target for name, target in targets.items() if name in data]
+            if possible and any(
+                imports_target(node, relative, target)
+                for node in ast.walk(ast.parse(data))
+                if isinstance(node, (ast.Import, ast.ImportFrom))
+                for target in possible
+            ):
+                found.add(str(relative))
+    except (OSError, RuntimeError, SyntaxError, ValueError, subprocess.SubprocessError):
+        return None
+    return found
+
+
 def checks(paths: set[str]) -> list[list[str]]:
     full = False
     docs: set[str] = set()
@@ -117,6 +155,13 @@ def checks(paths: set[str]) -> list[list[str]]:
                 full = True
         else:
             full = True
+
+    if sources and not full:
+        consumers = importing_tests(sources)
+        if consumers is None:
+            full = True
+        else:
+            tests.update(consumers)
 
     plan: list[list[str]] = []
     # Fail fast on package errors and rebuild the gateway before Python smoke
@@ -149,6 +194,7 @@ def run(command: list[str]) -> int:
         try:
             status = subprocess.run(
                 command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                check=False,
                 env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
             ).returncode
             if not status:

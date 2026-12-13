@@ -88,6 +88,14 @@ The profile uses the built-in agents, one short instruction file and a
   A clipped failure prints a private temporary log path. Use it with
   `--from-log` below to see the diagnostics without repeating the check.
 
+For a targeted Python script, the checker runs the same-named test and
+non-ignored `tests/test_*.py` consumers with direct imports, including
+aliases and imports inside functions. It parses source without importing
+the tests. Unreadable, oversized or unparseable candidates broaden the
+plan to full validation (1 MiB per file, 8 MiB total). Dynamic and
+transitive imports can still require additional checks. Unmerged index
+entries stop validation until the resolution is staged.
+
 ### Filter large command results
 
 With the updated shared checkout, the portable runner supports opt-in

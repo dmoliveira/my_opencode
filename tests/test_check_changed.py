@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from contextlib import redirect_stdout
 import io
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +16,45 @@ import check_changed
 
 
 class ChangedChecksTest(unittest.TestCase):
+    def test_direct_test_consumers_catch_a_failure_the_named_test_misses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            subprocess.run(["git", "--no-pager", "init", "-q"], cwd=repo, check=True, timeout=8)
+            (repo / "scripts").mkdir()
+            (repo / "tests").mkdir()
+            (repo / "tests/__init__.py").touch()
+            shutil.copy(ROOT / "scripts/isolated_unittest.py", repo / "scripts")
+            (repo / "scripts/example.py").write_text("VALUE = 0\n")
+            (repo / "tests/test_example.py").write_text(
+                "import unittest\nfrom scripts import example\n"
+                "class Basic(unittest.TestCase):\n    def test_type(self): self.assertIsInstance(example.VALUE, int)\n"
+            )
+            (repo / "tests/test_client.py").write_text(
+                "import unittest\nfrom scripts import example as api\n"
+                "class Client(unittest.TestCase):\n    def test_contract(self): self.assertEqual(api.VALUE, 1)\n"
+            )
+            (repo / "tests/test_lazy.py").write_text("def func():\n    from scripts.example import VALUE\n")
+            (repo / "tests/test_noise.py").write_text("# import example\ns = 'from example import VALUE'\n")
+            (repo / ".gitignore").write_text("tests/test_ignored.py\n")
+            (repo / "tests/test_ignored.py").write_text("import example\n")
+            with patch.object(check_changed, "ROOT", repo):
+                plan = check_changed.checks({"scripts/example.py"})
+                test, = [cmd for cmd in plan if "scripts/isolated_unittest.py" in cmd]
+                self.assertEqual(test[2:], ["tests/test_client.py", "tests/test_example.py", "tests/test_lazy.py"])
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    self.assertEqual(check_changed.run([*test[:2], "tests/test_example.py"]), 0)
+                    self.assertNotEqual(check_changed.run(test), 0)
+                self.assertIn("test_contract", output.getvalue())
+                (repo / "tests/test_client.py").write_text("from example import (\n")
+                self.assertTrue(any(cmd[:2] == ["make", "validate"]
+                                    for cmd in check_changed.checks({"scripts/example.py"})))
+
+    def test_unmerged_index_cannot_pass_without_staging_the_resolution(self):
+        status = b"# branch.oid " + b"a" * 40 + b"\0u UU N... 100644 100644 100644 100644 a b c README.md\0"
+        with patch.object(check_changed, "git", return_value=status), self.assertRaisesRegex(ValueError, "unmerged"):
+            check_changed.changed_files("HEAD")
+
     def test_only_clipped_failures_keep_a_private_log(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(tempfile, "tempdir", directory):
             for status in (0, 3):

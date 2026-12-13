@@ -221,6 +221,17 @@ alternating trials after warm-up, including input hashing). All ten homes had
 identical input checksums before and after. This setup time is outside the
 per-request timings in the tables.
 
+## Local check selection
+
+Replaying one changed script at a time against 92 test files in the
+`35d6d0a5` checkout yielded 26 targeted plans. Adding direct importers
+increased script/test pairs from 26 to 44 across the same plans. Nine
+scripts gained coverage. Median in-process selection was 13.8 ms (max
+26.1 ms, Python 3.12 on macOS). A disposable regression fixture passed
+its same-named test but failed a client test importing the script under
+an alias. The expanded plan caught the failure. A real Git merge fixture
+also rejected an unmerged index after conflict markers had been removed.
+
 ## Model routing
 
 To change only the model, use `--candidate-model` instead of `--baseline`.
