@@ -52,6 +52,109 @@ class CodeContextTest(unittest.TestCase):
         rows = self.run_cli("symbol", "parse_item", "--scope", "calls.py").splitlines()
         self.assertEqual([line.split()[0] for line in rows[:-1]], ["calls.py:2", "calls.py:3", "calls.py:8"])
 
+    def test_callers_group_direct_calls_by_owner_and_keep_the_first_line(self):
+        (self.root / "client.py").write_text(
+            "from parser import parse_item as parse\n"
+            "parse(0)\n"
+            "alias = parse_item\n"
+            "class Worker:\n"
+            "    async def run(self):\n"
+            "        results = (parse(1), parse(2))\n"
+            "        def nested(): return self.parse_item(3)\n"
+            "        return [parse(x) for x in results], nested\n"
+            "def other(parse): return parse(4)\n"
+            "def reassigned():\n"
+            "    parse = str\n"
+            "    return parse(5)\n"
+        )
+        (self.root / "secrets.py").write_text("parse_item(0)\n")
+        (self.root / "bad.py").write_text("parse_item(\n")
+        self.assertEqual(self.run_cli("callers", "parse_item").splitlines(), [
+            "test_parser.py:2 <module> -> parse_item x1",
+            "client.py:2 <module> -> parse_item x1",
+            "client.py:6 Worker.run -> parse_item x3",
+            "client.py:7 Worker.run.nested -> parse_item x1",
+            "4/4 results; 1 skipped",
+        ])
+        self.assertIn("1/3 results; 0 skipped", self.run_cli(
+            "callers", "parse_item", "--scope", "client.py", "--limit", "1"
+        ))
+
+    def test_callers_keep_defaults_and_anonymous_bindings_in_the_right_scope(self):
+        (self.root / "bindings.py").write_text(
+            "from parser import parse_item as p\n"
+            "@p()\n"
+            "def build(p=p()): return p()\n"
+            "def consume():\n"
+            "    a = [p() for p in p()]\n"
+            "    b = lambda p: p()\n"
+            "    return p(), (lambda: p()), (lambda: p())\n"
+            "class Handler:\n"
+            "    p = str\n"
+            "    def run(self): return p()\n"
+        )
+        self.assertEqual(self.run_cli("callers", "parse_item", "--scope", "bindings.py").splitlines(), [
+            "bindings.py:2 <module> -> parse_item x2",
+            "bindings.py:5 consume -> parse_item x4",
+            "bindings.py:10 Handler.run -> parse_item x1",
+            "3/3 results; 0 skipped",
+        ])
+        rows = self.run_cli("symbol", "parse_item", "--scope", "bindings.py").splitlines()
+        self.assertEqual([int(line.split()[0].split(":")[1]) for line in rows[:-1]], [1, 2, 3, 5, 7, 10])
+
+    def test_batched_callers_keep_rare_names_and_separate_import_aliases(self):
+        (self.root / "a.py").write_text(
+            "from policy import allowed as check, wait_for as wait\n"
+            "def first(): return check(1), check(2)\n"
+            "def second(): return check(3), wait(4)\n"
+            "def third(wait): return check(5), wait(6)\n"
+        )
+        (self.root / "b.py").write_text("def last(): return client.flush()\n")
+        (self.root / "bad.py").write_text("allowed(wait_for(flush(\n")
+        keys = ("allowed", "flush", "wait_for")
+        rows = self.run_cli("callers", *keys, "allowed").splitlines()
+        self.assertEqual(rows[:3], [
+            "a.py:2 first -> allowed x2", "b.py:1 last -> flush x1", "a.py:3 second -> wait_for x1",
+        ])
+        self.assertEqual(rows[-1], "5/5 results; 1 skipped")
+        individual = [row for k in keys for row in self.run_cli("callers", k).splitlines()[:-1]]
+        self.assertCountEqual(rows[:-1], individual)
+        limited = self.run_cli("callers", *keys, "--limit", "3")
+        self.assertEqual(limited.splitlines(), [*rows[:3], "3/5 results; 1 skipped"])
+        self.assertLessEqual(len(self.run_cli("callers", *keys, "--max-bytes", "128").encode()), 128)
+        for invalid in [("allowed", "not.valid"), ("allowed",) * 9]:
+            self.assertEqual(self.run_cli("callers", *invalid, success=False), "")
+
+    def test_callers_keep_both_requested_spellings_of_an_alias(self):
+        (self.root / "aliases.py").write_text(
+            "try:\n    from fast import load as fetch\n"
+            "except ImportError:\n    from slow import read as fetch\n"
+            "def work(): return fetch()\n"
+        )
+        rows = self.run_cli("callers", "load", "read", "fetch", "--scope", "aliases.py").splitlines()
+        self.assertEqual(rows[:-1], [f"aliases.py:5 work -> {key} x1" for key in ("load", "read", "fetch")])
+
+    def test_together_intersects_before_limit_without_joining_distinct_scopes(self):
+        (self.root / "flows.py").write_text(
+            "from policy import release as undo\n"
+            "def process(): reserve()\n"
+            "def process(): undo()\n"
+            "def outer():\n"
+            "    reserve()\n"
+            "    def inner(): undo()\n"
+            "class Booking:\n"
+            "    def cancel(self):\n"
+            "        self.reserve()\n"
+            "        undo(); undo()\n"
+            "def retry(): reserve(); undo()\n"
+        )
+        args = ("callers", "release", "reserve", "--together")
+        self.assertEqual(self.run_cli(*args, "--limit", "1").splitlines(), [
+            "flows.py:9 Booking.cancel -> release x2, reserve x1", "1/2 results; 0 skipped",
+        ])
+        self.assertIn("0/0 results", self.run_cli("callers", "release", "reserve", "confirm", "--together"))
+        self.assertEqual(self.run_cli("callers", "reserve", "reserve", "--together", success=False), "")
+
     def test_impact_disambiguates_relative_imports_and_same_named_modules(self):
         for name in ("pkg", "other"):
             folder = self.root / name

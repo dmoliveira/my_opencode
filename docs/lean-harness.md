@@ -13,16 +13,21 @@ answers, code or commands.
 shared=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent)')
 make integration-check SHARED_TOOLS="$shared"
 python3 tests/benchmark_lean_flow.py --shared "$shared" --model 'openai/gpt-6.3-astra#low' \
-    --case review --case checks --case traceback --case outline --case definition --case related --case skills --case parallel > flow.json
+    --case review --case checks --case traceback --case outline --case definition --case related --case callers --case skills --case parallel > flow.json
 python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --compact --input flow.json
 ```
 
 Review compares a sequential staged preview with the new helper on two
 seeded boundary errors. Checks, outline and definition compare raw versus selected
 evidence. `traceback` compares a seven-failure unittest log with the fourth
-block replayed from that same log. Skills uses seven unrelated synthetic descriptions. These tasks
-measure model consumption of one evidence file; local preparation is
-outside the model timer. `related` compares three individual `show`
+block replayed from that same log. `callers` compares two reference lists
+and a file outline with a batch of caller lookups. Substitute `--case together`
+for `--case callers` to use `--together` on the same question. These are two
+presentations of one task, not independent accuracy samples. Skills uses seven
+unrelated synthetic descriptions. These tasks measure model consumption of
+one evidence file; local preparation is outside the model timer. The
+evidence and `related` pairs reuse the same project and home paths,
+rebuilding the private home for each arm. `related` compares three individual `show`
 commands with one batch, timing the actual tool calls and checking that
 both return identical source. Runs alternate which side goes first;
 `--candidate-first` reverses that order. `parallel` explicitly launches two restricted
@@ -162,6 +167,50 @@ a synthetic module with a similarly named method. Both answers passed
 using one read and two turns. The evidence file shrank from 6,018 to
 153 bytes. Total tokens were 4,893 → 2,600, uncached input 3,715 → 1,422
 and elapsed time 5.131 → 4.558 s. One pair cannot establish typical savings.
+
+### Python callers
+
+`symbol changed_files` included two unrelated variable reads alongside a
+definition and nine calls. `callers changed_files` identified the three
+enclosing functions and all nine call sites in 347 bytes. Counts are
+static, not runtime traces. On the `7516f8f7` checkout, 2,200 Python
+symbol/file lookups across 17 names matched the reference results from
+`ed0bd191`, and 1,705 caller rows matched individual searches.
+
+Seven alternating CLI trials after warm-up on macOS, including Python 3.12
+startup. Each group returned the same caller rows as sequential lookups
+using `f3ed3c5e`, with one shared footer. Times are medians.
+
+| Names | Rows | Separate → batch |
+| --- | ---: | ---: |
+| `changed_files`, `importing_tests` | 5 | 208.7 → 106.1 ms |
+| `recent_growth`, `usage_report`, `cache_diagnostics` | 7 | 236.8 → 93.9 ms |
+| `run_script`, `run_script_layered`, `run_oc_json` | 3 | 595.4 → 206.9 ms |
+
+The three-name batches read 294 Python files once instead of 882 file
+reads. For the context helpers, AST parses fell from six to two. The
+self-test helpers needed one parse instead of three.
+
+Two `--case callers` pairs on `openai/gpt-6.3-astra#low`, one in each
+order, asked for the three tests calling both stock operations and the
+counts for each. Both arms answered exactly in one read and two turns per
+trial. Evidence fell from 1,091 to 705 bytes and uncached input from
+3,524 to 3,226 tokens across both trials (8.5%). Initial prompts and cache
+reads matched within each pair. Times were 6.257 → 5.706 s and 5.329 →
+5.358 s. The second trial failed strict evaluation by 29 ms. The batch
+improves local lookup time; the model trials alone do not meet the
+threshold for changing defaults.
+
+With `--case together`, the candidate returned only the three owners with
+both operations. Evidence fell from 1,091 to 244 bytes. All four answers
+were exact, with one read and two turns per arm. The follow-up prompt was
+275 tokens smaller in each trial. The first candidate lost 1,152 cache
+reads and **failed strict evaluation** by 877 uncached tokens. In reverse
+order, cache reads matched and uncached input fell by 275. Across these
+two trials total tokens fell from 5,922 to 5,372, elapsed time from 10.397
+to 9.599 s, and uncached input **rose** from 3,524 to 4,126. Use the filter
+when the caller intersection is the question; prompt size alone does not
+predict cache reuse.
 
 ### Related definitions
 
