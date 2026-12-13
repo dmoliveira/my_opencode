@@ -14,7 +14,9 @@ discovers the project's `AGENTS.md` and shared `.agents/skills` normally.
   for `/review` (read-only), `/check`, `/handoff` and `/pickup`.
   In the terminal, use `/btw <question>` for a side question or `/fork`
   to branch from an earlier message.
-  `make lean-v2-config` prints native JSON. The V1 gateway cannot protect V2 sessions.
+  `make lean-v2-config` prints native JSON. For an existing setup,
+  [preview a workflow refresh](docs/quickstart.md#preview-a-workflow-refresh)
+  in a separate home. The V1 gateway cannot protect V2 sessions.
 - **OpenCode V1:** follow the [quickstart](docs/quickstart.md) for a managed
   installation or a linked checkout. The tracked gateway build supplies the
   tool, secret, dependency and worktree guards. The default hook set excludes

@@ -27,8 +27,9 @@ ln -s lean-v2.json "$HOME/.config/opencode/opencode.json"
 opencode debug agents --standalone
 ```
 
-For an existing installation, back up the original config and link targets
-first. Render to a fresh file and merge local settings before changing the
+For an existing standard installation, [preview the workflow update](#preview-a-workflow-refresh)
+first. Before applying any changes, back up the original config and link targets.
+For a manual merge, render to a fresh file and merge local settings before changing the
 active link. Do not redirect output through an existing `opencode.json`
 symlink: it may point into a separate checkout. Review the external-directory
 exception for `~/Codes/Projects/**`. OpenCode reloads config changes live;
@@ -172,6 +173,44 @@ variable task data in the user request, after stable instructions. Compare
 uncached input on matched tasks; a growing thread can have a higher hit
 rate and still use more input. Warming makes extra provider calls and
 remains opt-in.
+
+### Preview a workflow refresh
+
+Use the commit you originally installed as the base. The example below
+assumes `7f53c4b1`. Run the first command to see the update list. Add
+`--stage` to prepare a private candidate for inspection:
+
+```sh
+python3 -B scripts/lean_refresh.py --base 7f53c4b1
+python3 -B scripts/lean_refresh.py --base 7f53c4b1 --stage
+```
+
+This expects the standard `~/.config/opencode/opencode.json` symlink to
+the adjacent regular `lean-v2.json`, plus `lean-shell.md` and the installed
+`~/.local/bin/opencode-review`. Use a local commit with all four commands
+and both helper files. For redirected config, JSONC overlays or a different
+link layout, use the manual merge instructions above.
+
+The comparison reads the original workflow, installed files and this
+checkout. It updates changed command and reviewer fields, unmodified
+helper files and new skill denies in an intact permission prefix. Local
+exceptions stay last; provider settings, MCP choices, models and personal
+commands carry over. Overlapping edits block staging and name the components
+to merge. Exit codes: `0` ready, `1` conflicts, `2` unavailable.
+
+`--stage` prints a fresh temporary home containing the candidate profile,
+instruction file and executable. The directory can contain private settings.
+To test it, set `candidate` to the printed path and run from that directory
+so project overrides do not affect the result:
+
+```sh
+cd "$candidate"
+env -i HOME="$candidate" PATH="$PATH" opencode debug agents --standalone
+```
+
+Review the files locally before transferring any changes to the installed
+targets. Staging never swaps the active link. Remove the temporary home
+after inspection.
 
 ### On-demand code navigation
 

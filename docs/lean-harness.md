@@ -173,6 +173,26 @@ The ordinary clipped output missed it. Replaying the 21,287-byte private
 `check_changed.py` log with `--view checks --max-bytes 400` recovered
 both the error and the totals without rerunning the failed command.
 
+### Profile refresh
+
+`python3.12 -B scripts/lean_refresh.py --base 7f53c4b1` identified three
+changed commands, the reviewer, the permission prefix and the helper.
+The preview returned 82 bytes in 140.2 ms median over five runs. Staging
+this installation produced the same JSON values as `make lean-v2-config`.
+The installed files and active link were identical before and after.
+
+With OpenCode 2.5.1, standalone `debug agents` in isolated homes gave
+the following results against the same 15 registered skills. The staged
+review helper also returned the expected marker from a staged Git change.
+
+| Profile | Permitted descriptions | ADK skills visible | Description characters |
+| --- | ---: | ---: | ---: |
+| Original | 11 | 7 | 4,747 |
+| Staged | 4 | 0 | 786 |
+| Staged with project opt-in | 11 | 7 | 4,747 |
+
+These are character counts for the catalog, not billed prompt tokens.
+
 ### Prompt reuse
 
 In two separate matched `skills` trials (reversed order on the second),

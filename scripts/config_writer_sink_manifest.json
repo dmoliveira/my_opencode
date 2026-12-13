@@ -2431,6 +2431,51 @@
   },
   {
     "language": "python",
+    "file": "lean_refresh.py",
+    "function": "baseline",
+    "kind": "path.open",
+    "destination": "tarfile",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "lean_refresh.py",
+    "function": "read_regular",
+    "kind": "os.open",
+    "destination": "path",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "lean_refresh.py",
+    "function": "stage",
+    "kind": "path.mkdir",
+    "destination": "path.parent",
+    "count": 1,
+    "classification": "isolated_fixture_exemption"
+  },
+  {
+    "language": "python",
+    "file": "lean_refresh.py",
+    "function": "stage",
+    "kind": "os.open",
+    "destination": "path",
+    "count": 1,
+    "classification": "isolated_fixture_exemption"
+  },
+  {
+    "language": "python",
+    "file": "lean_refresh.py",
+    "function": "stage",
+    "kind": "path.symlink_to",
+    "destination": "home / CONFIG / 'opencode.json'",
+    "count": 1,
+    "classification": "isolated_fixture_exemption"
+  },
+  {
+    "language": "python",
     "file": "lean_review.py",
     "function": "new_file",
     "kind": "os.open",
