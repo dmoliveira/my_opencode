@@ -50,16 +50,36 @@ def signature(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> Hi
     return Hit(node.lineno, f"{prefix}def {node.name}({ast.unparse(node.args)}){result}", True, node.name)
 
 
-def statements(tree: ast.Module):
+def statement_scopes(tree: ast.Module):
     # Outlines and imports don't need to visit expression trees.
-    stack = [(tree, "")]
+    stack = [(tree, "", tree)]
     while stack:
-        node, name = stack.pop()
+        node, name, owner = stack.pop()
         if isinstance(node, DEFINITIONS):
             name = f"{name}.{node.name}" if name else node.name
-        yield node, name
-        stack.extend((child, name) for child in ast.iter_child_nodes(node)
+            owner = node
+        yield node, name, owner
+        stack.extend((child, name, owner) for child in ast.iter_child_nodes(node)
                      if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)))
+
+
+def statements(tree: ast.Module):
+    return ((node, name) for node, name, _ in statement_scopes(tree))
+
+
+def bindings(node: ast.Assign | ast.AnnAssign, keys: tuple[str, ...]):
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    for target in targets:
+        if isinstance(target, ast.Name) and target.id in keys:
+            yield Hit(node.lineno, f"binding {target.id}", True, target.id)
+
+
+def python_definitions(tree: ast.Module, keys: tuple[str, ...]):
+    for node, _, owner in statement_scopes(tree):
+        if isinstance(node, DEFINITIONS) and node.name in keys:
+            yield signature(node)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(owner, (ast.Module, ast.ClassDef)):
+            yield from bindings(node, keys)
 
 
 def imports_target(node: ast.Import | ast.ImportFrom, path: Path, target: Path) -> bool:
@@ -160,10 +180,7 @@ def python_symbols(scope: ast.AST, keys: tuple[str, ...], inherited: dict[str, s
         elif isinstance(node, ast.Attribute) and node.attr in keys and isinstance(node.ctx, ast.Load):
             yield Hit(node.lineno, "ref", key=node.attr)
         elif isinstance(scope, (ast.Module, ast.ClassDef)) and isinstance(node, (ast.Assign, ast.AnnAssign)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for target in targets:
-                if isinstance(target, ast.Name) and target.id in keys:
-                    yield Hit(node.lineno, f"binding {target.id}", True, target.id)
+            yield from bindings(node, keys)
     visible = {k: v for k, v in (inherited or {}).items() if k not in bound} | aliases
     for node in reads:
         # A batch may request both the spelling at the use site and the
@@ -205,18 +222,19 @@ def text_hits(path: Path, text: str, mode: str, keys: tuple[str, ...], word: re.
     for number, line in enumerate(text.splitlines(), 1):
         if line.lstrip().startswith(("//", "/*")):
             continue
-        if mode != "outline":
-            if len(keys) == 1:
-                if keys[0] not in line or not word.search(line):
-                    continue
-                matches = keys
-            else:
-                matches = set(word.findall(line))
-                if not matches:
-                    continue
-            if mode == "impact":
-                yield Hit(number, "text")
-                return
+        if mode == "outline":
+            matches = ()
+        elif len(keys) == 1:
+            if keys[0] not in line or not word.search(line):
+                continue
+            matches = keys
+        else:
+            matches = set(word.findall(line))
+            if not matches:
+                continue
+        if mode == "impact":
+            yield Hit(number, "text")
+            return
         declared = ""
         for pattern in patterns:
             if (match := pattern.search(line)) and (mode == "outline" or match[1] in matches):
@@ -447,6 +465,8 @@ def file_hits(path: Path, text: str, mode: str, target: Path | None, keys: tuple
         return sorted(signature(node) for node, _ in statements(tree) if isinstance(node, DEFINITIONS))
     if mode == "symbol":
         return sorted(set(python_symbols(tree, keys)))
+    if mode == "definitions":
+        return sorted(set(python_definitions(tree, keys)))
     if mode == "callers":
         return sorted(python_symbols(tree, keys, calls={}, together=together))
     line = min((node.lineno for node, _ in statements(tree)
@@ -456,7 +476,8 @@ def file_hits(path: Path, text: str, mode: str, target: Path | None, keys: tuple
 
 
 def scan(mode: str, query: str, scope: Path, limit: int,
-         extra: tuple[str, ...] = (), *, together: bool = False) -> tuple[list[str], int, int, bool]:
+         extra: tuple[str, ...] = (), *, together: bool = False,
+         definitions_only: bool = False) -> tuple[list[str], int, int, bool]:
     target = Path(query) if mode not in ("symbol", "callers") else None
     key = target.stem if target else query
     if target and target.name == "__init__.py" and target.parent.name:
@@ -467,6 +488,7 @@ def scan(mode: str, query: str, scope: Path, limit: int,
     if together and len(keys) < 2:
         raise ValueError("--together requires at least two distinct names")
     present = all if together else any
+    lookup = "definitions" if definitions_only else mode
     word = re.compile(r"\b(?:" + "|".join(map(re.escape, keys)) + r")\b")
     groups = {k: ([], [], []) for k in keys}  # definitions, tests, other references
     total = skipped = scanned = 0
@@ -490,7 +512,7 @@ def scan(mode: str, query: str, scope: Path, limit: int,
             test = (nearby or "tests" in path.parts or "test" in path.parts or path.name.startswith("test_")
                     or path.stem.endswith(("_test", ".test", ".spec")))
             found = False
-            for hit in file_hits(path, text, mode, target, keys, word, together):
+            for hit in file_hits(path, text, lookup, target, keys, word, together):
                 found = True
                 name = key if target else hit.key
                 group = groups[name][0 if hit.definition else 1 if test else 2]
@@ -521,6 +543,7 @@ def main() -> int:
     parser.add_argument("query", help="relative source file, or identifier for symbol/callers")
     parser.add_argument("definition", nargs="*", help="show: Python names or Markdown titles; symbol/callers: more names")
     parser.add_argument("--together", action="store_true", help="callers: require all names in the same owner")
+    parser.add_argument("--definitions", action="store_true", help="symbol: only declarations and Python bindings")
     parser.add_argument("--also", action="append", nargs=2, metavar=("PATH", "NAME"), default=[],
                         help="show: add a Python definition or Markdown section (repeatable)")
     parser.add_argument("--line", type=int, help="show: start at this absolute line inside the definition")
@@ -530,6 +553,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.together and args.mode != "callers":
         parser.error("--together requires callers")
+    if args.definitions and args.mode != "symbol":
+        parser.error("--definitions requires symbol")
     if args.mode == "show":
         if not args.definition or args.scope != Path(".") or (args.line is not None and args.line < 1):
             parser.error("use show PATH NAME [NAME ...] [--also PATH NAME] or show PATH NAME --line N")
@@ -546,7 +571,7 @@ def main() -> int:
             sys.stdout.buffer.write(show(requests, args.line, args.limit, args.max_bytes))
             return 0
         rows, total, skipped, capped = scan(args.mode, args.query, args.scope, args.limit, tuple(args.definition),
-                                            together=args.together)
+                                            together=args.together, definitions_only=args.definitions)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(str(exc) if isinstance(exc, ValueError) else "Git source scan unavailable", file=sys.stderr)
         return 1

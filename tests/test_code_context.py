@@ -74,6 +74,36 @@ class CodeContextTest(unittest.TestCase):
         self.assertEqual(self.run_cli("symbol", *("total",) * 9, success=False), "")
         self.assertEqual(self.run_cli("symbol", "total", "a+b", success=False), "")
 
+    def test_definition_filter_keeps_class_bindings_but_not_locals_or_imports(self):
+        (self.root / "policy.py").write_text(
+            "from external import MAX\n"
+            "if active:\n"
+            "    LOW = HIGH = 1\n"
+            "def choose():\n"
+            "    LOW = MAX\n"
+            "    class Policy:\n"
+            "        if active:\n"
+            "            HIGH: int = MAX\n"
+            "    def pick(value=HIGH): return value\n"
+            "    return pick(Policy.HIGH)\n"
+        )
+        rows = self.run_cli("symbol", "HIGH", "LOW", "pick", "MAX", "--definitions").splitlines()
+        self.assertEqual(rows, [
+            "policy.py:3 binding HIGH", "policy.py:3 binding LOW", "policy.py:9 def pick(value=HIGH)",
+            "policy.py:8 binding HIGH", "4/4 results; 0 skipped",
+        ])
+
+    def test_definition_filter_counts_and_ranks_declarations_before_the_shared_limit(self):
+        (self.root / "bindings.ts").write_text(
+            "const ref = price(total);\nexport function price() { return total; }\n"
+        )
+        (self.root / "schema.go").write_text("type Order struct { value string }\n")
+        (self.root / "schema.rs").write_text("pub struct Order { value: String }\n")
+        rows = self.run_cli("symbol", "Order", "price", "total", "--definitions", "--limit", "2").splitlines()
+        self.assertEqual(rows, [
+            "schema.go:1 type Order struct", "bindings.ts:2 export function price()", "2/3 results; 0 skipped",
+        ])
+
     def test_import_aliases_follow_nested_scopes_but_not_other_parameters_or_siblings(self):
         (self.root / "calls.py").write_text(
             "def outer():\n"
