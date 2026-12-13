@@ -7,7 +7,10 @@
   "tool_output": { "max_lines": 220, "max_bytes": 12000 },
   "permissions": [
     { "action": "external_directory", "resource": "*", "effect": "ask" },
-    { "action": "external_directory", "resource": "~/Codes/Projects/**", "effect": "allow" }
+    { "action": "external_directory", "resource": "~/Codes/Projects/**", "effect": "allow" },
+    { "action": "skill", "resource": "orca-cli", "effect": "deny" },
+    { "action": "skill", "resource": "orca-computer-use", "effect": "deny" },
+    { "action": "skill", "resource": "orchestration", "effect": "deny" }
   ],
   "agents": {
     "explore": { "model": "openai/gpt-6.1-terra#medium" },
