@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
@@ -48,12 +49,24 @@ def cache_share(counts: dict) -> str:
     return f"{fields[1] / sum(fields):.1%}"
 
 
+def skill_denied(skill_id: str, permissions: list[dict]) -> bool:
+    # V2 uses only * and ? wildcards and the last matching rule. "ask"
+    # still advertises the skill, so its description counts towards guidance.
+    for rule in reversed(permissions):
+        if (fnmatchcase("skill", rule["action"].replace("[", "[[]"))
+                and fnmatchcase(skill_id, rule["resource"].replace("[", "[[]"))):
+            return rule["effect"] == "deny"
+    return False
+
+
 def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None) -> tuple[list[str], list[str]]:
     lines, warnings = [], []
     expected = render()
+    default_agent = expected["default_agent"]
     commands, agents, instructions = {}, {}, set()
     for layer in config:
         info = layer.get("info", {})
+        default_agent = info.get("default_agent", default_agent)
         commands.update(info.get("commands", {}))
         agents.update(info.get("agents", {}))
         for ref in info.get("instructions", []):
@@ -86,7 +99,9 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
     model = window.get("model") or {}
     if model:
         lines.append("Model: " + model_label(model))
+    permissions = []
     if isinstance(runtime_agents, list):
+        permissions = next((a.get("permissions", []) for a in runtime_agents if a["id"] == default_agent), [])
         routes = sorted(
             label(agent["id"]) + "=" + (model_label(agent["model"]) if agent.get("model") else "parent")
             for agent in runtime_agents if agent["mode"] in {"subagent", "all"}
@@ -147,10 +162,12 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
         lines.append(f"Instruction + skill catalog estimate: {tokens:,} / {budget:,} tokens")
         if tokens > budget:
             warnings.append("context guidance exceeds budget")
-    long = [label(skill["id"]) for skill in skills if len(skill["description"]) > 800]
+    # The skill API lists registered skills, including ones hidden from the agent.
+    long = [label(skill["id"]) for skill in skills
+            if len(skill["description"]) > 800 and not skill_denied(skill["id"], permissions)]
     if long:
         warnings.append("skill description >800 chars: " + ", ".join(long[:5]))
-    lines.append(f"Skills: {len(skills)} available; commands: {len(commands)} custom; "
+    lines.append(f"Skills: {len(skills)} registered; commands: {len(commands)} custom; "
                  f"agent overrides: {len(agents)}")
     external = [label(p["id"]) for p in plugins if p["source"]["type"] != "builtin"
                 and p["state"]["status"] == "active"]

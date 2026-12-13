@@ -35,6 +35,15 @@ exception for `~/Codes/Projects/**`. OpenCode reloads config changes live;
 use `/reload` to refresh explicitly. Check from a neutral directory as well
 as your project, since project settings layer over the global profile.
 
+OpenCode runs without Orca. The lean profile hides three globally discovered
+skills (`orca-cli`, `orca-computer-use`, `orchestration`) that call the Orca
+CLI, so routine worktree or handoff requests don't trigger `orca skills get`.
+The Orca status plugin is independent. To opt in for a project with the CLI
+available, add a later [skill permission](https://opencode.ai/docs/skills/#permissions)
+for each ID you need, for example
+`{ "action": "skill", "resource": "orca-cli", "effect": "allow" }` in the
+project's `permissions` array. Rules match IDs regardless of the skill's source.
+
 The profile uses the built-in agents, one short instruction file and a
 220-line / 12,000-byte tool output limit. Its four shortcuts are opt-in:
 

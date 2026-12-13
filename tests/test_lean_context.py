@@ -4,6 +4,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from lean_context import report
+from render_lean_v2 import render
 
 
 class ContextTests(unittest.TestCase):
@@ -50,6 +51,19 @@ class ContextTests(unittest.TestCase):
         self.assertIn("Model: p/main#max", lines)
         self.assertIn("Subagent defaults: explore=p/small#low, reviewer=parent", lines)
         self.assertNotIn("PRIVATE", str(lines))
+
+    def test_long_skill_warnings_follow_default_agent_and_project_opt_in(self):
+        skills = [{"id": name, "description": "x" * 801}
+                  for name in ("orca-cli", "orca-computer-use", "orchestration", "other")]
+        rules = render()["permissions"]
+        agents = [{"id": "build", "mode": "primary", "permissions": rules},
+                  {"id": "custom", "mode": "primary", "permissions": [
+                      *rules, {"action": "skill", "resource": "orca-*", "effect": "ask"}]}]
+        lines, warnings = report([], skills, [], [], {}, 800, agents)
+        self.assertIn("Skills: 4 registered", " ".join(lines))
+        self.assertIn("skill description >800 chars: other", warnings)
+        _, warnings = report([{"info": {"default_agent": "custom"}}], skills, [], [], {}, 800, agents)
+        self.assertIn("skill description >800 chars: orca-cli, orca-computer-use, other", warnings)
 
     def test_pressure_uses_trigger_and_never_prints_bucket_items(self):
         usage = {
