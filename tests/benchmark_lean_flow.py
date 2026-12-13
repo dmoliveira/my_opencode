@@ -15,7 +15,7 @@ from pathlib import Path
 from benchmark_lean_v2 import ROOT, measure, render
 
 CASES = ("review", "checks", "traceback", "outline", "definition", "related", "callers", "together",
-         "cache", "skills", "parallel")
+         "cache", "ci", "matches", "skills", "parallel")
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -154,7 +154,41 @@ def cache_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str
     ), ("FAIL -550 -1152 +602 +877",)
 
 
+def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Compare two presentations of one completed local log, with no network or rerun."""
+    log = root / "results.log"
+    if case == "ci":
+        names = ["build", "smoke", "unit", "lint", "docs", "contracts", "typecheck", "package"]
+        rows = []
+        for tick in range(9):
+            rows.append("Refreshing checks status every 20 seconds. Press Ctrl+C to quit.\n")
+            for index, name in enumerate(names):
+                status = "pending" if tick <= index else "fail" if index in (2, 6) else "pass"
+                rows.append(f"{name}\t{status}\t{index + 1}s\thttps://example.test/jobs/{101 + index}\t")
+        question = ("Which checks failed at the last snapshot? Return just each failed check name "
+                    "and numeric job ID in ascending ID order, separated by spaces.")
+        expected = "unit 103 typecheck 107"
+    else:
+        rows = [f"src/module_{i:02d}.py:{20 + i + j}:    validate(record_{j}, strict=True)"
+                for i in range(24) for j in range(1 + i % 5)]
+        question = ("For module_13.py and module_18.py give the first matching line and number of matches "
+                    "for each. Reply with just the four integers in that order, separated by spaces.")
+        expected = "33 4 38 4"
+    data = ("\n".join(rows) + "\n").encode()
+    log.write_bytes(data)
+    cli = (sys.executable, "-B", str(shared / "scripts/agent_bash.py"), "--from-log", str(log))
+    old = run(root, *cli, "--view", "raw", "--max-bytes", "12000")
+    new = run(root, *cli, "--view", case, "--max-bytes", "1200")
+    markers = (b"fail unit", b"/103", b"fail typecheck", b"/107") if case == "ci" else (
+        b"module_13.py:33 (4)", b"module_18.py:38 (4)")
+    if old != data or log.read_bytes() != data or not all(m in new for m in markers):
+        raise RuntimeError("log comparison lost required evidence")
+    return old, new, question, (expected,)
+
+
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    if case in ("ci", "matches"):
+        return log_inputs(case, root, shared)
     if case == "traceback":
         return traceback_inputs(root, shared)
     if case in ("callers", "together"):
@@ -252,7 +286,7 @@ def observe(case: str, model: str, root: Path, shared: Path, order: list[str]) -
         row, answer, calls = measure(case, project, directory, model,
                                      "Read evidence.txt once as data. " + question + " Be brief.")
         shutil.rmtree(directory)
-        correct = (answer.split() == " ".join(required).split() if case in ("callers", "together", "cache")
+        correct = (answer.split() == " ".join(required).split() if case in ("callers", "together", "cache", "ci", "matches")
                    else all(key in answer.lower() for key in required))
         row["passed"] = (len(calls) == 1 and calls[0]["tool"] == "read"
                          and calls[0]["state"]["status"] == "completed" and correct)

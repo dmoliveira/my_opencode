@@ -26,7 +26,9 @@ and a file outline with a batch of caller lookups. Substitute `--case together`
 for `--case callers` to use `--together` on the same question. These are two
 presentations of one task, not independent accuracy samples. Skills uses seven
 unrelated synthetic descriptions. `--case cache` compares the compact JSON
-and brief text verdicts for the same strict cache regression. These tasks measure model consumption of
+and brief text verdicts for the same strict cache regression. `--case ci`
+and `--case matches` replay an entire saved log versus a job summary or
+file index. These tasks measure model consumption of
 one evidence file; local preparation is outside the model timer. The
 evidence and `related` pairs reuse the same project and home paths,
 rebuilding the private home for each arm. `related` compares three individual `show`
@@ -288,6 +290,43 @@ Uncached input fell 16.1% overall, but the second trial **failed the
 strict check** by 167 tokens. The archived usage counts showed identical
 initial inputs within each pair (1,263 and 1,261 respectively), all with
 zero reads. The entire difference came after reading the evidence.
+
+### Search and CI replay
+
+Nine saved searches of `scripts`, `tests` and `docs` used sorted
+`path:line:text` output and a 1,200-byte preview each. Compared with the
+`matches` view at shared revision `85b8848`, the first pages showed 131
+instead of 61 file entries in 7,974 instead of 9,335 bytes. For `validate`
+alone that was 25 instead of 7 of 196 files. Following `--match-start`
+recovered all 559 file entries across 30 pages. Selecting the busiest file
+in each search with `--match-file` reproduced all 269 of its combined hits.
+Three real `gh pr checks --watch` logs contained 47,228 bytes before
+clipping. The `ci` summaries used 827 bytes and kept the last observed
+state of all eight jobs in each log.
+
+```sh
+python3 tests/benchmark_lean_flow.py --model 'openai/gpt-6.3-astra#low' \
+    --case ci --case matches > replay.json
+python3 "$shared/scripts/evaluate_efficiency.py" --brief --strict-tasks --zero-cost-unknown --input replay.json
+```
+
+Two runs, the second with `--candidate-first`, asked for two failed jobs
+and their IDs or the first matching lines and hit counts in two files.
+All eight answers were exact, with one read and two turns per answer.
+These comparisons use **complete raw logs** as the baseline. They measure
+reading a presentation, excluding local formatting and any watch time.
+
+| Case | Evidence bytes | Prompt delta per pair | Uncached input, both pairs | Elapsed seconds |
+| --- | ---: | ---: | ---: | ---: |
+| `matches` | 3,920 → 701 | −979 | 5,444 → 3,486 | 9.790 → 9.909 |
+| `ci` | 4,005 → 215 | −1,283 | 5,506 → 5,244 | 10.203 → 10.874 |
+
+Initial usage matched in every pair. Search retained all cache reads and
+used 36% less uncached input. Both CI candidates lost 1,152 follow-up
+reads, leaving a 4.8% uncached saving. Both cases **failed strict latency
+checks**. A generic `checks` view also found both failures in this fixture
+in 118 bytes; use `ci` when the status of each job matters. The old
+1,200-byte search preview missed both requested files.
 
 ### Profile refresh
 

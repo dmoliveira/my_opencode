@@ -128,7 +128,8 @@ to the `scripts` directory of a trusted checkout. Keep the cwd in the working re
 ```sh
 shared_scripts=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent / "scripts")')
 python3 "${shared_scripts}/agent_bash.py" --view checks --max-bytes 2400 -- make validate
-python3 "${shared_scripts}/agent_bash.py" --view auto -- rg -n --with-filename 'changed_files' scripts tests
+python3 "${shared_scripts}/agent_bash.py" --view matches --max-bytes 1200 -- rg --sort path -n --with-filename --no-heading --color never 'changed_files' scripts tests
+python3 "${shared_scripts}/agent_bash.py" --view ci --timeout 900 -- gh pr checks 42 --watch --interval 20
 ```
 
 Views keep the original local log and exit code. For longer runs a timeout
@@ -145,6 +146,21 @@ reports. The second opens just block 2 from the same log, up to 4 MiB of
 input. The exit status describes rendering only. Use `--since-log PATH`
 with `--view checks` to compare saved results. See the shared execution
 contract for JSON and Git views.
+
+For a crowded search, `matches` switches from samples to a numbered file
+index. Each entry shows the first matching line and hit count. Set `log`
+to the saved search log and use the numbers from that same preview:
+
+```sh
+python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --match-file 2 --max-bytes 1200
+python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --match-file 2 --match-start 10 --max-bytes 1200
+```
+
+Follow the `--match-start` hint to continue by hit, or omit `--match-file`
+to continue by file. Replay reads only the local log. For a saved GitHub
+watch, `--from-log "$log" --view ci` shows the last status per check name
+and job URL, with failures first. Inspect the original exit code before
+acting on a snapshot.
 
 ### Context pressure and cache reuse
 
