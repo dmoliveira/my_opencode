@@ -58,6 +58,7 @@ The profile uses the built-in agents, one short instruction file and a
   `/review staged` isolates the index. `/review branch` compares committed
   changes against the merge base with local `origin/HEAD`, `origin/main`,
   `main`, `origin/master` or `master` in that order, without fetching.
+  `/review correctness` and `/review performance` focus local reviews.
   `/review commit <sha>` shows one commit (first parent for merges);
   `/review since <sha>` compares that commit to `HEAD`. Use 7–64 hex digits.
   The helper reads the selector from the child request via the local V2 API
@@ -66,7 +67,14 @@ The profile uses the built-in agents, one short instruction file and a
   Previews cap paths, lines and bytes, omit common credential filenames and
   skip untracked symlinks and binary files. File/directory replacements can
   omit an overlapping path to avoid expanding a directory into excluded files.
-  Check any reported coverage gaps.
+  For large patches the helper samples files before later hunks. Generated
+  paths and lockfiles sort last. Each section selects up to 40 safe paths,
+  numbered across sections. Use `/review staged file 2 hunk 3` to expand
+  one excerpt, `/review file 2` for a local file or `/review commit <sha>
+  file 2` for history. Numbers refer to the current selection, not stable IDs:
+  verify the path again after edits. Hunks use one line of Git context.
+  Expansion scans at most 256 KiB per tracked file. Check reported gaps;
+  a sampled hunk is not a complete review.
 - `/handoff` summarizes the conversation without tools. For an explicitly
   tracked task, `/handoff oc dmoliveira/my_opencode task_123` requests one
   [bounded pickup](codememory-workflow.md) in the current session.

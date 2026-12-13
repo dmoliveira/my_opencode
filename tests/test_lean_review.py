@@ -109,3 +109,40 @@ class ReviewTest(unittest.TestCase):
         self.assertNotIn("last line", output)
         self.assertNotIn("excluded content", output)
         self.assertLessEqual(len(output.encode()), 12000)
+
+    def test_balances_files_and_expands_only_the_selected_staged_hunk(self):
+        source = self.repo / "z.py"
+        source.write_text("old\n" + "unchanged\n" * 12 + "last\n")
+        self.git("add", "--", "z.py")
+        self.git("commit", "-qm", "base")
+        (self.repo / "a").write_text("large\n" * 30000)
+        (self.repo / "dist").mkdir()
+        (self.repo / "dist/gen").write_text("generated\n" * 30000)
+        (self.repo / ".env").write_text("private fixture")
+        source.write_text("first fix\n" + "unchanged\n" * 12 + "faulty return\n")
+        self.git("add", "--", ".")
+        source.write_text("unrelated working tree\n")
+        preview = self.view("staged")
+        self.assertIn('#2 "z.py" hunk 2', preview)
+        self.assertIn("+faulty return", preview)
+        self.assertIn("clipped", preview)
+        self.assertNotIn("private fixture", preview)
+        self.assertLessEqual(len(preview.encode()), 12000)
+        expanded = self.view("staged", "file", "2", "hunk", "2")
+        self.assertIn("+faulty return", expanded)
+        for forbidden in ("first fix", "generated", "private fixture", "unrelated working tree"):
+            self.assertNotIn(forbidden, expanded)
+
+    def test_untracked_overflow_selects_beyond_default_cap_and_rejects_invalid_index(self):
+        for i in range(45):
+            (self.repo / f"f{i:02d}").write_text(f"distinct {i}\n" * 500)
+        result = self.view()
+        self.assertIn("5 other paths omitted", result)
+        self.assertIn("files without excerpts", result)
+        self.assertLessEqual(len(result.splitlines()), 220)
+        self.assertLessEqual(len(result.encode()), 12000)
+        self.assertIn("distinct 44", self.view("file", "45"))
+        for selector in (["file", "0"], ["file", "46"], ["file", "1", "hunk", "--output=x"]):
+            with self.assertRaises(subprocess.CalledProcessError):
+                subprocess.check_output([sys.executable, "-I", str(HELPER), *selector], cwd=self.repo,
+                                        stderr=subprocess.PIPE, timeout=8)

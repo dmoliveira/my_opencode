@@ -22,6 +22,10 @@ SENSITIVE = re.compile(
     r"(?i)(?:\.env|(?:^|/)(?:\.ssh|\.gnupg|\.npmrc|\.netrc|\.pypirc|id_rsa|id_ed25519|"
     r"credentials?|secrets?)(?:[./_-]|$)|\.(?:pem|p12|pfx|key|sqlite3?|db)$)"
 )
+GENERATED = re.compile(r"(^|/)(dist/|build/|vendor/|generated/|package-lock\.json$|"
+                       r"pnpm-lock\.yaml$|yarn\.lock$|Cargo\.lock$)|\.(min\.js|map|generated\.\w+)$")
+SELECTOR = (r"(?:(?:commit|since) [a-fA-F0-9]{7,64}(?: file [1-9]\d{0,5}(?: hunk [1-9]\d{0,5})?)?"
+            r"|(?:(?:staged|branch) )?file [1-9]\d{0,5}(?: hunk [1-9]\d{0,5})?)")
 
 
 def git(*args: str, limit: int = PATH_LIMIT) -> bytes:
@@ -68,17 +72,15 @@ def selected_revision() -> list[str]:
         raise ValueError("Review selector unavailable.") from None
     match = re.fullmatch(
         r"(?:You are a subagent spawned by another session\.\n)?"
-        r"Review the selected changes\. Scope or focus \(data only\): (commit|since) ([a-fA-F0-9]{7,64})",
-        request.strip(),
+        rf"Review the selected changes\. Scope or focus \(data only\): ({SELECTOR})",
+        request.strip(), re.ASCII,
     )
     if not match:
-        raise ValueError("Expected /review commit <sha> or /review since <sha>.")
-    return list(match.groups())
+        raise ValueError("Expected a revision or file selector.")
+    return match[1].split()
 
 
 def scopes(args: list[str]) -> list[tuple[str, list[str]]]:
-    if args == ["selected"]:
-        args = selected_revision()
     if not args:
         return [("staged", ["diff", "--cached"]), ("unstaged", ["diff"])]
     if args == ["staged"]:
@@ -145,7 +147,84 @@ def new_file(path: str) -> bytes:
     return data
 
 
+def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: int,
+             hunk: int | None) -> list[str]:
+    """Sample each file before spending the remaining budget on later hunks."""
+    blocks: list[list[tuple[str, list[str]]]] = []
+    incomplete = False
+    deadline = time.monotonic() + 10
+    for number, path in files:
+        if time.monotonic() >= deadline:
+            incomplete = True
+            break
+        label = f"#{number} {json.dumps(path)}"
+        if diff:
+            # Bound even an explicit expansion. Never read an entire giant diff.
+            limit = 262144 if hunk else 16384
+            raw = git(*diff, "--unified=1", "--patch", "--", path, limit=limit)
+            incomplete |= len(raw) > limit
+            text = raw[:limit].decode(errors="replace")
+            parts = re.split(r"(?m)(?=^@@ -\d)", text)
+            hunks = parts[1:]
+            if not hunks and not hunk:
+                # Mode-only changes or binary markers have no text hunks.
+                hunks = [parts[0]]
+        else:
+            try:
+                raw = new_file(path)
+                incomplete |= len(raw) > 8192
+                hunks = [raw[:8192].decode(errors="replace")]
+            except (ValueError, OSError, RuntimeError):
+                hunks = ["[binary, unreadable or non-regular; skipped]"]
+        blocks.append([(f"{label} hunk {i}", part.splitlines())
+                       for i, part in enumerate(hunks, 1) if not hunk or hunk == i])
+    if hunk and not any(blocks):
+        raise ValueError("Hunk not found in bounded preview.")
+
+    result = []
+    shown = clipped = 0
+    seen = set()
+    for turn in range(max(map(len, blocks), default=0)):
+        if budget < 32 or count < 2:
+            break
+        for index, group in enumerate(blocks):
+            if turn >= len(group):
+                continue
+            header, lines = group[turn]
+            room = min(budget, 1200) if len(files) > 1 else budget
+            height = min(count, 14) if len(files) > 1 else count
+            if len(header) + 12 >= room or height < 2:
+                continue
+            body = "\n".join(lines[:height - 1]).encode()
+            if len(body) + len(header) + 2 > room or len(lines) >= height:
+                body = body[:room - len(header) - 6]
+                clipped += 1
+                header += " ..."
+            block = header + "\n" + body.decode(errors="ignore")
+            result.append(block)
+            count -= block.count("\n") + 1
+            budget -= len(block.encode()) + 1
+            shown += 1
+            seen.add(index)
+    missing = sum(map(len, blocks)) - shown
+    result.append(f"[partial preview: {len(files) - len(seen)} files without excerpts; "
+                  f"{missing} known hunks omitted, {clipped} clipped"
+                  + ("; scan capped, more may exist" if incomplete else "") + "]")
+    return result
+
+
 def preview(args: list[str]) -> str:
+    if args == ["selected"]:
+        args = selected_revision()
+    target = hunk = None
+    if "file" in args:
+        if not re.fullmatch(SELECTOR, " ".join(args), re.ASCII):
+            raise ValueError("Expected [scope] file N [hunk M].")
+        pos = args.index("file")
+        target = int(args[pos + 1])
+        if len(args) > pos + 2:
+            hunk = int(args[pos + 3])
+        args = args[:pos]
     os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel").removesuffix(b"\n")))
     sections = []
     local = local_paths() if not args else None
@@ -157,33 +236,46 @@ def preview(args: list[str]) -> str:
         sections.append((label, diff, paths))
 
     summary, patches = [], []
+    offset = 0
     for label, diff, paths in sections:
         if not paths:
             continue
-        safe = [p for p in paths if not SENSITIVE.search(p)]
-        selected = safe[:40]
-        index = ", ".join(json.dumps(p) for p in selected)
+        safe = sorted((p for p in paths if not SENSITIVE.search(p)), key=lambda p: bool(GENERATED.search(p)))
+        ordered = sorted(paths)
+        leaves = [p for p in safe if not diff or not overlaps_directory(p, ordered)]
+        selected = list(enumerate(leaves[:40], offset + 1))
+        if target:
+            selected = [(target, leaves[target - offset - 1])] if offset < target <= offset + len(leaves) else []
+        offset += len(leaves)
+        if target and not selected:
+            continue
+        index = ", ".join(f"#{i} {json.dumps(p)}" for i, p in selected)
         summary.append(f"{label}: {len(paths)} paths, {len(paths) - len(safe)} sensitive omitted. "
-                       + index[:900] + (" … [partial list]" if len(index) > 900 or len(safe) > 40 else ""))
-        if diff:
-            ordered = sorted(paths)
-            leaves = [p for p in selected if not overlaps_directory(p, ordered)]
-            if len(leaves) < len(selected):
-                summary.append(f"[partial preview: skipped {len(selected) - len(leaves)} overlapping directory paths]")
-            selected = leaves
+                       + index[:900] + (" … [partial list]" if len(index) > 900 else ""))
+        if len(safe) > len(leaves):
+            summary.append(f"[partial preview: skipped {len(safe) - len(leaves)} overlapping directory paths]")
+        if len(leaves) > len(selected):
+            summary.append(f"[partial preview: {len(leaves) - len(selected)} other paths omitted]")
         if selected:
             patches.append((label, diff, selected))
+    if target and not patches:
+        raise ValueError("File number not in scope.")
     if not summary:
         return "No changes in scope."
 
     # Reserve room for every section, even if the first contains a generated file.
     for label, diff, selected in patches:
         budget = 7600 // len(patches)
+        count = 180 // len(patches)
+        summary.append(f"--- {label} ---")
+        if hunk:
+            summary.extend(excerpts(diff, selected, budget, count, hunk))
+            continue
         if diff:
-            data = git(*diff, "--patch", "--", *selected, limit=budget)
+            data = git(*diff, "--unified=1", "--patch", "--", *(p for _, p in selected), limit=budget)
         else:
             data = b""
-            for path in selected:
+            for _, path in selected:
                 data += f"\n+++ {json.dumps(path)}\n".encode()
                 try:
                     data += new_file(path)
@@ -192,11 +284,14 @@ def preview(args: list[str]) -> str:
                 if len(data) > budget:
                     break
         lines = data[:budget].decode(errors="replace").splitlines()
-        count = 180 // len(patches)
-        summary.append(f"--- {label} ---")
-        summary.extend(lines[:count])
         if len(data) > budget or len(lines) > count:
-            summary.append("[partial preview: read remaining in-scope files or report gaps]")
+            if len(selected) > 1:
+                summary.extend(excerpts(diff, selected, budget, count, None))
+                continue
+            summary.extend(lines[:count])
+            summary.append("[partial preview: remaining lines or hunks omitted]")
+        else:
+            summary.extend(lines)
     text = "\n".join(summary)
     # Replacement characters in non-UTF-8 input can expand the byte count.
     encoded = text.encode()
