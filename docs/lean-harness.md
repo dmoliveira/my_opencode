@@ -208,6 +208,19 @@ Moving the home changed only the instruction path, ending the common
 system-text prefix at byte 6,141. Paths affect the exact sizes. This
 measures request content, not provider cache keys, reads or billing.
 
+`tests/benchmark_lean_v2.py` therefore gives each pair a private root and
+rebuilds the home at the same absolute path for the second arm. Edits,
+config files and temporary state from the first home are discarded. Each
+new task gets a different root. Run order alternates; `--candidate-first`
+reverses it for a second trial without changing the report labels.
+
+Across five pairs with model calls stubbed, matching home and project
+paths went from 0/5 to 5/5. All ten prompts and input file checksums
+matched the previous version. With the same model and profile on both
+sides of `--task refs`, the loopback provider saw a common system-text
+prefix of 1,240/2,524 bytes before and 2,539/2,539 after. Tool schemas
+matched in both comparisons.
+
 ### Prompt reuse
 
 In two separate matched `skills` trials (reversed order on the second),

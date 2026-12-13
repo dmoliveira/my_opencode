@@ -1,9 +1,9 @@
 """The benchmark must compare equivalent fixtures before recommending a model."""
 
 import json
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,7 +25,10 @@ class MatchedRunTest(unittest.TestCase):
         def simulate(task, project, home, model, prompt):
             config = json.loads((home / ".config/opencode/opencode.json").read_text())
             source = project / "scripts/changes_command.py"
-            calls.append((task, model, config, source.read_bytes(), prompt))
+            calls.append((task, model, config, source.read_bytes(), prompt, home, project))
+            residue = home / "previous-run"
+            self.assertFalse(residue.exists())
+            residue.touch()
             if task == "bug":
                 source.write_text(source.read_text().replace("check=True", "check=False", 1))
                 if model == "first":
@@ -37,6 +40,8 @@ class MatchedRunTest(unittest.TestCase):
         self.assertEqual([c[1] for c in calls], ["first", "second", "second", "first"])
         for a, b in ((0, 1), (2, 3)):
             self.assertEqual(calls[a][2:], calls[b][2:])
+        self.assertNotEqual(calls[0][5], calls[2][5])
+        self.assertFalse(any(c[5].exists() for c in calls))
         self.assertNotIn("edit", [p["action"] for p in calls[2][2]["permissions"]])
         self.assertFalse(result["baseline"][0]["passed"])
         self.assertTrue(all(r["passed"] for r in result["candidate"]))
@@ -47,3 +52,11 @@ class MatchedRunTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "fixture"):
                 bench.compare(["bug", "refs"], "a", "b", "unused")
             model.assert_not_called()
+
+    def test_reverse_order_keeps_report_labels_and_task_order(self):
+        with patch.object(bench, "measure", side_effect=lambda task, project, home, model, prompt:
+                          ({"task_id": task, "model": model}, "", [])) as model:
+            result = bench.compare(["refs", "bug"], "base", "new", "unused", candidate_first=True)
+        self.assertEqual([call.args[3] for call in model.call_args_list], ["new", "base", "base", "new"])
+        for arm, name in (("baseline", "base"), ("candidate", "new")):
+            self.assertEqual([(r["task_id"], r["model"]) for r in result[arm]], [("refs", name), ("bug", name)])

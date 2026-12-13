@@ -7,19 +7,19 @@ import ast
 import io
 import json
 import os
-from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
+from pathlib import Path
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from render_lean_v2 import render
-
 
 TASKS = {
     "bug": "Fix _run_git in scripts/changes_command.py so nonzero exits are returned instead of raising. Change only the incorrect boolean.",
@@ -30,19 +30,19 @@ TASKS = {
 }
 LOOKUPS = {
     "refs": (
-        "Which function parses the changes explanation command's flags? Give its script, function, "
-        "base and head flags and their defaults. No edits.",
+        ("Which function parses the changes explanation command's flags? Give its script, function, "
+         "base and head flags and their defaults. No edits."),
         ("changes_command.py", "command_explain", "--base", "main", "--head", "HEAD"),
     ),
     "rollback": (
-        "Find the shared hotfix failure codes for a missing rollback checkpoint and a missing "
-        "timeline event. Give the file, both constant names and their exact string values. No edits.",
+        ("Find the shared hotfix failure codes for a missing rollback checkpoint and a missing "
+         "timeline event. Give the file, both constant names and their exact string values. No edits."),
         ("flow_reason_codes.py", "HOTFIX_ROLLBACK_CHECKPOINT_MISSING", "rollback_checkpoint_missing",
          "HOTFIX_TIMELINE_EVENT_MISSING", "timeline_event_missing"),
     ),
     "paths": (
-        "Which function classifies changed paths as tests? Give its script, function name, "
-        "directory prefix and both suffixes verbatim. No edits.",
+        ("Which function classifies changed paths as tests? Give its script, function name, "
+         "directory prefix and both suffixes verbatim. No edits."),
         ("changes_command.py", "_classify", "tests/", "_test.py", "selftest.py"),
     ),
 }
@@ -176,9 +176,9 @@ def measure(task: str, project: Path, home: Path, model: str, prompt: str) -> tu
     }, answer, tools
 
 
-def run(task: str, model: str, fixtures: dict[str, bytes], selected: Profile) -> dict:
-    with tempfile.TemporaryDirectory(prefix="lean-v2-") as directory:
-        home = Path(directory)
+def run(task: str, model: str, fixtures: dict[str, bytes], selected: Profile, home: Path) -> dict:
+    home.mkdir(mode=0o700)
+    try:
         project = home / "fixture"
         scripts = project / "scripts"
         scripts.mkdir(parents=True)
@@ -213,9 +213,12 @@ def run(task: str, model: str, fixtures: dict[str, bytes], selected: Profile) ->
         row["profile"] = selected.name
         row["passed"] = in_scope(project, initial, task) and passed(task, project, original, answer)
         return row
+    finally:
+        shutil.rmtree(home)
 
 
-def compare(tasks: list[str], model: str, candidate_model: str | None, baseline: str) -> dict:
+def compare(tasks: list[str], model: str, candidate_model: str | None, baseline: str, *,
+            candidate_first: bool = False) -> dict:
     # Freeze both arms' fixtures and validate the rubric before spending a model call.
     fixtures = fixture_files()
     for task in tasks:
@@ -227,15 +230,21 @@ def compare(tasks: list[str], model: str, candidate_model: str | None, baseline:
     profiles = {"baseline": profile(baseline) if candidate_model is None else lean, "candidate": lean}
     results = {"baseline": [], "candidate": []}
     for i, task in enumerate(tasks):
-        for arm in (reversed(results) if i % 2 else results):
-            selected = model if arm == "baseline" else candidate_model or model
-            results[arm].append(run(task, selected, fixtures, profiles[arm]))
+        # V2 includes absolute instruction paths in the prompt. Reuse the
+        # pathname within a pair, but rebuild the whole home for each arm.
+        with tempfile.TemporaryDirectory(prefix="lean-v2-") as directory:
+            home = Path(directory).resolve() / "home"
+            order = reversed(results) if bool(i % 2) != candidate_first else results
+            for arm in order:
+                selected = model if arm == "baseline" else candidate_model or model
+                results[arm].append(run(task, selected, fixtures, profiles[arm], home))
     return results
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, help="baseline model, e.g. provider/model#variant")
+    parser.add_argument("--candidate-first", action="store_true", help="reverse the alternating run order")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--baseline", default="0eb16bbd", help="Git revision for a profile comparison")
     mode.add_argument("--candidate-model", help="compare two models using the lean profile on both sides")
@@ -246,4 +255,5 @@ if __name__ == "__main__":
     tasks = ["explore", *LOOKUPS] if args.lookups else args.task or list(TASKS)
     if len(set(tasks)) != len(tasks):
         parser.error("duplicate --task")
-    print(json.dumps(compare(tasks, args.model, args.candidate_model, args.baseline), indent=2))
+    print(json.dumps(compare(tasks, args.model, args.candidate_model, args.baseline,
+                             candidate_first=args.candidate_first), indent=2))
