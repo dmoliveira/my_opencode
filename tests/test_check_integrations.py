@@ -49,6 +49,7 @@ class IntegrationChecks(unittest.TestCase):
         self.assertIn("evaluate_efficiency.py --strict-tasks", output)
         self.assertIn("slash_command_audit.py --profile", output)
         self.assertIn("agent_bash.py --view", output)
+        self.assertIn("agent_bash.py --from-log", output)
         self.assertIn("check_lanes.py --verify", output)
         self.assertEqual(self.preflight(self.root)[0], 1)
 
@@ -65,7 +66,9 @@ class IntegrationChecks(unittest.TestCase):
         audit = scripts / "slash_command_audit.py"
         audit.write_text('parser.add_argument("--profile")\nparser.add_argument("--json")\n')
         (scripts / "output_views.py").touch()
-        (scripts / "agent_bash.py").write_text('p.add_argument("--view")\np.add_argument("--since-log")\n')
+        (scripts / "agent_bash.py").write_text(
+            'p.add_argument("--view")\np.add_argument("--since-log")\np.add_argument("--from-log")\n'
+        )
         (scripts / "check_lanes.py").write_text('p.add_argument("--lane")\np.add_argument("--verify")\n')
         self.assertEqual(self.preflight(tools)[0], 0)
         self.assertFalse(marker.exists())

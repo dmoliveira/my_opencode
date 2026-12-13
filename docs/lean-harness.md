@@ -120,6 +120,15 @@ stdout bytes. All retained the marker. The shared Python CLI was slower:
 different previews, not interchangeable full results. No RTK dependency
 or command interception is required.
 
+With the updated shared runner, an actual failing `python3.12 -B -m
+unittest discover` fixture with 300 warnings retained `ValueError` and
+the innermost `test_decode.py:6` location in a 480-byte preview of an
+8,091-byte log. `--from-log` reproduced that preview byte-for-byte. A
+second fixture placed a compiler error between two groups of 550 warnings.
+The ordinary clipped output missed it. Replaying the 21,287-byte private
+`check_changed.py` log with `--view checks --max-bytes 400` recovered
+both the error and the totals without rerunning the failed command.
+
 ### Prompt reuse
 
 In two separate matched `skills` trials (reversed order on the second),

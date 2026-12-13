@@ -85,8 +85,8 @@ The profile uses the built-in agents, one short instruction file and a
 - `/check` requests targeted validation in the current session. `/check plan`
   previews the selection. Use `make check-changed` or
   `python3 scripts/check_changed.py --plan` directly without a model.
-  A clipped failure prints a private temporary log path. Search that file
-  for the missing diagnostic instead of repeating the check.
+  A clipped failure prints a private temporary log path. Use it with
+  `--from-log` below to see the diagnostics without repeating the check.
 
 ### Filter large command results
 
@@ -101,9 +101,15 @@ python3 "${shared_scripts}/agent_bash.py" --view auto -- rg -n --with-filename '
 ```
 
 Views keep the original local log and exit code. For longer runs a timeout
-returns a PID and log, not a pass. `--view checks --since-log PATH` shows
-diagnostic differences on an intentional rerun. See the shared execution
-contract for JSON and Git views.
+returns a PID and log. To inspect a saved failure, set `log` to its path:
+
+```sh
+python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --view checks --max-bytes 1200
+```
+
+This prioritizes exceptions, source locations and errors over warnings.
+Its status describes rendering only. Add `--since-log PATH` to compare
+two saved results. See the shared execution contract for JSON and Git views.
 
 Use `make context` to see the measured model and variant, live subagent
 defaults, and compare commands, reviewer permissions and installed helper
