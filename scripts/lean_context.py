@@ -169,16 +169,36 @@ def skill_denied(skill_id: str, permissions: list[dict]) -> bool:
     return False
 
 
+def profile_difference(actual: dict | None, expected: dict) -> str:
+    """Only name fields from the checkout, never user-defined keys or values."""
+    if actual is None:
+        return "missing"
+    if not isinstance(actual, dict):
+        return "different type"
+    fields = [key for key, value in expected.items() if key not in actual or actual[key] != value]
+    if actual.keys() - expected.keys():
+        fields.append("extra fields")
+    return ", ".join(fields)
+
+
 def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None) -> tuple[list[str], list[str]]:
     lines, warnings = [], []
     expected = render()
     default_agent = expected["default_agent"]
-    commands, agents, instructions = {}, {}, set()
+    commands, agents, instructions = {}, set(), set()
+    reviewer = None
     for layer in config:
         info = layer.get("info", {})
         default_agent = info.get("default_agent", default_agent)
         commands.update(info.get("commands", {}))
-        agents.update(info.get("agents", {}))
+        overrides = info.get("agents", {})
+        agents.update(overrides)
+        if "reviewer" in overrides:
+            # V2 layers can override just one field and append permission rules.
+            current = overrides["reviewer"]
+            if reviewer is not None and "permissions" in current:
+                current = {**current, "permissions": [*reviewer.get("permissions", []), *current["permissions"]]}
+            reviewer = {**(reviewer or {}), **current}
         for ref in info.get("instructions", []):
             if not Path(ref).is_absolute() or any(c in ref for c in "*?["):
                 continue
@@ -187,16 +207,22 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
                 warnings.append("missing instruction file")
             else:
                 instructions.add(path.resolve())
-    if commands != expected["commands"]:
-        warnings.append("custom commands differ from profile")
-    if agents.get("reviewer") != expected["agents"]["reviewer"]:
-        warnings.append("reviewer differs from profile")
+    for name, command in expected["commands"].items():
+        if changed := profile_difference(commands.get(name), command):
+            warnings.append(f"/{name}: {changed}")
+    if changed := profile_difference(reviewer, expected["agents"]["reviewer"]):
+        warnings.append(f"reviewer: {changed}")
     helper = Path.home() / ".local/bin/opencode-review"
     expected_helper = ROOT / "scripts/lean_review.py"
-    if (helper.is_symlink() or not helper.is_file() or not os.access(helper, os.X_OK)
-            or helper.stat().st_size != expected_helper.stat().st_size
-            or helper.read_bytes() != expected_helper.read_bytes()):
-        warnings.append("review helper missing or stale")
+    if helper.is_symlink():
+        warnings.append("review helper: symlink")
+    elif not helper.is_file():
+        warnings.append("review helper: missing")
+    else:
+        if not os.access(helper, os.X_OK):
+            warnings.append("review helper: not executable")
+        if helper.stat().st_size != expected_helper.stat().st_size or helper.read_bytes() != expected_helper.read_bytes():
+            warnings.append("review helper: contents differ")
     try:
         check_shared(ROOT)
     except (OSError, RuntimeError, ValueError):
@@ -209,9 +235,9 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
     model = window.get("model") or {}
     if model:
         lines.append("Model: " + model_label(model))
-    permissions = []
+    permissions = None
     if isinstance(runtime_agents, list):
-        permissions = next((a.get("permissions", []) for a in runtime_agents if a["id"] == default_agent), [])
+        permissions = next((a.get("permissions") for a in runtime_agents if a["id"] == default_agent), None)
         routes = sorted(
             label(agent["id"]) + "=" + (model_label(agent["model"]) if agent.get("model") else "parent")
             for agent in runtime_agents if agent["mode"] in {"subagent", "all"}
@@ -248,13 +274,18 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
         if tokens > budget:
             warnings.append("context guidance exceeds budget")
     # The skill API lists registered skills, including ones hidden from the agent.
-    visible = [s for s in skills if s.get("description") and s.get("autoinvoke") is not False
-               and not skill_denied(s["id"], permissions)]
+    if skills and permissions is None:
+        lines.append("Skill visibility: unavailable (no default agent permissions)")
+    visible = [s for s in skills if permissions is not None and s.get("description")
+               and s.get("autoinvoke") is not False and not skill_denied(s["id"], permissions)]
     long = [label(s["id"]) for s in visible if len(s["description"]) > 800]
-    adk = sum(len(s["description"]) for s in visible if s["id"].startswith("google-agents-cli-"))
+    adk = [s for s in visible if s["id"].startswith("google-agents-cli-")]
     if adk:
-        lines.append(f"ADK descriptions: {adk:,}/{sum(len(s['description']) for s in visible):,}"
-                     " permitted skill characters (check project opt-in)")
+        rule = {"action": "skill", "resource": "google-agents-cli-*", "effect": "deny"}
+        reason = "later override" if rule in permissions else "profile deny absent"
+        lines.append(f"ADK descriptions: {sum(len(s['description']) for s in adk):,}/"
+                     f"{sum(len(s['description']) for s in visible):,} permitted skill characters "
+                     f"({len(adk)} visible; {reason})")
     if long:
         warnings.append("skill description >800 chars: " + ", ".join(long[:5]))
     lines.append(f"Skills: {len(skills)} registered; commands: {len(commands)} custom; "

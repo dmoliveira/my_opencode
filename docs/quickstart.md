@@ -144,7 +144,12 @@ read or `/handoff`. This is a comparison, not a prediction of turns left.
 
 Use `make context` to see the measured model and variant, live subagent
 defaults, and compare commands, reviewer permissions and installed helper
-against this checkout. It uses the current
+against this checkout. Differences name the affected profile fields, e.g.
+`/check: template` or `reviewer: system`. Personal commands are counted
+without triggering drift warnings. For visible ADK skills, the report
+distinguishes a missing profile deny rule from a later override. A project
+opt-in can be intentional. Missing agent permission data is reported as
+unavailable. It uses the current
 `OPENCODE_SESSION_ID` for the last measured window, distance to the service's
 compaction trigger, the three largest estimated context categories, and the
 estimated instruction and skill catalog cost. The system estimate already

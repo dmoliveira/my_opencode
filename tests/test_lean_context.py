@@ -82,7 +82,32 @@ class ContextTests(unittest.TestCase):
         rules.append({"action": "skill", "resource": "google-agents-cli-*", "effect": "allow"})
         result = str(report([], skills, [], [], {}, 500, agents))
         self.assertIn("ADK descriptions: 7/7", result)
+        self.assertIn("1 visible; later override", result)
         self.assertNotIn("PRIVATE", result)
+        agents[0]["permissions"] = []
+        self.assertIn("profile deny absent", str(report([], skills, [], [], {}, 500, agents)))
+        unavailable = str(report([], skills, [], [], {}, 500, []))
+        self.assertIn("Skill visibility: unavailable", unavailable)
+        self.assertNotIn("ADK descriptions", unavailable)
+
+    def test_profile_drift_is_field_specific_and_ignores_personal_commands(self):
+        base = render()
+        personal = {"commands": {"PRIVATE": {"template": "secret text"}},
+                    "agents": {"reviewer": {"steps": base["agents"]["reviewer"]["steps"]}}}
+        layers = [{"info": base}, {"info": personal}]
+        _, warnings = report(layers, [], [], [], {}, 800)
+        self.assertFalse(any(w.startswith(("/", "reviewer:")) for w in warnings))
+        del base["commands"]["handoff"]
+        personal["commands"]["check"] = {**base["commands"]["check"], "template": "secret text", "PRIVATE": 1}
+        personal["agents"]["reviewer"] = {"steps": 3, "permissions": [
+            {"action": "shell", "resource": "PRIVATE", "effect": "deny"},
+        ]}
+        lines, warnings = report(layers, [], [], [], {}, 800)
+        self.assertIn("/check: template, extra fields", warnings)
+        self.assertIn("/handoff: missing", warnings)
+        self.assertIn("reviewer: steps, permissions", warnings)
+        self.assertNotIn("PRIVATE", str((lines, warnings)))
+        self.assertNotIn("secret text", str((lines, warnings)))
 
     def test_budget_counts_loaded_guidance_once_and_excludes_tool_overhead(self):
         instruction = {"source": "core/instructions", "label": "AGENTS.md", "tokens": 140}
