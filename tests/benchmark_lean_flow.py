@@ -15,8 +15,8 @@ from pathlib import Path
 from benchmark_lean_v2 import ROOT, measure, order_options, orders, record_pair, render
 
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
-         "cache", "ci", "matches", "symbols", "skills", "parallel")
-EXACT_ANSWERS = {"callers", "together", "cache", "ci", "matches", "sections"}
+         "cache", "reuse", "ci", "matches", "symbols", "skills", "parallel")
+EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "ci", "matches", "sections"}
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -124,6 +124,22 @@ def caller_inputs(root: Path, *, together: bool) -> tuple[bytes, bytes, str, tup
     ), ("test_cancel 1 1", "test_partial_rollback 2 1", "test_retry_after_release 2 2")
 
 
+def cache_views(root: Path, shared: Path, data: dict, verdict: int) -> tuple[bytes, bytes]:
+    path = root / "usage.json"
+    path.write_text(json.dumps(data))
+    outputs = []
+    for view in ("--compact", "--brief"):
+        result = subprocess.run(
+            [sys.executable, "-B", str(shared / "scripts/evaluate_efficiency.py"), view,
+             "--strict-tasks", "--zero-cost-unknown", "--input", str(path)],
+            cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False,
+        )
+        if result.returncode != verdict:
+            raise RuntimeError("unexpected cache verdict; check the shared evaluator")
+        outputs.append(result.stdout)
+    return outputs[0], outputs[1]
+
+
 def cache_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     """Replay measured two-turn counts with synthetic IDs and no prompt text."""
     def row(index: int, prompt: int, reads: int, seconds: float) -> dict:
@@ -133,26 +149,42 @@ def cache_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str
             "initial_prompt_tokens": 1261 + 2 * index, "initial_cached_prompt_tokens": 0,
         }
 
-    path = root / "usage.json"
-    path.write_text(json.dumps({
+    outputs = cache_views(root, shared, {
         "baseline": [row(0, 2912, 1152, 4.899), row(1, 2916, 1152, 5.498)],
         "candidate": [row(0, 2637, 0, 4.789), row(1, 2641, 1152, 4.810)],
-    }))
-    outputs = []
-    for view in ("--compact", "--brief"):
-        result = subprocess.run(
-            [sys.executable, "-B", str(shared / "scripts/evaluate_efficiency.py"), view,
-             "--strict-tasks", "--zero-cost-unknown", "--input", str(path)],
-            cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False,
-        )
-        if result.returncode != 1 or b"task_uncached_prompt_regression" not in result.stdout:
-            raise RuntimeError("expected a strict cache regression; check the shared evaluator")
-        outputs.append(result.stdout)
+    }, 1)
+    if not all(b"task_uncached_prompt_regression" in output for output in outputs):
+        raise RuntimeError("expected a strict cache regression; check the shared evaluator")
     return *outputs, (
         "Give the strict verdict (PASS or FAIL), then candidate-minus-baseline follow-up changes in "
         "prompt tokens, cache reads and uncached input, then the largest individual uncached increase. "
         "Reply with just the verdict and four signed integers separated by spaces."
     ), ("FAIL -550 -1152 +602 +877",)
+
+
+def reuse_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Replay request counts from two resolve pairs, including a zero-read last turn."""
+    def row(index: int, steps: list[list[int]], completion: int) -> dict:
+        return {
+            "task_id": f"lookup-{index}", "turns": len(steps), "passed": True, "session_prompts": [steps],
+            "prompt_tokens": sum(p for p, _ in steps), "cached_prompt_tokens": sum(r for _, r in steps),
+            "completion_tokens": completion, "tool_calls": len(steps) - 1,
+        }
+
+    compact, brief = cache_views(root, shared, {
+        "baseline": [row(i, [[1491, 0], [1573, 1408], [1725, last]], 79) for i, last in enumerate((1408, 0))],
+        "candidate": [row(i, [[1454, 0], [1600, 1280]], 41) for i in range(2)],
+    }, 0)
+    groups = json.loads(compact)["comparison"].get("followups", {})
+    changes = [groups.get(group, {}).get(key) for group in ("paired", "extra")
+               for key in ("cached_prompt_tokens", "uncached_prompt_tokens")]
+    if changes != [-256, 310, -1408, -2042] or not all(f"{n:+}".encode() in brief for n in changes):
+        raise RuntimeError("missing request-level cache breakdown; update the shared evaluator")
+    return compact, brief, (
+        "Give candidate-minus-baseline changes in cache-read tokens and uncached input tokens for "
+        "paired follow-ups, then the same two changes for extra follow-ups. "
+        "Reply with just the four signed integers in that order, separated by spaces."
+    ), ("-256 +310 -1408 -2042",)
 
 
 def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
@@ -232,6 +264,8 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         return caller_inputs(root, together=case == "together")
     if case == "cache":
         return cache_inputs(root, shared)
+    if case == "reuse":
+        return reuse_inputs(root, shared)
     if case == "review":
         git(root, "init", "-q", "-b", "main")
         first, last = root / "a.py", root / "z.py"
@@ -508,6 +542,7 @@ def delivery(root: Path, shared: Path, model: str, split: bool) -> dict:
         "turns", "prompt_tokens", "cached_prompt_tokens", "initial_prompt_tokens",
         "initial_cached_prompt_tokens", "completion_tokens", "cost_usd")}
     return dict(totals, task_id="parallel", model=model, passed=passed,
+                session_prompts=[session for row, _ in results for session in row["session_prompts"]],
                 tools=[tool for row, _ in results for tool in row["tools"]],
                 elapsed_seconds=round(time.monotonic() - start, 3))
 

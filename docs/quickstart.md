@@ -227,6 +227,11 @@ uncached input on matched tasks; a growing thread can have a higher hit
 rate and still use more input. Warming makes extra provider calls and
 remains opt-in.
 
+When a benchmark saves turns, fewer cache reads can mean fewer requests.
+In the shared evaluator's `--brief` verdict, check `paired` follow-ups
+separately from `extra` turns. See the
+[matched request example](lean-harness.md#matched-request-positions).
+
 ### Preview a workflow refresh
 
 Use the commit you originally installed as the base. The example below

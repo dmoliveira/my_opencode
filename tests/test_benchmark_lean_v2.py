@@ -26,6 +26,7 @@ class MatchedRunTest(unittest.TestCase):
         self.assertEqual(result["initial_cached_prompt_tokens"], 100)
         self.assertEqual(result["prompt_tokens"], 730)
         self.assertEqual(result["cached_prompt_tokens"], 550)
+        self.assertEqual(result["session_prompts"], [[[200, 100], [250, 200], [280, 250]]])
         self.assertEqual(result["completion_tokens"], 21)
 
     def setUp(self):
