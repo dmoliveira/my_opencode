@@ -57,8 +57,8 @@ installation. Preserve their existing state.
 Use `make check-changed` for local iteration. It compares against the merge
 base with local `origin/main`, then `main`, then `HEAD`. Set `CHECK_BASE=HEAD`
 for just staged, unstaged and untracked changes (`/check local`). Preview
-with `/check plan` or `/check local plan`. Targeted Python checks include
-tests that directly import the changed script. CI runs the full suite.
+with `/check plan` or `/check local plan`. Targeted Python checks follow
+direct and indirect imports to affected tests. CI runs the full suite.
 
 `make context BRIEF=1` checks current headroom and recent prompt growth with
 one V2 service read. `make context` also checks configuration and cache reuse.

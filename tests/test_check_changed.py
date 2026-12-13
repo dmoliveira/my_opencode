@@ -16,6 +16,63 @@ import check_changed
 
 
 class ChangedChecksTest(unittest.TestCase):
+    def test_indirect_consumers_include_cli_siblings_and_follow_helpers_through_cycles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            subprocess.run(["git", "--no-pager", "init", "-q"], cwd=repo, check=True, timeout=8)
+            (repo / "scripts").mkdir()
+            (repo / "tests").mkdir()
+            shutil.copy(ROOT / "scripts/isolated_unittest.py", repo / "scripts")
+            (repo / "scripts/value.py").write_text("LIMIT = 0\n")
+            (repo / "scripts/client.py").write_text(
+                "from . import (\n    value as v,\n)\n"
+                "def limit():\n    from . import facade\n    return v.LIMIT\n"
+            )
+            (repo / "scripts/facade.py").write_text("from scripts.client import limit as read\n")
+            (repo / "tests/__init__.py").touch()
+            (repo / "tests/helper.py").write_text("from scripts import \\\n    facade as api\n")
+            (repo / "tests/test_value.py").write_text(
+                "import unittest\nfrom scripts import value\n"
+                "class Basic(unittest.TestCase):\n    def test_limit(self): self.assertGreaterEqual(value.LIMIT, 0)\n"
+            )
+            (repo / "tests/test_consumer.py").write_text(
+                "import unittest\nfrom .helper import api\n"
+                "class Consumer(unittest.TestCase):\n    def test_indirect(self): self.assertEqual(api.read(), 1)\n"
+            )
+            (repo / "tests/test_client.py").write_text("# CLI smoke test: no Python imports\n")
+            (repo / "tests/test_other.py").write_text("import other.client\nfrom unrelated import facade\n")
+            (repo / "tests/test_both.py").write_text("from scripts import value,client\n")
+            output = io.StringIO()
+            with patch.object(check_changed, "ROOT", repo), redirect_stdout(output):
+                plan = check_changed.checks({"scripts/value.py"}, explain=True)
+                test, = [cmd for cmd in plan if "scripts/isolated_unittest.py" in cmd]
+                self.assertEqual(test[2:], [
+                    "tests/test_both.py", "tests/test_client.py", "tests/test_consumer.py", "tests/test_value.py",
+                ])
+                self.assertIn("Additional direct test consumers: 1", output.getvalue())
+                self.assertIn("Additional indirect test consumers: 2", output.getvalue())
+                self.assertEqual(check_changed.run([p for p in test if p != "tests/test_consumer.py"]), 0)
+                self.assertNotEqual(check_changed.run(test), 0)
+                self.assertIn("FAIL: test_indirect", output.getvalue())
+
+    def test_incomplete_intermediate_script_scan_requires_full_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            subprocess.run(["git", "--no-pager", "init", "-q"], cwd=repo, check=True, timeout=8)
+            (repo / "scripts").mkdir()
+            (repo / "tests").mkdir()
+            (repo / "scripts/module.py").touch()
+            (repo / "tests/test_module.py").touch()
+            middle = repo / "scripts/bridge.py"
+            with patch.object(check_changed, "ROOT", repo):
+                for body in (b"from module import (\n", b"x" * (1024 * 1024 + 1)):
+                    middle.write_bytes(body)
+                    plan = check_changed.checks({"scripts/module.py"})
+                    self.assertEqual([cmd[:2] for cmd in plan], [["make", "validate"]])
+                middle.unlink()
+                middle.symlink_to("module.py")
+                self.assertIsNone(check_changed.importing_tests({"scripts/module.py"}))
+
     def test_direct_test_consumers_catch_a_failure_the_named_test_misses(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory).resolve()

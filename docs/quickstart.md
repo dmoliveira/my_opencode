@@ -92,13 +92,18 @@ The profile uses the built-in agents, one short instruction file and a
   A clipped failure prints a private temporary log path. Use it with
   `--from-log` below to see the diagnostics without repeating the check.
 
-For a targeted Python script, the checker runs the same-named test and
-non-ignored `tests/test_*.py` consumers with direct imports, including
-aliases and imports inside functions. It parses source without importing
-the tests. Unreadable, oversized or unparseable candidates broaden the
-plan to full validation (1 MiB per file, 8 MiB total). Dynamic and
-transitive imports can still require additional checks. Unmerged index
-entries stop validation until the resolution is staged.
+For a targeted Python script, the checker follows direct and indirect
+imports through `scripts/` and `tests/`, including relative imports,
+aliases and imports inside functions. It runs affected `test_*.py` files
+and same-named tests of affected top-level scripts, including CLI tests.
+After editing a widely shared module, preview the extra direct and
+indirect test counts with `/check local plan`.
+
+The selector reads tracked and non-ignored Python files without importing
+them. An incomplete scan or a parse error in a candidate selects full
+validation (1,200 files, 1 MiB each, 8 MiB total). Dynamic loading and
+subprocess calls without a matching test name may need additional checks.
+Unmerged index entries stop validation until the resolution is staged.
 
 ### Filter large command results
 

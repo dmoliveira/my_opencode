@@ -241,6 +241,20 @@ three calls. With explicit single-command instructions both `local plan`
 and `local` took one successful shell call each. The former only printed
 the plan. An invalid selector produced usage without a tool call.
 
+Following indirect imports on the same 26 targeted scripts increased
+selected script/test pairs from 44 to 102 versus `a85ff7cc`. Thirteen
+scripts gained coverage: 55 additional import relationships up to four
+edges deep, plus three same-named tests for dependent scripts. A full
+AST walk over all 278 Python files under `scripts/` and `tests/` agreed
+with all 26 plans. A fixture with a circular import passed its direct
+checks but failed through a helper importing an intermediate script.
+
+In-process `checks({path})` time rose from 14.9 to 31.5 ms median and
+26.0 to 393.0 ms maximum (one call per script and version, alternating
+order, Python 3.12 on macOS). The larger cost can be test execution:
+`scripts/bounded_subprocess.py` selected 28 test files instead of four.
+All 405 tests in that plan passed in 47.5 seconds with `isolated_unittest.py`.
+
 ## Model routing
 
 To change only the model, use `--candidate-model` instead of `--baseline`.

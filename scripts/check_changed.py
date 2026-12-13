@@ -7,6 +7,7 @@ import argparse
 import ast
 import os
 import shlex
+import stat
 import subprocess
 import sys
 from collections import Counter
@@ -93,39 +94,87 @@ def changed_files(base: str | None) -> Changes:
     return Changes(ancestor, paths, checks)
 
 
-def importing_tests(sources: set[str]) -> set[str] | None:
-    """Add direct test consumers without importing test code. None requests full validation."""
-    from code_context import imports_target
+def import_sources() -> dict[Path, bytes]:
+    """Take one bounded snapshot of tracked and non-ignored local Python files."""
+    from code_context import FILE_LIMIT
 
-    targets = {Path(p).stem.encode(): Path(p) for p in sources}
-    found = set()
+    paths = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "scripts", "tests")
+    files = {}
     remaining = 8 * 1024 * 1024
     root = ROOT.resolve()
+    for raw in paths.split(b"\0"):
+        if not raw.endswith(b".py"):
+            continue
+        relative = Path(os.fsdecode(raw))
+        path = root / relative
+        metadata = path.lstat()
+        if (len(files) >= 1200 or not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
+                or path.resolve() != path):
+            raise ValueError("incomplete Python source scan")
+        limit = min(remaining, FILE_LIMIT)
+        with path.open("rb") as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("Python source scan limit exceeded")
+        remaining -= len(data)
+        files[relative] = data
+    return files
+
+
+def may_import(data: bytes, name: bytes) -> bool:
+    # Avoid parsing large scripts for "tool.py", scripts/tool or tool_suffix.
+    # Preserve dotted imports, explicit continuations and parenthesized lists.
+    if not name:
+        return True
+    start = data.find(name)
+    while start != -1:
+        end = start + len(name)
+        if ((start == 0 or data[start - 1] in b" \t\f\r\n(.,")
+                and (end == len(data) or data[end] in b" \t\f\r\n.),;#\\")):
+            return True
+        start = data.find(name, end)
+    return False
+
+
+def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
+    """Walk reverse imports, parsing each candidate at most once. None requests full validation."""
+    from code_context import imports_target, statements
+
     try:
-        paths = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "tests")
-        for raw in paths.split(b"\0"):
-            relative = Path(os.fsdecode(raw))
-            if not relative.match("test_*.py"):
-                continue
-            path = root / relative
-            if not path.is_file() or path.resolve() != path or path.stat().st_size > remaining:
-                return None
-            with path.open("rb") as stream:
-                data = stream.read(min(remaining, 1024 * 1024) + 1)
-            remaining -= len(data)
-            if remaining < 0 or len(data) > 1024 * 1024:
-                return None
-            possible = [target for name, target in targets.items() if name in data]
-            if possible and any(
-                imports_target(node, relative, target)
-                for node in ast.walk(ast.parse(data))
-                if isinstance(node, (ast.Import, ast.ImportFrom))
-                for target in possible
-            ):
-                found.add(str(relative))
+        files = import_sources()
+        frontier = {Path(p) for p in sources}
+        if not frontier <= files.keys():
+            return None
+        pending = files.keys() - frontier
+        imports = {}
+        direct, indirect = set(), set()
+        layer_tests = direct
+        while frontier:
+            targets = [(p, os.fsencode(p.stem) if p.name != "__init__.py" else b"") for p in frontier]
+            consumers = set()
+            for path in pending:
+                possible = [p for p, name in targets if may_import(files[path], name)]
+                if not possible:
+                    continue
+                if path not in imports:
+                    imports[path] = [n for n, _ in statements(ast.parse(files[path]))
+                                     if isinstance(n, (ast.Import, ast.ImportFrom))]
+                if not any(imports_target(node, path, target) for node in imports[path] for target in possible):
+                    continue
+                consumers.add(path)
+                if path.parts[0] == "tests" and path.match("test_*.py"):
+                    layer_tests.add(str(path))
+                elif path.parent == Path("scripts"):
+                    # CLI tests often launch the consumer rather than importing it.
+                    named = Path("tests") / f"test_{path.name}"
+                    if named in files:
+                        indirect.add(str(named))
+            pending -= consumers  # Also breaks cycles and deduplicates diamond imports.
+            frontier = consumers
+            layer_tests = indirect
     except (OSError, RuntimeError, SyntaxError, ValueError, subprocess.SubprocessError):
         return None
-    return found
+    return direct, indirect - direct
 
 
 def checks(paths: set[str], *, explain: bool = False) -> list[list[str]]:
@@ -165,9 +214,11 @@ def checks(paths: set[str], *, explain: bool = False) -> list[list[str]]:
         if consumers is None:
             full["incomplete test import scan"] += 1
         else:
-            if explain and consumers - tests:
-                print(f"Additional direct test consumers: {len(consumers - tests)}")
-            tests.update(consumers)
+            direct, indirect = consumers
+            for kind, selected in (("direct", direct), ("indirect", indirect)):
+                if explain and selected - tests:
+                    print(f"Additional {kind} test consumers: {len(selected - tests)}")
+                tests.update(selected)
 
     plan: list[list[str]] = []
     # Fail fast on package errors and rebuild the gateway before Python smoke
