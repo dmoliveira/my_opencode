@@ -121,27 +121,37 @@ def cache_breakdown(steps: list[dict]) -> list[str]:
     """Account for non-read input without assuming the previous prefix was cacheable."""
     if not isinstance(steps, list):
         raise TypeError
+    first = None
+    unpaired = unknown = 0
     pairs = hits = reads = growth = gap = 0
     peak_growth = peak_gap = (0, "")
-    for number, (before, after) in enumerate(pairwise(steps), 2):
-        delta = growth_between(before, after)
-        if delta is None:
+    for index, after in enumerate(steps):
+        prompt = after.get("prompt") if isinstance(after, dict) else None
+        read = after.get("cacheRead") if isinstance(after, dict) else None
+        if type(prompt) is not int or prompt <= 0 or type(read) is not int or not 0 <= read <= prompt:
+            unknown += 1
             continue
-        read = after.get("cacheRead")
-        if type(read) is not int or not 0 <= read <= after["prompt"]:
+        uncached = prompt - read
+        if not index:
+            # The first measured step can be a large post-compaction request.
+            # Its cost is known even though there is no prior prompt to compare.
+            first = uncached
+            continue
+        delta = growth_between(steps[index - 1], after)
+        if delta is None:
+            unpaired += uncached
             continue
         pairs += 1
         hits += read > 0
         reads += read
         # Reads can exceed the prior prompt (e.g. cached assistant output).
         # Count each non-read token exactly once, including cache writes.
-        uncached = after["prompt"] - read
         added = min(delta, uncached)
         shortfall = uncached - added
         growth += added
         gap += shortfall
         primary = after.get("primary")
-        where = f"step {number}"
+        where = f"step {index + 1}"
         if isinstance(primary, str) and primary in BUCKETS:
             where += f" ({primary})"
         if added > peak_growth[0]:
@@ -149,12 +159,20 @@ def cache_breakdown(steps: list[dict]) -> list[str]:
         if shortfall > peak_gap[0]:
             peak_gap = shortfall, where
     excluded = max(len(steps) - 1, 0) - pairs
+    omitted = f"{excluded} pair{'s' if excluded != 1 else ''} excluded"
+    lines = []
+    if steps:
+        start = "unavailable" if first is None else f"{first:,}"
+        if isinstance(steps[0], dict) and steps[0].get("primary") == "compaction":
+            start += " (compaction)"
+        total = (first or 0) + growth + gap + unpaired
+        label = f"Known uncached (missing steps: {unknown})" if unknown else "Window uncached"
+        extra = f"; unpaired {unpaired:,}" if excluded else ""
+        lines.append(f"{label}: {total:,}; first {start}{extra}")
     if not pairs:
-        return [f"Cache: no comparable follow-ups; {excluded} pairs excluded."]
-    lines = [
-        f"Cache: {hits}/{pairs} follow-ups with reads; {reads:,} tokens read; {excluded} pairs excluded",
-        f"Uncached input: {growth + gap:,} = {growth:,} growth + {gap:,} prior-size gap",
-    ]
+        return [*lines, f"Cache: no comparable follow-ups; {omitted}."]
+    lines.append(f"Cache: {hits}/{pairs} follow-ups with reads; {reads:,} tokens read; {omitted}")
+    lines.append(f"Follow-ups: {growth + gap:,} = {growth:,} growth + {gap:,} prior-size gap")
     peaks = [f"{name} {amount:,} at {where}" for name, (amount, where)
              in (("growth", peak_growth), ("gap", peak_gap)) if amount]
     if peaks:

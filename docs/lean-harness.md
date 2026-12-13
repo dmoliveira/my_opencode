@@ -590,6 +590,15 @@ Five alternating live CLI measurements after warm-up gave median output
 of 957 → 201 bytes and 129.3 → 91.8 ms for the full report versus the
 cache view. The full report also checks configuration and integrations.
 
+Those 91,822 tokens exclude the first request. The current cache view also
+shows the entire measured window: 123,807 uncached tokens, including 31,985
+on the first step. On a second, 22-step window the first request accounted
+for 68,167 of 104,549 uncached tokens (65%). Both first steps were marked
+`compaction`. A high follow-up hit rate can mask a large first read.
+The updated reports were 249 and 220 bytes. They reconciled exactly with
+the per-step counters, as did 24 saved two-turn runs. A window is only
+the steps returned by the service, not lifetime usage across checkpoints.
+
 Replaying the 12 two-turn sessions from the `callers`, `together` and
 `traceback` pairs reconciled every follow-up total. The two zero-read
 follow-ups each had a 1,261-token prior prompt. Their matched baselines
@@ -641,6 +650,41 @@ with and without `--brief`). In that snapshot the last eight steps grew
 the prompt by 10,458 tokens while using 3,982 input tokens excluding
 cache reads. The two numbers answer different questions: how fast the
 window fills, and how much input the provider did not serve from cache.
+
+### Does the next request still contain the failure?
+
+Run `python3.12 -B tests/benchmark_lean_recovery.py` on a Unix host with
+OpenCode V2 and the shared checkout (`--shared PATH` to override). This
+uses a loopback provider, disposable stores and the same absolute paths
+in each arm. Only the 96 exact `cat` commands for generated logs are
+permitted. The provider scripts 24 batches of four calls and a final
+response. The benchmark verifies each unique failure ID in its actual
+tool result before checking where it appeared in later requests.
+
+OpenCode 2.5.1, 272,000-token window, one synthetic input token per four
+serialized message characters. Each unfiltered CI watch was 10,071 bytes;
+`--view ci` returned 197. The synthetic summary contains no failure IDs.
+Counts below include the summary request in the character total, but
+count IDs seen by the **main** model separately.
+
+| Input and compaction | Serialized message characters | Summaries | IDs ever seen | IDs in final request |
+| --- | ---: | ---: | ---: | ---: |
+| Full, background | 11,201,613 | 1 | 92/96 | 4 |
+| Full, on demand | 11,535,573 | 1 | 92/96 | 4 |
+| CI view, background | 538,690 | 0 | 96/96 | 96 |
+
+Four IDs arrived at the compaction boundary. With background summaries,
+neither model received them. On demand, only the summary request contained
+them. In this tool-heavy case, filtering first preserved every ID and cut
+serialized message size by 95.2%. This measures transport and retention,
+not model accuracy, provider billing or the quality of a real summary.
+
+For oversized results, the shared runner now sends the private log path to
+stderr before the preview. A separate unbuffered replay combined the two
+streams and replaced each temporary path with a fixed-length identifier.
+With 9,600-byte previews, moving the path from the end to the beginning
+preserved 28 instead of zero references in the first request after
+compaction. Each log can be reopened locally with `--from-log`.
 
 ## Opt-in Codememory integration
 

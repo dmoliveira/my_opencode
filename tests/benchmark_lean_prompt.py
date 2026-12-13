@@ -79,7 +79,7 @@ def configure(home: Path, port: int) -> None:
     shutil.copyfile(ROOT / "instructions/shell_strategy.md", config / "lean-shell.md")
 
 
-def run(home: Path, project: Path, state: Path) -> None:
+def run(home: Path, project: Path, state: Path, *, timeout: int = 30) -> bytes:
     # Separate stores for every call, even when the instruction path is stable.
     (state / "run").mkdir(parents=True, mode=0o700)
     env = {
@@ -88,11 +88,11 @@ def run(home: Path, project: Path, state: Path) -> None:
         "XDG_STATE_HOME": str(state / "state"), "XDG_CACHE_HOME": str(state / "cache"),
         "XDG_RUNTIME_DIR": str(state / "run"), "GIT_EDITOR": "true", "GIT_TERMINAL_PROMPT": "0",
     }
-    subprocess.run(
+    return subprocess.run(
         ["opencode", "run", "--standalone", "--archived", "--format", "json", "--model", "capture/mock",
          "--agent", "build", "--title", "Fixture", "Reply OK."],
-        cwd=project, env=env, timeout=30, check=True, stdin=subprocess.DEVNULL, capture_output=True,
-    )
+        cwd=project, env=env, timeout=timeout, check=True, stdin=subprocess.DEVNULL, capture_output=True,
+    ).stdout
 
 
 def replay(root: Path) -> dict:

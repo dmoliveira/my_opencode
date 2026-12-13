@@ -177,8 +177,13 @@ into two parts: uncached growth up to the prompt increase and a **prior-size
 gap** when reads fall below the previous prompt. Reads beyond the previous
 prompt reduce uncached growth. A gap is not proof of eviction or a measured
 loss against another run. Peaks use positions in the returned steps,
-starting at one. The first step is a reference, not a follow-up; shrinking
-prompts, compaction steps and incomplete or inconsistent pairs are excluded.
+starting at one. `Window uncached` covers all measured steps returned by
+the service. It includes the **first** request, which may carry a large
+checkpoint, plus comparable follow-ups and any **unpaired** requests
+such as shrinking prompts or later compactions. Those unpaired requests
+do not count toward growth or gaps. `Known uncached` marks a partial sum
+when counters are missing or invalid. A first step marked `compaction`
+is the cost of reading the new window, not of generating its summary.
 
 Both views compare up to eight consecutive steps ending at the last
 measurement. The recent line distinguishes prompt growth from input
