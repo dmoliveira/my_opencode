@@ -15,7 +15,7 @@ from pathlib import Path
 from benchmark_lean_v2 import ROOT, measure, order_options, orders, record_pair, render
 
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "callers", "together",
-         "cache", "ci", "matches", "skills", "parallel")
+         "cache", "ci", "matches", "symbols", "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "ci", "matches", "sections"}
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
@@ -330,14 +330,7 @@ def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str
     return result
 
 
-def related(root: Path, model: str, order: list[str]) -> dict:
-    """Measure tool use directly, holding the returned lines and question fixed."""
-    project = root / "project"
-    scripts = project / "scripts"
-    scripts.mkdir(parents=True)
-    git(project, "init", "-q", "-b", "main")
-    for name in ("code_context.py", "lean_review.py", "symbol_patterns.py"):
-        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+def related_commands(project: Path) -> tuple[dict, str, str]:
     (project / "policy.py").write_text(
         "def retryable(code):\n    return code in {429, 503}\n\n"
         "def delay(attempt):\n    return min(60, 3 * 2 ** attempt)\n"
@@ -357,6 +350,65 @@ def related(root: Path, model: str, order: list[str]) -> dict:
                for group in commands.values()]
     if not outputs[0] or outputs[0] != outputs[1]:
         raise RuntimeError("related lookups returned different evidence")
+    question = ("From the code, what does next_wait return for (429,2,12), (503,5,59), (500,0,60), "
+                "and (503,6,60)? Reply with just the four integers in order separated by spaces.")
+    return commands, question, "12 -1 -1 60"
+
+
+def symbol_commands(project: Path) -> tuple[dict, str, str]:
+    """Each command group must find the same three declarations despite unrelated uses."""
+    (project / "schedule.py").write_text(
+        "from datetime import timedelta\n\n"
+        "def retry_window(seconds):\n    return timedelta(seconds=seconds)\n"
+    )
+    (project / "display.ts").write_text(
+        "const unit = 'seconds';\nconst prefix = 'Retry in';\n\n"
+        "export function formatDelay(seconds: number) { return `${prefix} ${seconds} ${unit}`; }\n"
+    )
+    (project / "event.go").write_text(
+        "package event\n\ntype Receipt struct {\n    Attempt int\n}\n"
+    )
+    (project / "test_client.py").write_text(
+        "from schedule import retry_window as delay\n" + "".join(
+            f"def test_pause_{n}():\n    assert delay({n}).seconds == {n}\n" for n in range(8)
+        )
+    )
+    (project / "client.ts").write_text(
+        "import { formatDelay } from './display';\n"
+        + "".join(f"const label{n} = formatDelay({n});\n" for n in range(8))
+    )
+    (project / "client.go").write_text(
+        "package event\n\n" + "".join(f"var current{n} Receipt\n" for n in range(8))
+    )
+    names = ("formatDelay", "Receipt", "retry_window")
+    cli = "python3 -B scripts/code_context.py symbol "
+    commands = {
+        "baseline": tuple(cli + name for name in names),
+        "candidate": (cli + " ".join(names) + " --definitions",),
+    }
+    expected = "display.ts:4 event.go:3 schedule.py:3"
+    for arm, group in commands.items():
+        rows = [line for cmd in group for line in run(project, sys.executable, *cmd.split()[1:]).splitlines()
+                if b" results; " not in line]
+        if (arm == "candidate" and len(rows) != 3) or any(
+            not any(line.startswith(location + b" ") and name.encode() in line for line in rows)
+            for name, location in zip(names, expected.encode().split(), strict=True)
+        ):
+            raise RuntimeError("symbol fixture lost a declaration")
+    question = ("Where are formatDelay, Receipt and retry_window defined? Reply with just the three "
+                "file:line locations in that order, separated by spaces.")
+    return commands, question, expected
+
+
+def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
+    """Measure actual tool calls with fixture-specific command allowlists and exact answers."""
+    project = root / "project"
+    scripts = project / "scripts"
+    scripts.mkdir(parents=True)
+    git(project, "init", "-q", "-b", "main")
+    for name in ("code_context.py", "lean_review.py", "symbol_patterns.py"):
+        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    commands, question, expected = (symbol_commands if case == "symbols" else related_commands)(project)
     result = {}
     for arm in order:
         group = commands[arm]
@@ -364,15 +416,14 @@ def related(root: Path, model: str, order: list[str]) -> dict:
         (directory / "bin").mkdir()
         (directory / "bin/python3").symlink_to(sys.executable)
         prompt = ("Use only the following shell commands, each once, separately, without chaining:\n"
-                  + "\n".join(group)
-                  + "\nFrom the code, what does next_wait return for (429,2,12), (503,5,59), (500,0,60), "
-                    "and (503,6,60)? Reply with just the four integers in order separated by spaces.")
-        row, answer, calls = measure("related", project, directory, model, prompt)
+                  + "\n".join(group) + "\n" + question)
+        row, answer, calls = measure(case, project, directory, model, prompt)
         shutil.rmtree(directory)
         states = [call["state"] for call in calls]
-        row["passed"] = (sorted(s["input"].get("command", "") for s in states) == sorted(group)
+        row["passed"] = (all(call["tool"] == "shell" for call in calls)
+                         and sorted(s["input"].get("command", "") for s in states) == sorted(group)
                          and all(s["status"] == "completed" for s in states)
-                         and answer.split() == ["12", "-1", "-1", "60"])
+                         and answer.split() == expected.split())
         result[arm] = row
     return result
 
@@ -446,7 +497,7 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             # Reuse the same evidence in both directions. Even a local test
             # log can differ between runs (timings, temp paths, Git IDs).
             evidence = None
-            if case not in {"parallel", "related"}:
+            if case not in {"parallel", "related", "symbols"}:
                 fixture = root / "fixture"
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)
@@ -459,7 +510,7 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
                 elif case == "parallel":
                     pair = {arm: delivery(work / arm, shared, model, arm == "candidate") for arm in order}
                 else:
-                    pair = related(work, model, order)
+                    pair = lookups(case, work, model, order)
                 record_pair(results, pair, order, both_orders)
                 if both_orders:
                     shutil.rmtree(work)

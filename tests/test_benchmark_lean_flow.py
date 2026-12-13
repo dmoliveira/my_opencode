@@ -10,6 +10,26 @@ import benchmark_lean_flow as flow
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def test_symbol_grading_requires_every_permitted_command_once_even_with_the_right_answer(self):
+        attempts = []
+
+        def simulate(task, project, home, model, prompt):
+            commands = prompt.splitlines()[1:-1]
+            attempts.append(len(commands))
+            if len(attempts) == 1:
+                commands[-1] = commands[0]  # Duplicate, leaving one location unchecked.
+            calls = [{"tool": "shell", "state": {"status": "completed", "input": {"command": cmd}}}
+                     for cmd in reversed(commands)]
+            if len(attempts) == 3:
+                calls[0]["state"]["status"] = "error"
+            return {"task_id": task}, "display.ts:4 event.go:3 schedule.py:3", calls
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["symbols"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual(attempts, [3, 1, 1, 3])
+        self.assertEqual([r["passed"] for r in report["baseline"]], [False, True])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [True, False])
+
     def test_both_orders_freeze_one_fixture_and_preserve_each_grade(self):
         visits = []
 

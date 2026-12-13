@@ -30,10 +30,12 @@ and brief text verdicts for the same strict cache regression. `--case ci`
 and `--case matches` replay an entire saved log versus a job summary or
 file index. These tasks measure model consumption of
 one evidence file; local preparation is outside the model timer. The
-evidence and `related` pairs reuse the same project and home paths,
+evidence, `related` and `symbols` pairs reuse the same project and home paths,
 rebuilding the private home for each arm. `related` compares three individual `show`
 commands with one batch, timing the actual tool calls and checking that
-both return identical source. Runs alternate which side goes first;
+both return identical source. `symbols` compares three reference searches
+with one declaration-only scan, also timing the actual tool calls.
+Runs alternate which side goes first;
 `--candidate-first` reverses that order.
 
 For a balanced comparison, `--both-orders` on `benchmark_lean_flow.py` or
@@ -216,6 +218,48 @@ follow-up reused 1,152 tokens. The two pairs saved 1,177 prompt tokens
 each, so uncached input fell 41.9% (5,614 → 3,260) with no cache variation.
 Total elapsed time fell from 10.618 to 9.558 s. Strict evaluation still
 flagged the candidate-first trial for a 158 ms latency increase.
+
+### Batched symbol lookup
+
+`python3 scripts/code_context.py symbol NAME [NAME ...]` uses one source
+scan for up to eight names. Pass `--definitions` when only declarations
+matter. Across 27 names in eight groups, all 7,225 hits, including 165
+declarations, matched individual searches from `65639ce3`. This comparison
+covered 875 file/group combinations before clipping, with 841 ranked rows
+also checked under a 200-result budget.
+
+Five alternating CLI trials per group after warm-up, Python 3.12 on macOS:
+
+| Names | Separate → batch, median ms | Files read | Python parses |
+| --- | ---: | ---: | ---: |
+| `recent_growth usage_report cache_diagnostics` | 262.0 → 87.0 | 1,842 → 614 | 6 → 2 |
+| `changed_files importing_tests` | 187.8 → 102.2 | 1,228 → 614 | 7 → 5 |
+| `run_script run_script_layered run_oc_json` | 563.3 → 190.8 | 1,842 → 614 | 3 → 1 |
+
+Single-name controls were 743.5 → 729.0 ms for `main` and 101.0 →
+99.9 ms for `changed_files`. With the declaration filter, the three
+batches above shrank from 1,216 / 917 / 1,255 bytes to 308 / 202 / 393
+bytes. The first filtered batch took 94.3 vs 93.4 ms unfiltered; the
+filter is useful for reducing output even when it does not save time.
+
+```sh
+python3 tests/benchmark_lean_flow.py --both-orders --case symbols --model 'openai/gpt-6.3-astra#low' > symbols.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input symbols.json
+```
+
+The task asks for the files and line numbers defining three names across
+TypeScript, Go and Python. The model executed each permitted command once
+and returned exact locations in all four runs. Tool output fell from
+1,022 to 152 bytes, calls from three to one per run, with two turns per
+run throughout. Both pairs were faster (5.501 → 4.280 s and 5.874 →
+4.407 s). Total tokens fell from 6,780 to 5,980, including 18 fewer
+initial and 326 fewer follow-up prompt tokens per pair.
+
+Strict evaluation **flagged uncached input**: the baseline read 1,408
+cached tokens in both trials, the candidate zero and 1,280. Uncached
+input rose by 1,064 in the first trial and fell by 216 in the other
+(3,756 → 4,604 overall). Reduced tool calls and latency did not
+guarantee lower uncached input.
 
 ### Python callers
 
