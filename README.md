@@ -62,6 +62,9 @@ for just staged, unstaged and untracked changes (`/check local`). Preview
 with `/check plan` or `/check local plan`. Targeted Python checks follow
 direct and indirect imports to affected tests. CI runs the full suite.
 
+`make validate-static` checks Python syntax, script reachability, configuration
+and documentation. `make validate` runs those checks before the test suite.
+
 `make context BRIEF=1` checks current headroom and recent prompt growth with
 one V2 service read. `make context` also checks configuration and cache reuse.
 `make integration-check` checks shared links and `oc`. `make benchmark` compares

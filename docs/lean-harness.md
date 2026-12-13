@@ -300,6 +300,17 @@ per-request timings in the tables.
 
 ## Local check selection
 
+`make validate-static PYTHON=python3.12` ran in 2.29 s on this branch.
+Full `make validate` now runs those checks before discovery. A dry-run
+comparison retained all 16 commands once and extended syntax checks to
+`tests/benchmark*.py`, which discovery does not run.
+
+The first missing `lean_refresh.py` entry point surfaced after 197.6 s
+of passing unit tests. Removing the same entry point in a disposable
+checkout now failed in 1.31 s; a syntax error in `benchmark_lean_prompt.py`
+failed in 0.45 s (medians of three runs each, no test discovery). This
+shortens feedback for invalid builds; passing builds still run the suite.
+
 Replaying one changed script at a time against 92 test files in the
 `35d6d0a5` checkout yielded 26 targeted plans. Adding direct importers
 increased script/test pairs from 26 to 44 across the same plans. Nine
