@@ -276,6 +276,8 @@ make code-context MODE=symbol QUERY=changed_files
 python3 scripts/code_context.py outline scripts/lean_review.py
 python3 scripts/code_context.py impact scripts/check_changed.py --scope tests
 python3 scripts/code_context.py symbol changed_files --limit 6 --max-bytes 1200
+python3 scripts/code_context.py symbol changed_files importing_tests --scope scripts
+python3 scripts/code_context.py symbol recent_growth cache_diagnostics usage_report --definitions
 python3 scripts/code_context.py callers changed_files --scope tests
 python3 scripts/code_context.py callers recent_growth cache_diagnostics usage_report
 python3 scripts/code_context.py callers recent_growth usage_report --together --scope tests
@@ -313,11 +315,21 @@ are skipped when finding headings. This is a line-based lookup, not a full
 Markdown parser. Document and Python selections can share one budget.
 Only explicitly requested documents are read; code searches skip them.
 
-Use `callers NAME [NAME ...]` to find Python functions and tests that call
-up to eight names. One pass over eligible Python files shares the result
-and byte limits. Duplicate names collapse. Rows alternate between names
-in request order, with tests first for each name.
-Each row gives the first call line, qualified owner and number of static
+Use `symbol NAME [NAME ...]` for definitions and references or
+`callers NAME [NAME ...]` for Python functions and tests that call them.
+Both accept up to eight names in a single scan with shared result and
+byte limits. Duplicate names collapse. Rows alternate in request order,
+with definitions first for each name, then tests, then other references.
+The same line can match several names, including both an imported name
+and its alias. Limit unrelated matches with `--scope PATH`.
+
+Add `--definitions` to `symbol` when looking for declarations across
+unknown files. This skips references and imports before ranking and
+counting. Python includes function and class signatures and simple module
+and class bindings; other supported languages use the outline patterns.
+Use `show` for the body once you know the file and name.
+
+In `callers` mode, each row gives the first call line, qualified owner and number of static
 call sites, including repeated calls on one line. Pass a named owner to
 `show` to inspect its body. Calls in lambdas and comprehensions count
 toward the enclosing owner; defaults and decorators count toward the
