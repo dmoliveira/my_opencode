@@ -57,6 +57,8 @@ a [cache breakdown](#shrinking-requests-and-resumed-sessions).
 against the same [checkpoint counters](#one-snapshot-for-pressure-and-cache).
 `gap` checks whether the [largest individual gap](#locating-a-large-gap)
 can be distinguished from a larger shrink and a smaller, later gap.
+`totals` compares two commands with one for the same
+[window and session counters](#window-and-session-totals).
 `receipt` runs [the same local validation](#concise-check-results) with
 and without the command trace.
 Runs alternate which side goes first;
@@ -1252,6 +1254,38 @@ Across both orders elapsed time fell from 11.375 to 9.051 s and uncached
 input from 5,006 to 3,454 tokens. The strict check passed. Prompt size
 fell by 136 tokens per pair. One pair also had 1,280 extra cache reads,
 which accounted for most of the uncached savings.
+
+### Window and session totals
+
+`make context TOTALS=1` reports cumulative prompt input for the current
+session. It reads `tokens` from the session record, without fetching
+messages. Prompt input is `input + cache.write + cache.read`. Uncached
+input includes writes once. Output and reasoning are separate counters.
+
+The V2 context usage endpoint covers only the **active window**, even
+for the field named `cache.session`. After 12 compactions, its input
+excluding reads matched the 18 returned steps (71,255 tokens). The
+session record reported 6,901,501. Comparing the two scopes can explain
+why a high session read share coexists with a costly new window.
+
+Use `make context CACHE=1 TOTALS=1` to see both. It overlaps two
+independent service reads. On that fixed window, ten alternating pairs
+after warm-up returned the same 322 bytes with separate `--cache` and
+`--totals` commands as with `--cache --totals`. Median time fell from
+173.66 to 91.40 ms (47.4%, OpenCode 2.5.1, macOS, Python 3.12).
+
+```sh
+python3 tests/benchmark_lean_flow.py --case totals --both-orders --model 'openai/gpt-6.3-astra#low' > totals.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input totals.json
+```
+
+`totals` replays fixed counters, including 4,608 synthetic cache writes.
+All four runs returned the exact five numbers from the same 394 bytes.
+Strict evaluation passed: shell calls fell from four to two, with four
+model requests per arm. Elapsed time fell from 13.130 to 9.871 s (24.8%)
+and total tokens from 6,356 to 6,160. Each pair saved 62 prompt tokens.
+One combined run also read 1,280 more cached tokens, accounting for most
+of the observed drop in uncached input (4,908 → 3,504).
 
 ### Locating a large gap
 
