@@ -51,6 +51,8 @@ with one declaration-only scan, also timing the actual tool calls.
 [literal lookup](#focused-excerpts) across the same files.
 `focus-fit` compares [one adaptive page](#fitting-more-matches-on-one-page)
 with fixed one-line context and the requested continuations.
+`focus-resume` measures [three remaining reads](#resuming-several-files)
+separately and in one call, with identical evidence.
 `continue` splits that question over two messages in the same archived
 session. `group` and `group-full` [vary the message boundary](#grouping-known-questions)
 while keeping the evidence fixed. `shrink` compares a step table with
@@ -428,6 +430,55 @@ evaluation **flagged uncached input**, 5,268 → 5,970. Both pairs saved
 417 prompt tokens. In baseline-first order the candidate read 1,408
 fewer cached tokens (+991 uncached); in reverse order it read 128 fewer
 (−289 uncached).
+
+### Resuming several files
+
+`focus --resume N ...` takes the next matching line for each file in the
+original order. A zero skips a finished file. All active files share one
+Git lookup. The command checks each starting line before printing results.
+At `f0e7895a`, searching `scripts/check_changed.py` and
+`tests/test_check_changed.py` for `--` left eight of 33 hits for the next
+page. `--resume 264 385` returned exactly the 1,541 bytes of the two
+separate `--line` commands.
+
+Of 144 multi-file queries on that revision, 24 had two or three files
+with continuations. All strategies returned the same 2,142 matching lines
+including the 588 first-page hits. The table counts only follow-ups:
+
+| Strategy | CLI calls | File parses | Output bytes |
+| --- | ---: | ---: | ---: |
+| One file per call | 94 | 94 | 176,494 |
+| One shared page per call | 75 | 125 | 163,127 |
+| One page of capacity per active file | 47 | 80 | 174,758 |
+
+The default is **25 hits and 3,200 bytes per call**. Sharing that budget
+can cause another parse of a long file even when it saves a command.
+Across four alternating sweeps, median CLI time for the first two rows
+was 18.655 → 17.741 s (macOS, Python 3.12). Eighteen queries got faster,
+six slower. Eight returned more bytes. With `--context 0` in both arms,
+follow-up bytes increased from 137,261 to 140,080.
+
+If you need all remaining hits, the last row uses `--limit 50 --max-bytes
+6400` for two active files and `--limit 75 --max-bytes 9600` for three.
+No query needed more parses that way, but six returned more bytes and the
+largest individual result grew from 3,177 to 9,341 bytes.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case focus-resume --both-orders --model 'openai/gpt-6.3-astra#low' > focus-resume.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input focus-resume.json
+```
+
+This fixture derives the three starting lines from a common first page
+of 12 hits before timing either arm. Three separate commands and one
+`--resume 20 23 21` returned the same 1,498 bytes. The combined call was
+faster in all 12 alternating local pairs after warm-up (688 → 179 ms
+median including startup).
+
+All four model runs gave the exact nine values. Shell calls fell from
+six to two, with four model requests per arm. Elapsed time fell from
+20.213 to 17.738 s and total tokens from 7,182 to 6,838. Strict evaluation
+**flagged uncached input**: 4,096 → 4,124. Each pair saved 114 prompt
+tokens but read 128 fewer cached tokens, a net increase of 14 uncached.
 
 ### Batched symbol lookup
 
