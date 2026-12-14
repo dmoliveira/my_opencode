@@ -643,16 +643,28 @@ def terminate_process(
     grace_seconds: float = 1.0,
     *,
     expected_start_fingerprint: str | None = None,
+    child: subprocess.Popen[bytes] | None = None,
 ) -> str:
     target = int(pgid or pid)
     if pgid and hasattr(os, "killpg"):
-        alive = lambda: is_process_group_alive(target)
-        if not alive():
+        if not is_process_group_alive(target):
             return "already-stopped"
         if expected_start_fingerprint and not process_group_identity_matches(
             target, expected_start_fingerprint
         ):
             return "identity-mismatch"
+
+        # Verify the leader first. On macOS even a zombie can keep killpg(pgid, 0)
+        # positive. Only the spawning worker has a handle to collect its status.
+        def reaped() -> bool:
+            return child is not None and child.pid == target and child.poll() is not None
+
+        if reaped() and not is_process_group_alive(target):
+            return "already-stopped"
+
+        def alive() -> bool:
+            reaped()
+            return is_process_group_alive(target)  # Descendants may outlive the leader.
     else:
         alive = lambda: is_pid_alive(pid)
         if not alive():
@@ -668,8 +680,8 @@ def terminate_process(
             os.kill(pid, signal.SIGTERM)
     except OSError as exc:
         return "not-found" if exc.errno == errno.ESRCH else "signal-failed"
-    deadline = time.time() + grace_seconds
-    while time.time() < deadline:
+    deadline = time.monotonic() + grace_seconds
+    while time.monotonic() < deadline:
         if not alive():
             return "terminated"
         time.sleep(0.05)
@@ -690,12 +702,28 @@ def terminate_process(
             os.kill(pid, signal.SIGKILL)
     except OSError as exc:
         return "terminated" if exc.errno == errno.ESRCH else "signal-failed"
-    kill_deadline = time.time() + max(0.1, grace_seconds)
-    while time.time() < kill_deadline:
+    kill_deadline = time.monotonic() + max(0.1, grace_seconds)
+    while time.monotonic() < kill_deadline:
         if not alive():
             return "killed"
         time.sleep(0.05)
     return "kill-pending"
+
+
+def _terminate_child_group(
+    process: subprocess.Popen[bytes],
+    process_start: str | None,
+    *,
+    grace_seconds: float = 1.0,
+) -> str:
+    """Stop a gate launched with start_new_session, retaining its exit status."""
+    return terminate_process(
+        process.pid,
+        process.pid,
+        grace_seconds=grace_seconds,
+        expected_start_fingerprint=process_start,
+        child=process,
+    )
 
 
 def terminate_pid(pid: int, grace_seconds: float = 1.0) -> str:
@@ -2052,11 +2080,7 @@ def _settle_unadmitted_lease_gate(
     try:
         process.wait(timeout=5)
     except subprocess.TimeoutExpired:
-        action = terminate_process(
-            process.pid,
-            process.pid,
-            expected_start_fingerprint=process_start,
-        )
+        action = _terminate_child_group(process, process_start)
         containment_proven = termination_proves_containment(action)
         try:
             process.wait(timeout=3)
@@ -2108,21 +2132,13 @@ def _settle_spawned_lease_exception(
         process.wait(timeout=1)
     except subprocess.TimeoutExpired:
         pass
-    action = terminate_process(
-        process.pid,
-        process.pid,
-        expected_start_fingerprint=process_start,
-    )
+    action = _terminate_child_group(process, process_start)
     try:
         process.wait(timeout=3)
     except subprocess.TimeoutExpired:
         pass
     if process.returncode is not None and not termination_proves_containment(action):
-        action = terminate_process(
-            process.pid,
-            process.pid,
-            expected_start_fingerprint=process_start,
-        )
+        action = _terminate_child_group(process, process_start)
     if drain_thread is not None and drain_thread.ident is not None:
         drain_thread.join(timeout=5)
     elif process.stdout is not None:
@@ -2385,7 +2401,7 @@ def _run_lease_job(job: dict) -> tuple[str, int | None]:
         return result, None
     if process_start is None:
         os.close(write_fd)
-        terminate_process(process.pid, process.pid)
+        _terminate_child_group(process, process_start)
         process.wait(timeout=5)
         drain_thread.join(timeout=5)
         result = _finish_prestart_attempt(
@@ -2486,49 +2502,27 @@ def _run_lease_job(job: dict) -> tuple[str, int | None]:
         while process.poll() is None:
             if keeper.lease_lost:
                 lease_lost = True
-                terminate_process(
-                    process.pid,
-                    process.pid,
-                    expected_start_fingerprint=process_start,
-                )
+                _terminate_child_group(process, process_start)
                 break
             if not _lease_attempt_is_active(job_id, attempt_id):
                 cancelled = True
-                terminate_process(
-                    process.pid,
-                    process.pid,
-                    expected_start_fingerprint=process_start,
-                )
+                _terminate_child_group(process, process_start)
                 break
             now = time.monotonic()
             if now >= deadline:
                 timed_out = True
-                terminate_process(
-                    process.pid,
-                    process.pid,
-                    expected_start_fingerprint=process_start,
-                )
+                _terminate_child_group(process, process_start)
                 break
             time.sleep(0.05)
         try:
             process.wait(timeout=3)
         except subprocess.TimeoutExpired:
-            terminate_process(
-                process.pid,
-                process.pid,
-                grace_seconds=0.1,
-                expected_start_fingerprint=process_start,
-            )
+            _terminate_child_group(process, process_start, grace_seconds=0.1)
             try:
                 process.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 pass
-        containment_action = terminate_process(
-            process.pid,
-            process.pid,
-            grace_seconds=0.2,
-            expected_start_fingerprint=process_start,
-        )
+        containment_action = _terminate_child_group(process, process_start, grace_seconds=0.2)
         containment_proven = termination_proves_containment(containment_action)
         drain_thread.join(timeout=5)
         exit_code = process.returncode
@@ -2774,7 +2768,7 @@ def _run_single_job(job: dict) -> tuple[str, int | None]:
 
         exit_code: int | None
         if process_start is None:
-            terminate_process(process.pid, process.pid)
+            _terminate_child_group(process, process_start)
             process.wait(timeout=2)
             exit_code = process.returncode
         else:
@@ -2785,22 +2779,13 @@ def _run_single_job(job: dict) -> tuple[str, int | None]:
                 exit_code = process.returncode
             except subprocess.TimeoutExpired:
                 timed_out = True
-                terminate_process(
-                    process.pid,
-                    process.pid,
-                    expected_start_fingerprint=process_start,
-                )
+                _terminate_child_group(process, process_start)
                 try:
                     process.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     pass
                 exit_code = None
-        containment_action = terminate_process(
-            process.pid,
-            process.pid,
-            grace_seconds=0.2,
-            expected_start_fingerprint=process_start,
-        )
+        containment_action = _terminate_child_group(process, process_start, grace_seconds=0.2)
         containment_failed = (
             not termination_proves_containment(containment_action)
         )

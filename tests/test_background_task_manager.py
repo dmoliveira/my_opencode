@@ -6,6 +6,7 @@ import errno
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -372,6 +373,52 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                     "signal-failed",
                     bg.terminate_process(12345, 12345, grace_seconds=0),
                 )
+
+    def test_worker_reaps_its_leader_before_deciding_whether_to_escalate(self) -> None:
+        # Model a platform where an exited leader remains in the group until
+        # its Popen handle collects the exit status.
+        def check_group(descendant: bool) -> None:
+            sent = []
+            leader_reaped = False
+
+            def poll():
+                nonlocal leader_reaped
+                leader_reaped = bool(sent)
+                return -signal.SIGTERM if leader_reaped else None
+
+            def group_alive(_pgid):
+                return not leader_reaped or (descendant and signal.SIGKILL not in sent)
+
+            with (
+                patch.object(bg, "is_process_group_alive", side_effect=group_alive),
+                patch.object(bg, "process_group_identity_matches", return_value=True),
+                patch.object(bg.os, "killpg", side_effect=lambda _, sig: sent.append(sig)),
+            ):
+                action = bg._terminate_child_group(
+                    SimpleNamespace(pid=12345, poll=poll),
+                    SYNTHETIC_FINGERPRINT,
+                    grace_seconds=0,
+                )
+                self.assertEqual("killed" if descendant else "terminated", action)
+                self.assertEqual(
+                    [signal.SIGTERM, signal.SIGKILL] if descendant else [signal.SIGTERM],
+                    sent,
+                )
+
+        for descendant in (False, True):
+            with self.subTest(descendant=descendant):
+                check_group(descendant)
+
+    def test_worker_rechecks_group_identity_after_reaping_the_leader(self) -> None:
+        with (
+            patch.object(bg, "is_process_group_alive", return_value=True),
+            patch.object(bg, "process_group_identity_matches", side_effect=[True, False]),
+            patch.object(bg.os, "killpg") as send,
+        ):
+            leader = SimpleNamespace(pid=12345, poll=lambda: -signal.SIGTERM if send.called else None)
+            result = bg._terminate_child_group(leader, SYNTHETIC_FINGERPRINT, grace_seconds=0)
+            self.assertEqual("identity-mismatch", result)
+            send.assert_called_once_with(12345, signal.SIGTERM)
 
     def test_concurrent_runners_execute_one_legacy_reservation(self) -> None:
         marker = self.root / "executions.txt"
