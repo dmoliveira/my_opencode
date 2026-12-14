@@ -39,8 +39,8 @@ lean-refresh: ## Preview workflow updates from the installed commit (BASE=sha)
 integration-check: ## Check optional Codememory and shared links without opening stores
 	@$(PYTHON) -B scripts/check_integrations.py
 
-context: ## Inspect V2 usage and drift (BRIEF=1, CACHE=1 or both for one session read)
-	@$(PYTHON) -B scripts/lean_context.py $(if $(filter 1,$(BRIEF)),--brief) $(if $(filter 1,$(CACHE)),--cache)
+context: ## Inspect V2 usage and drift (BRIEF=1/CACHE=1: window; TOTALS=1: whole session)
+	@$(PYTHON) -B scripts/lean_context.py $(if $(filter 1,$(BRIEF)),--brief) $(if $(filter 1,$(CACHE)),--cache) $(if $(filter 1,$(TOTALS)),--totals)
 
 .PHONY: code-context
 code-context: ## Inspect code, e.g. make code-context MODE=symbol QUERY=changed_files

@@ -199,6 +199,19 @@ For both questions at once, use `make context BRIEF=1 CACHE=1` or
 shows room until compaction, the cost of the first request, and how much
 uncached input came from prompt growth versus a prior-size gap.
 
+**Window or session?** The window starts over at compaction. For prompt
+totals across the entire current session, use `make context TOTALS=1`
+or `python3 scripts/lean_context.py --totals`. This reads the session
+record once and prints only prompt counts: cache reads and their share,
+plus uncached input including writes. It does not fetch messages.
+
+Use `make context CACHE=1 TOTALS=1` to compare the window with the
+session. Add `BRIEF=1` for headroom. These views read the two endpoints
+concurrently. The session already includes the window; don't add them.
+The reads can straddle a step, so a subtraction is not an exact count
+for earlier windows. If one view fails, the other is still shown and the
+command exits nonzero.
+
 If a single follow-up has a prior-size gap of at least 2,048 tokens,
 `Peak gap` identifies the largest one. Both cache views show the previous
 and current prompt sizes and the reported read for that step. `next read`
@@ -270,7 +283,7 @@ compaction, the report labels any available estimate and omits headroom.
 `CONTEXT_BUDGET=3200` sets the default guidance threshold; exceeding it returns
 nonzero. Other warnings are informational.
 
-`make context` also reports input excluding cache reads, including writes.
+`make context` also reports window input excluding cache reads, including writes.
 For adjacent available steps with at least 4,096 prompt tokens each, it
 flags reads below 75% of the **smaller** prompt with a gap of at least
 2,048 tokens. Pairs crossing a compaction, a non-increasing event sequence

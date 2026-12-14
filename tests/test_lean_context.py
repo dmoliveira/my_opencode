@@ -4,7 +4,7 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from lean_context import (
@@ -19,6 +19,65 @@ from render_lean_v2 import render
 
 
 class ContextTests(unittest.TestCase):
+    def test_totals_use_only_session_prompt_counters_including_writes_once(self):
+        info = {"id": "ses_fixture", "title": "PRIVATE", "metadata": {"secret": "PRIVATE"},
+                "tokens": {"input": 9400, "output": 8888, "reasoning": 7777, "cache": {"read": 90000, "write": 600}}}
+        output = io.StringIO()
+        with (patch.dict(os.environ, OPENCODE_SESSION_ID="ses_fixture"),
+              patch("lean_context.get", return_value=info) as get, redirect_stdout(output)):
+            self.assertEqual(main(["--totals"]), 0)
+        get.assert_called_once_with("session/ses_fixture")
+        self.assertEqual(output.getvalue(), "Session prompt: 100,000 = 90,000 cache reads (90.0%)"
+                         " + 10,000 uncached (includes 600 writes)\n")
+
+    def test_post_compaction_views_do_not_substitute_window_counters_for_session_totals(self):
+        info = {"id": "ses_fixture", "tokens": {"input": 6000, "cache": {"read": 24000, "write": 0}}}
+        usage = {"sessionID": "ses_fixture", "compactionCount": 3,
+                 "window": {"measured": 5000, "compactionTrigger": 6000, "limit": 8000},
+                 "cache": {"session": {"input": 3900, "cacheRead": 1000, "cacheWrite": 100}},
+                 "steps": [{"prompt": 5000, "cacheRead": 1000, "primary": "compaction"}]}
+        responses = {"session/ses_fixture": info,
+                     "experimental/session/ses_fixture/context/usage?topItems=1&includeText=false": usage}
+        for flags, expected in ((["--brief"], "window 20.0%"),
+                                (["--brief", "--cache"], "Window uncached: 4,000; first 4,000 (compaction)")):
+            output = io.StringIO()
+            with (patch.dict(os.environ, OPENCODE_SESSION_ID="ses_fixture"),
+                  patch("lean_context.get", side_effect=responses.__getitem__) as get, redirect_stdout(output)):
+                self.assertEqual(main([*flags, "--totals"]), 0)
+            self.assertCountEqual(get.call_args_list, [call(path) for path in responses])
+            self.assertIn(expected, output.getvalue())
+            self.assertIn("3 so far", output.getvalue())
+            self.assertIn("Session prompt: 30,000 = 24,000 cache reads (80.0%) + 6,000 uncached", output.getvalue())
+
+    def test_session_totals_reject_invalid_or_unrelated_counts_and_keep_the_available_view(self):
+        zero = {"id": "ses_fixture", "tokens": {"input": 0, "cache": {"read": 0, "write": 0}}}
+        window = {"steps": [{"prompt": 5400, "cacheRead": 4400}]}
+
+        def run(info, usage):
+            output = io.StringIO()
+            with (patch.dict(os.environ, OPENCODE_SESSION_ID="ses_fixture"),
+                  patch("lean_context.get", side_effect=lambda p: info if p.startswith("session/") else usage),
+                  redirect_stdout(output)):
+                code = main(["--cache", "--totals"])
+            return code, output.getvalue()
+
+        invalid = [None, [], {**zero, "id": "ses_PRIVATE"}, {"id": "ses_fixture", "tokens": {}}]
+        for cache in (None, {"read": 7}, {"read": False, "write": 0},
+                      {"read": 5, "write": -1}, {"read": "PRIVATE", "write": 0}):
+            invalid.append({"id": "ses_fixture", "tokens": {"input": 42, "cache": cache}})
+        for info in invalid:
+            code, text = run(info, window)
+            self.assertEqual(code, 1)
+            self.assertIn("Window uncached: 1,000", text)
+            self.assertIn("Session totals unavailable", text)
+            self.assertNotIn("Session prompt:", text)
+            self.assertNotIn("PRIVATE", text)
+        code, text = run(zero, {**window, "sessionID": "ses_PRIVATE"})
+        self.assertEqual(code, 1)
+        self.assertIn("Context unavailable", text)
+        self.assertNotIn("Window uncached", text)
+        self.assertIn("Session prompt: 0 (cache read share unavailable)", text)
+
     def test_combined_view_uses_one_snapshot_and_separates_checkpoint_growth_and_gaps(self):
         usage = {
             "window": {"measured": 9600, "limit": 12000, "compactionTrigger": 9900},
@@ -384,7 +443,8 @@ class ContextTests(unittest.TestCase):
         }
         lines, _ = report([], [], [], [], usage, 800)
         self.assertIn("Compaction: 500 tokens to trigger (9,000)", lines)
-        self.assertIn("Cache read share: last unavailable, session 60.0%", lines)
+        self.assertIn("Cache read share: last unavailable, window 60.0%", lines)
+        self.assertIn("Window input excluding cache reads: 40 (includes 10 cache writes)", lines)
         self.assertIn("Largest context estimates: shell 7,200, chat 400", lines)
         self.assertNotIn("PRIVATE", str(lines))
         usage["window"]["measured"] = 9100

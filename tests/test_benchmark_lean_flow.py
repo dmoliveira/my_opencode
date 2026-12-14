@@ -340,6 +340,40 @@ class FlowBenchmarkTests(unittest.TestCase):
         self.assertFalse(report["baseline"][0]["passed"])
         self.assertTrue(report["candidate"][0]["passed"])
 
+    def test_totals_hold_evidence_fixed_and_reject_swapped_scopes_or_missing_writes(self):
+        reports = []
+        visits = []
+
+        def simulate(task, project, home, model, prompt):
+            commands = prompt.splitlines()[1:-1]
+            visits.append(len(commands))
+            tokens = json.loads((project / "session.json").read_bytes())["tokens"]
+            steps = json.loads((project / "usage.json").read_bytes())["steps"]
+            costs = [s["prompt"] - s["cacheRead"] for s in steps]
+            reads, writes = tokens["cache"]["read"], tokens["cache"]["write"]
+            facts = [tokens["input"] + writes, sum(costs), reads, writes, costs[0]]
+            outputs = [flow.run(project, sys.executable, *cmd.split()[1:]).decode() for cmd in commands]
+            reports.append("".join(outputs))
+            self.assertNotIn("PRIVATE", reports[-1])
+            for n in facts:
+                self.assertIn(f"{n:,}", reports[-1])
+            if len(visits) == 1:
+                facts[:2] = reversed(facts[:2])
+            elif len(visits) == 3:
+                facts[0] -= writes
+            calls = [{"tool": "shell", "state": {"status": "completed", "input": {"command": command},
+                                                  "output": output}}
+                     for command, output in zip(commands, outputs, strict=True)]
+            return {"task_id": task}, " ".join(map(str, facts)), calls
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["totals"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual(visits, [2, 1, 1, 2])
+        self.assertEqual(len(set(reports)), 1)
+        self.assertEqual([r["passed"] for r in report["baseline"]], [False, True])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [True, False])
+        self.assertEqual({r["evidence_bytes"] for rows in report.values() for r in rows}, {len(reports[0].encode())})
+
     def test_receipt_preserves_scope_and_grades_file_counts_from_real_checks(self):
         reports = []
 

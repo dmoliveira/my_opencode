@@ -28,11 +28,12 @@ from lean_context import cache_breakdown
 NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
 REPORTS = ("report", "compact-report", "mixed-report")
+TRIAGE = ("triage", "gap", "totals")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file"}
 GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
 SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", *REPORTS, "traceback", "outline", "definition", "sections", "related", "resolve",
-         "callers", "together", "cache", "reuse", "turn-cache", "triage", "gap", "shrink", "ci", "matches",
+         "callers", "together", "cache", "reuse", "turn-cache", *TRIAGE, "shrink", "ci", "matches",
          "symbols", "focus", "continue", "group", "group-full", "receipt", *FRESH, *INLINE, *GUIDES, "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
                  *REPORTS, *FRESH, *INLINE}
@@ -738,9 +739,9 @@ def receipt_commands(project: Path) -> tuple[dict, str, str]:
     return {"baseline": (cli + " --verbose",), "candidate": (cli,)}, question, "PASS 4 3 2 9"
 
 
-def triage_commands(project: Path, *, gap: bool = False) -> tuple[dict, str, str]:
+def triage_commands(project: Path, case: str) -> tuple[dict, str, str]:
     """Replay fixed post-checkpoint counts through the real context CLI."""
-    if gap:
+    if case == "gap":
         # Measured first nine steps, then a larger unpaired shrink and a
         # smaller paired gap. Neither the last step nor the total is the peak.
         prompts = [63483, 64625, 67411, 69998, 71025, 71053, 73374, 82246, 90834, 86006, 92137, 95360]
@@ -769,18 +770,34 @@ def triage_commands(project: Path, *, gap: bool = False) -> tuple[dict, str, str
     # Both arms exercise the real CLI. Replace the service boundary so a
     # benchmark can never inspect its own changing session or a user's data.
     (scripts / "replay.py").write_text(
-        "import json, os, lean_context\n"
+        "import json, os, sys, lean_context\n"
         "from pathlib import Path\n"
         "from unittest.mock import patch\n"
         "os.environ['OPENCODE_SESSION_ID'] = 'ses_fixture'\n"
-        "with patch.object(lean_context, 'get', return_value=json.loads(Path('usage.json').read_bytes())) as get:\n"
+        "responses = {}\n"
+        "if '--brief' in sys.argv or '--cache' in sys.argv:\n"
+        "    responses['experimental/session/ses_fixture/context/usage?topItems=1&includeText=false'] = 'usage.json'\n"
+        "if '--totals' in sys.argv:\n"
+        "    responses['session/ses_fixture'] = 'session.json'\n"
+        "def get_fixture(path): return json.loads(Path(responses[path]).read_bytes())\n"
+        "with patch.object(lean_context, 'get', side_effect=get_fixture) as get:\n"
         "    code = lean_context.main()\n"
-        "    get.assert_called_once_with('experimental/session/ses_fixture/context/usage?topItems=1&includeText=false')\n"
+        "    assert sorted(c.args[0] for c in get.call_args_list) == sorted(responses)\n"
         "    raise SystemExit(code)\n"
     )
     cli = "python3 -B scripts/replay.py "
+    if case == "totals":
+        # Include writes so substituting raw input or double-counting writes fails.
+        info = {"id": "ses_fixture", "title": "PRIVATE", "tokens": {
+            "input": 631279, "output": 95112, "reasoning": 10985, "cache": {"read": 20736000, "write": 4608}}}
+        (project / "session.json").write_text(json.dumps(info))
+        commands = {"baseline": (cli + "--cache", cli + "--totals"), "candidate": (cli + "--cache --totals",)}
+        question = ("Give uncached input for the whole session, then for the current window. Next give session "
+                    "cache reads, session cache writes and uncached input on the first request in this window. "
+                    "Reply with just five integers without commas, separated by spaces.")
+        return commands, question, "635887 113266 20736000 4608 52580"
     commands = {"baseline": (cli + "--brief", cli + "--cache"), "candidate": (cli + "--brief --cache",)}
-    if gap:
+    if case == "gap":
         question = ("How many tokens remain until compaction? Then for the largest single prior-size gap "
                     "on a non-shrinking follow-up, give the step number, gap, cache read and next step's cache read. "
                     "Reply with just five integers without commas, separated by spaces.")
@@ -859,8 +876,8 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
     scripts = project / "scripts"
     scripts.mkdir(parents=True)
     git(project, "init", "-q", "-b", "main")
-    if case in ("triage", "gap"):
-        commands, question, expected = triage_commands(project, gap=case == "gap")
+    if case in TRIAGE:
+        commands, question, expected = triage_commands(project, case)
     else:
         for name in ("code_context.py", "lean_review.py", "symbol_patterns.py"):
             shutil.copyfile(ROOT / "scripts" / name, scripts / name)
@@ -911,6 +928,11 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
             output = states[0].get("output", "") if len(states) == 1 else ""
             row["passed"] &= ("check-changed: PASS" in output and
                               ("+ git --no-pager diff" if arm == "baseline" else "Running 5 commands:") in output)
+            row["evidence_bytes"] = len(output.encode())
+        if case == "totals":
+            output = "".join(s.get("output", "") for s in states)
+            row["passed"] &= (output.count("Window uncached:") == output.count("Session prompt:") == 1
+                              and "PRIVATE" not in output)
             row["evidence_bytes"] = len(output.encode())
         result[arm] = row
     return result
@@ -991,7 +1013,7 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             # log can differ between runs (timings, temp paths, Git IDs).
             evidence = None
             if case not in {"parallel", "related", "symbols", "resolve", "focus", "continue", "group", "group-full",
-                            "triage", "gap", "receipt", *GUIDES}:
+                            *TRIAGE, "receipt", *GUIDES}:
                 fixture = root / "fixture"
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)
