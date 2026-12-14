@@ -674,6 +674,30 @@ without changing source files. Six healthy checkpointed previews per
 revision returned identical reports (106.5 → 105.4 ms median). Active
 WAL previews still pin the snapshot and validate headers and frames.
 
+### Gateway process fixtures
+
+On POSIX, three gateway regression tests use synthetic `ps`, `top`,
+`sysctl` and `lsof` output on a temporary `PATH`. They exercise the
+real process parser with a known parent session, two OpenCode processes
+and an unrelated 12 GiB process. Four alternating trials on macOS
+against `f6479539` took 12.104 → 2.405 s median for the three tests.
+All 32 CLI calls preserved the expected refusals, reasons and quick fixes.
+
+`make selftest` still exercises the host sampler on the first gateway
+status call. Seven later calls use the fixture, including a doctor check
+for a 1.5 GiB footprint warning. Two full Python 3.12 self-test pairs
+ran in opposite orders with the same eight gateway commands and exits:
+
+| Order | Gateway calls, seconds | Whole self-test, seconds |
+| --- | ---: | ---: |
+| Baseline first | 26.445 → 21.075 | 148.398 → 252.533 |
+| Candidate first | 23.030 → 7.979 | 139.197 → 127.577 |
+
+All four runs passed. The first pair spent 121.953 → 231.458 s outside
+gateway commands. In the reverse pair, none of the 734 other subprocess
+calls per arm inherited the fixture path. The samples show less time in
+gateway checks, with inconsistent end-to-end timing.
+
 ## Model routing
 
 To change only the model, use `--candidate-model` instead of `--baseline`.

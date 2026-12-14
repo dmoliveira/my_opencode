@@ -3061,6 +3061,33 @@
   },
   {
     "language": "python",
+    "file": "selftest_gateway.py",
+    "function": "gateway_pressure_path",
+    "kind": "path.chmod",
+    "destination": "binary",
+    "count": 1,
+    "classification": "isolated_fixture_exemption"
+  },
+  {
+    "language": "python",
+    "file": "selftest_gateway.py",
+    "function": "gateway_pressure_path",
+    "kind": "path.mkdir",
+    "destination": "directory",
+    "count": 1,
+    "classification": "isolated_fixture_exemption"
+  },
+  {
+    "language": "python",
+    "file": "selftest_gateway.py",
+    "function": "gateway_pressure_path",
+    "kind": "path.write_text",
+    "destination": "binary",
+    "count": 1,
+    "classification": "isolated_fixture_exemption"
+  },
+  {
+    "language": "python",
     "file": "session_sidecar_security.py",
     "function": "_cleanup_owned_name",
     "kind": "os.unlink",
