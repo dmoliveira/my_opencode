@@ -954,21 +954,27 @@ class BackgroundTaskManagerTest(unittest.TestCase):
             bg._best_effort_release(identity, self.root / "leases.json")
 
     def test_unexpected_periodic_heartbeat_failure_contains_worker(self) -> None:
+        started = self.root / "worker-started"
         with (
             self.patched_store(),
             patch.object(bg, "LEASE_EXECUTION_ENABLED", True),
         ):
             job, config_path = self.enqueue_lease(
-                [sys.executable, "-c", "import time; time.sleep(30)"],
+                [
+                    sys.executable,
+                    "-c",
+                    f"import pathlib,time; pathlib.Path({str(started)!r}).touch(); time.sleep(30)",
+                ],
                 ttl_seconds=1,
             )
             real_heartbeat = bg.heartbeat_lease
             calls = 0
 
-            def fail_after_initial(*args, **kwargs):
+            def fail_during_execution(*args, **kwargs):
                 nonlocal calls
                 calls += 1
-                if calls > 1:
+                # A slow first launch can outlast the first renewal interval.
+                if calls > 1 and started.is_file():
                     raise RuntimeError("unexpected heartbeat failure")
                 return real_heartbeat(*args, **kwargs)
 
@@ -979,7 +985,7 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                     return_value=self.source_runner(config_path),
                 ),
                 patch.object(
-                    bg, "heartbeat_lease", side_effect=fail_after_initial
+                    bg, "heartbeat_lease", side_effect=fail_during_execution
                 ),
                 patch.object(
                     bg,
@@ -992,6 +998,7 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                 )
                 status, _ = bg._run_lease_job(leased[0])
 
+            self.assertTrue(started.is_file())
             self.assertEqual("reconciling", status)
             self.assertGreaterEqual(calls, 2)
             self.assertEqual(0, release_spy.call_count)
@@ -999,6 +1006,7 @@ class BackgroundTaskManagerTest(unittest.TestCase):
             assert current is not None
             self.assertEqual("reconciling", current["status"])
             self.assertEqual("unknown", current["attempts"][0]["status"])
+            self.assertEqual("task_lease_lost", current["attempts"][0]["failure_class"])
             self.assertEqual(
                 1,
                 leases.lease_status(state_path=self.root / "leases.json")["count"],
