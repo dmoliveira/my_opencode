@@ -442,6 +442,15 @@
   },
   {
     "language": "python",
+    "file": "code_context.py",
+    "function": "source",
+    "kind": "os.open",
+    "destination": "target",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
     "file": "completion_gates.py",
     "function": "_read_regular_file_no_follow",
     "kind": "os.open",

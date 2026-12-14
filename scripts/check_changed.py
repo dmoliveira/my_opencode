@@ -9,7 +9,6 @@ import gc
 import os
 import re
 import shlex
-import stat
 import subprocess
 import sys
 from collections import Counter
@@ -98,7 +97,7 @@ def changed_files(base: str | None) -> Changes:
 
 def import_sources() -> dict[Path, bytes]:
     """Take one bounded snapshot of tracked and non-ignored local Python files."""
-    from code_context import FILE_LIMIT
+    from code_context import FILE_COUNT, source
 
     paths = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "scripts", "tests")
     files = {}
@@ -107,17 +106,10 @@ def import_sources() -> dict[Path, bytes]:
     for raw in paths.split(b"\0"):
         if not raw.endswith(b".py"):
             continue
-        relative = Path(os.fsdecode(raw))
-        path = root / relative
-        metadata = path.lstat()
-        if (len(files) >= 1200 or not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
-                or path.resolve() != path):
+        if len(files) >= FILE_COUNT:
             raise ValueError("incomplete Python source scan")
-        limit = min(remaining, FILE_LIMIT)
-        with path.open("rb") as stream:
-            data = stream.read(limit + 1)
-        if len(data) > limit:
-            raise ValueError("Python source scan limit exceeded")
+        relative = Path(os.fsdecode(raw))
+        data = source(relative, root=root, limit=remaining)
         remaining -= len(data)
         files[relative] = data
     return files

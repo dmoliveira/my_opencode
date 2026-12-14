@@ -174,6 +174,33 @@ class ChangedChecksTest(unittest.TestCase):
                 middle.symlink_to("module.py")
                 self.assertIsNone(check_changed.importing_tests({"scripts/module.py"}))
 
+    def test_snapshot_rejects_linked_parents_hardlinks_and_incomplete_reads(self):
+        import code_context
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            scripts = root / "scripts"
+            scripts.mkdir()
+            (scripts / "value.py").write_bytes(b"LIMIT = 1\n")
+            (root / "real").mkdir()
+            client = root / "real/test_client.py"
+            client.write_bytes(b"import value\n")
+            tests = root / "tests"
+            paths = b"scripts/value.py\0tests/test_client.py\0"
+            with (patch.object(check_changed, "ROOT", root), patch.object(check_changed, "git", return_value=paths)):
+                tests.symlink_to(root / "real", target_is_directory=True)
+                for flag in {0, code_context.NOFOLLOW_ANY}:
+                    with self.subTest(flag=flag), patch.object(code_context, "NOFOLLOW_ANY", flag):
+                        self.assertIsNone(check_changed.importing_tests({"scripts/value.py"}))
+                tests.unlink()
+                tests.mkdir()
+                (tests / client.name).hardlink_to(client)
+                self.assertIsNone(check_changed.importing_tests({"scripts/value.py"}))
+                client.unlink()
+                self.assertEqual(check_changed.importing_tests({"scripts/value.py"}), ({"tests/test_client.py"}, set()))
+                with patch.object(os, "read", return_value=b""):
+                    self.assertIsNone(check_changed.importing_tests({"scripts/value.py"}))
+
     def test_nested_consumers_and_parse_fallback_preserve_collection_state(self):
         files = {
             Path("scripts/value.py"): b"LIMIT = 1\n",

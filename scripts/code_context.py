@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import os
 import re
 import stat
 import subprocess
@@ -20,6 +21,7 @@ from symbol_patterns import JS_SUFFIXES, symbol_patterns
 FILE_LIMIT = 1024 * 1024
 SCAN_LIMIT = 16 * FILE_LIMIT
 FILE_COUNT = 1200
+NOFOLLOW_ANY = getattr(os, "O_NOFOLLOW_ANY", 0)
 MARKDOWN = {".md", ".markdown"}
 DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 STATEMENT_BLOCKS = {"body", "handlers", "orelse", "finalbody", "cases"}
@@ -37,13 +39,32 @@ class Hit(NamedTuple):
     key: str = ""
 
 
-def source(path: Path) -> bytes:
-    metadata = path.lstat()
-    if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1 or metadata.st_size > FILE_LIMIT
-            or path.is_absolute() or ".." in path.parts or path.resolve() != Path.cwd() / path):
+def source(path: Path, *, root: Path | None = None, limit: int = FILE_LIMIT) -> bytes:
+    """Read one repository file relative to the working directory or a resolved root."""
+    if path.anchor or ".." in path.parts:
         raise ValueError("unsupported file")
-    with path.open("rb") as stream:
-        return stream.read(FILE_LIMIT + 1)
+    target = root / path if root is not None else path
+    metadata = target.lstat()
+    if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
+            or metadata.st_size > min(limit, FILE_LIMIT)):
+        raise ValueError("unsupported file")
+    # Where supported, have the kernel reject links in every path component
+    # at open time instead of resolving the same parent chain for every file.
+    if not NOFOLLOW_ANY and target.resolve() != (root or Path.cwd()) / path:
+        raise ValueError("unsupported file")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(target, flags | (NOFOLLOW_ANY or getattr(os, "O_NOFOLLOW", 0)))
+    try:
+        opened = os.fstat(fd)
+        if (not os.path.samestat(metadata, opened) or not stat.S_ISREG(opened.st_mode)
+                or opened.st_nlink != 1 or opened.st_size != metadata.st_size):
+            raise ValueError("source changed during scan")
+        data = os.read(fd, metadata.st_size + 1)
+        if len(data) != metadata.st_size:
+            raise ValueError("incomplete source read")
+        return data
+    finally:
+        os.close(fd)
 
 
 def signature(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> Hit:
