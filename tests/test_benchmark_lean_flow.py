@@ -91,6 +91,45 @@ class FlowBenchmarkTests(unittest.TestCase):
         self.assertEqual([r["passed"] for r in report["baseline"]], [True, True])
         self.assertEqual([r["passed"] for r in report["candidate"]], [False, False])
 
+    def test_pr_rejects_a_snapshot_pointing_to_the_passing_job_of_the_same_name(self):
+        def replay(root, *args):
+            data = (root / "results.log").read_bytes()
+            view = args[args.index("--view") + 1]
+            if view == "raw":
+                return data
+            self.assertEqual(view, "pr")
+            checks = json.loads(data)["statusCheckRollup"]
+            packages = {c["conclusion"]: c["detailsUrl"] for c in checks if c.get("name") == "package"}
+            self.assertTrue(packages["FAILURE"].endswith("/job/318"))
+            return (f'base "main" f742901a\nhead "queue" 4c38bd71\nreview=CHANGES_REQUESTED\n'
+                    f'FAILURE "package" "{packages["SUCCESS"]}"\nPENDING "attestation"\n'
+                    'Paths returned: 3/3\n"src/queue.py"').encode()
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(flow, "run", replay),
+            self.assertRaisesRegex(RuntimeError, "lost required evidence"),
+        ):
+            flow.inputs("pr", Path(tmp), Path.cwd())
+
+    def test_pr_file_uses_one_compact_snapshot_and_grades_the_check_identity(self):
+        pair = b"raw", b"snapshot", "Which check and job?", ("package 318",)
+        deliveries = []
+
+        def simulate(task, project, home, model, prompt, *, evidence_via=None):
+            self.assertEqual((project / "evidence.txt").read_bytes(), b"snapshot")
+            deliveries.append(evidence_via)
+            state = {"status": "completed", "input": {"path": "evidence.txt"}}
+            calls = [] if evidence_via else [{"tool": "read", "state": state}]
+            return {"task_id": task}, "package 314" if len(deliveries) == 2 else "package 318", calls
+
+        with patch.object(flow, "log_inputs", return_value=pair) as fixture, patch.object(flow, "measure", simulate):
+            report = flow.compare(["pr-file"], "fixture", Path.cwd(), both_orders=True)
+        fixture.assert_called_once()
+        self.assertEqual(fixture.call_args.args[0], "pr")
+        self.assertEqual(deliveries, [None, "file", "file", None])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [False, True])
+
     def test_actions_report_rejects_a_preview_with_only_make_exits(self):
         def old_preview(root, *args):
             raw = (root / "results.log").read_bytes()
