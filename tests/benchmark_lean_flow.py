@@ -32,11 +32,32 @@ TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
 READERS = {"reader": "handoff", "reader-pr": "pr-file"}
+BATCH_RECORDS = {
+    "record-1.txt": (
+        (b"task: demo/task_123\nbase: 302d4ec\nowned_paths: src/parse.py\nchanges: Reject blank records.\n"
+         b"checks: python3 -m unittest tests.test_parse: 17 passed\nremaining: fixtures/blank.txt\n"),
+        "demo/task_123 302d4ec 17 fixtures/blank.txt",
+    ),
+    "record-2.txt": (
+        (b"task: demo/task_132\nbase: 302d4ce\nowned_paths: src/cli.py\nchanges: Report blank input.\n"
+         b"decisions: Keep the parser exit code.\nremaining: fixtures/empty.txt\n"),
+        "demo/task_132 302d4ce ? fixtures/empty.txt",
+    ),
+    "record-3.txt": (
+        (b"task: demo/task_231\nbase: unknown\nowned_paths: docs/cli.md\nchanges: Update CLI examples.\n"
+         b"checks: python3 -m unittest tests.test_examples: 7 passed\nremaining: docs/errors.md\n"),
+        "demo/task_231 ? 7 docs/errors.md",
+    ),
+}
+BATCH_QUESTION = (
+    "In attachment order give only the scoped task ID, base, number of tests passed and remaining path "
+    "for each record. Separate values with spaces. Use ? for missing or unknown values."
+)
 GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
 SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", *REPORTS, "traceback", "outline", "definition", "sections", "related", "resolve",
          "callers", "together", "cache", "reuse", "turn-cache", *TRIAGE, "shrink", "ci", "matches",
-         "symbols", *FOCUS, "receipt", *FRESH, *INLINE, *READERS, *GUIDES, "skills", "parallel")
+         "symbols", *FOCUS, "receipt", *FRESH, *INLINE, *READERS, "reader-batch", *GUIDES, "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
                  *REPORTS, *FRESH, *INLINE}
 SOURCE = {
@@ -683,29 +704,54 @@ def reader_profile() -> dict:
     return settings
 
 
-def reader_pair(case: str, model: str, root: Path, record: bytes, question: str, answer: str, order: list[str]) -> dict:
-    """Keep delivery, profile and paths fixed; change only the selected primary agent."""
+def session_totals(rows: list[dict]) -> dict:
+    """Each independent session has a first request, even when grouped into one task."""
+    totals = {field: sum(row[field] for row in rows) for field in (
+        "turns", "prompt_tokens", "cached_prompt_tokens", "initial_prompt_tokens",
+        "initial_cached_prompt_tokens", "completion_tokens", "cost_usd")}
+    return dict(totals, session_prompts=[session for row in rows for session in row["session_prompts"]],
+                tools=[tool for row in rows for tool in row["tools"]])
+
+
+def reader_pair(case: str, model: str, root: Path, records: dict[str, tuple[bytes, str]],
+                question: str, order: list[str]) -> dict:
+    """Change either the primary agent or the grouping, never both."""
     project = root / "record"
     project.mkdir()
-    evidence = project / "evidence.txt"
-    evidence.write_bytes(record)
+    files = {project / name: data for name, (data, _) in records.items()}
+    for path, data in files.items():
+        path.write_bytes(data)
     settings = json.dumps(reader_profile())
     instructions = (ROOT / "instructions/shell_strategy.md").read_bytes()
     prompt = "Use the supplied data only. No tools. " + question + " Be brief."
     directory = root / "home"
+    batch = case == "reader-batch"
     result = {}
     for arm in order:
-        agent = "build" if arm == "baseline" else "handoff-reader"
-        config = directory / ".config/opencode"
-        config.mkdir(parents=True)
-        (config / "opencode.json").write_text(settings)
-        (config / "lean-shell.md").write_bytes(instructions)
-        row, text, calls = measure(case, project, directory, model, prompt, evidence_via="file", agent=agent)
-        shutil.rmtree(directory)
-        if evidence.is_symlink() or evidence.read_bytes() != record or list(project.iterdir()) != [evidence]:
-            raise RuntimeError("reader modified its fixture; no comparison")
-        correct = text.split() == answer.split() and not calls and row["turns"] == 1
-        row.update(passed=correct, agent=agent, evidence_via="file", evidence_bytes=len(record))
+        agent = "build" if not batch and arm == "baseline" else "handoff-reader"
+        groups = [(name,) for name in records] if batch and arm == "baseline" else [tuple(records)]
+        rows = []
+        for names in groups:
+            config = directory / ".config/opencode"
+            config.mkdir(parents=True)
+            (config / "opencode.json").write_text(settings)
+            (config / "lean-shell.md").write_bytes(instructions)
+            row, text, calls = measure(case, project, directory, model, prompt, agent=agent,
+                                       evidence_via=names if batch else "file")
+            shutil.rmtree(directory)
+            if (set(project.iterdir()) != files.keys() or any(
+                    p.is_symlink() or not p.is_file() or p.stat().st_size != len(data) or p.read_bytes() != data
+                    for p, data in files.items())):
+                raise RuntimeError("reader modified its fixture; no comparison")
+            answer = " ".join(records[name][1] for name in names)
+            row["passed"] = text.split() == answer.split() and not calls and row["turns"] == 1
+            rows.append(row)
+        if len(rows) == 1:
+            row = rows[0]
+        else:
+            row = dict(session_totals(rows), task_id=case, model=model, passed=all(r["passed"] for r in rows),
+                       elapsed_seconds=round(sum(r["elapsed_seconds"] for r in rows), 3))
+        row.update(agent=agent, evidence_via="file", evidence_bytes=sum(map(len, files.values())))
         result[arm] = row
     return result
 
@@ -716,7 +762,7 @@ def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str
     if case in READERS:
         if old != new or len(required) != 1:
             raise ValueError("reader comparison requires one identical record and answer")
-        return reader_pair(case, model, root, new, question, required[0], order)
+        return reader_pair(case, model, root, {"evidence.txt": (new, required[0])}, question, order)
     project = root / "observation"
     project.mkdir()
     actions = ["read"]
@@ -1200,13 +1246,7 @@ def delivery(root: Path, shared: Path, model: str, split: bool) -> dict:
     passed &= all(not (project / f).is_symlink() and (project / f).read_text() == pair[1]
                   for f, pair in SOURCE.items())
     git(project, "diff", "--check", "HEAD", "--", ".")
-    # Each writer and the integration session has its own first request.
-    totals = {field: sum(row[field] for row, _ in results) for field in (
-        "turns", "prompt_tokens", "cached_prompt_tokens", "initial_prompt_tokens",
-        "initial_cached_prompt_tokens", "completion_tokens", "cost_usd")}
-    return dict(totals, task_id="parallel", model=model, passed=passed,
-                session_prompts=[session for row, _ in results for session in row["session_prompts"]],
-                tools=[tool for row, _ in results for tool in row["tools"]],
+    return dict(session_totals([row for row, _ in results]), task_id="parallel", model=model, passed=passed,
                 elapsed_seconds=round(time.monotonic() - start, 3))
 
 
@@ -1223,7 +1263,8 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             # Reuse the same evidence in both directions. Even a local test
             # log can differ between runs (timings, temp paths, Git IDs).
             evidence = None
-            if case not in {"parallel", "related", "symbols", "resolve", *FOCUS, *TRIAGE, "receipt", *GUIDES}:
+            if case not in {"parallel", "reader-batch", "related", "symbols", "resolve", *FOCUS, *TRIAGE,
+                            "receipt", *GUIDES}:
                 fixture = root / "fixture"
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)
@@ -1233,6 +1274,8 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
                     work.mkdir(mode=0o700)
                 if evidence is not None:
                     pair = observe(case, model, work, evidence, order)
+                elif case == "reader-batch":
+                    pair = reader_pair(case, model, work, BATCH_RECORDS, BATCH_QUESTION, order)
                 elif case == "parallel":
                     pair = {arm: delivery(work / arm, shared, model, arm == "candidate") for arm in order}
                 else:
