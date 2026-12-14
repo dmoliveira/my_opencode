@@ -1,9 +1,12 @@
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
+from unittest.mock import patch
 
 HELPER = Path(__file__).resolve().parents[1] / "scripts/lean_review.py"
 
@@ -193,6 +196,20 @@ class ReviewTest(unittest.TestCase):
         for forbidden in ("first fix", "generated", "private fixture", "unrelated working tree"):
             self.assertNotIn(forbidden, expanded)
 
+    def test_untracked_line_overflow_opens_each_file_once_per_preview(self):
+        paths = ["one", "two"]
+        for name in paths:
+            (self.repo / name).write_text(f"original {name}\n" * 100)
+        preview = runpy.run_path(str(HELPER))["preview"]
+        with chdir(self.repo), patch.object(os, "open", wraps=os.open) as opened:
+            result = preview([])
+            self.assertIn("clipped", result)
+            for name in paths:
+                self.assertIn(f"original {name}", result)
+                self.assertEqual(sum(os.fsdecode(call.args[0]) == name for call in opened.call_args_list), 1)
+            (self.repo / "one").write_text("updated\n")
+            self.assertIn("updated", preview([]))
+
     def test_untracked_overflow_selects_beyond_default_cap_and_rejects_invalid_index(self):
         for i in range(45):
             (self.repo / f"f{i:02d}").write_text(f"distinct {i}\n" * 500)
@@ -201,7 +218,7 @@ class ReviewTest(unittest.TestCase):
         self.assertIn("files without excerpts", result)
         self.assertLessEqual(len(result.splitlines()), 220)
         self.assertLessEqual(len(result.encode()), 12000)
-        self.assertIn("next: page 2", result)
+        self.assertIn("next: /review page 2", result)
         page = self.view("page", "2")
         self.assertIn('#41 "f40"', page)
         self.assertNotIn("distinct 39", page)
@@ -228,7 +245,9 @@ class ReviewTest(unittest.TestCase):
         self.assertNotIn("private marker", first)
         self.assertLessEqual(len(first.splitlines()), 220)
         self.assertLessEqual(len(first.encode()), 12000)
-        second = self.view("staged", "page", "2")
+        next_command = first.splitlines()[0].split("next: ", 1)[1].removesuffix("]")
+        self.assertEqual(next_command, "/review staged page 2")
+        second = self.view(*next_command.split()[1:])
         self.assertIn('#41 "f40"', second)
         self.assertIn('#43 "build/a"', second)
         self.assertNotIn("private marker", second)
@@ -241,6 +260,7 @@ class ReviewTest(unittest.TestCase):
         self.assertIn("+change 40", self.view("file", "82"))
         self.git("commit", "-qm", "large commit")
         sha = self.git("rev-parse", "HEAD")
+        self.assertIn(f"next: /review commit {sha[:9]} page 2", self.view("commit", sha[:9]))
         self.assertIn("+change 40", self.view("commit", sha, "page", "2"))
 
     def test_batches_follow_git_path_order_and_survive_an_oversized_first_patch(self):

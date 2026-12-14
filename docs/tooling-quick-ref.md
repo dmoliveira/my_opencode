@@ -51,7 +51,8 @@ for the unabridged log.
 ## Optional Codememory commands
 
 - `oc pickup --task <task_id>`: known task (`/pickup task_123`)
-- `oc current`: unclear binding (`/pickup current`)
+- `oc pickup --session <session_id>`: known session (`/pickup session_123`)
+- `oc current`: worktree binding (`/pickup` or `/pickup current`)
 - `oc next --limit 3`: recommendation and preview (`/pickup next`)
 - `oc resume --task <task_id> --limit 5`: expand file history only when needed
 - `oc add task "<title>" ...`

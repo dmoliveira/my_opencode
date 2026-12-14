@@ -8,16 +8,20 @@ conversation and worktree Markdown. GitHub tracks delivery.
 | Need | Command |
 | --- | --- |
 | Known task | `oc pickup --task task_123` |
+| Known Codememory session | `oc pickup --session session_123` |
 | Current worktree binding | `oc current` |
 | New work | `oc next --limit 3` |
 | More file history | `oc resume --scope dmoliveira/my_opencode --task task_123 --limit 5` |
 
-In OpenCode use `/pickup task_123`, `/pickup current` or `/pickup next`.
-Each requests just the selected read from the repository's configured scope.
-Use `--scope` on the CLI for an explicit override.
-`pickup` is read-only and defaults to 2,400 bytes. Use `--session session_123`
-instead of `--task` for a known session. Expand only missing details; `next`
+In OpenCode, `/pickup` and `/pickup current` both request `oc current`.
+Use `/pickup next`, `/pickup task_123` or `/pickup session_123` to select
+one other read in the configured scope. `session_…` is a Codememory ID,
+distinct from OpenCode's `ses_…`. Use `--scope` on the CLI for an override.
+Task and session pickups are read-only and capped at 2,400 bytes. `next`
 already includes a queue preview. `resume --replace` changes state.
+
+For a closed task use `oc get task_123 --view links` in the intended store.
+Pickup can return `not_found` after completion; the shortcut stops there.
 
 ## Repository scope and storage
 
@@ -49,8 +53,9 @@ failed or canceled work. See [record types and conventions](codememory-conventio
 
 ## Recovery and AI handoff
 
-`/handoff` uses conversation context only. `/handoff oc dmoliveira/my_opencode task_123`
-asks the current model for one bounded pickup and a short handoff. On failure,
+`/handoff` uses conversation context only. `/handoff task_123` requests one
+bounded pickup in the configured scope. Use `/handoff oc dmoliveira/my_opencode task_123`
+for an explicit scope. On failure,
 report the gap and continue from the conversation. Neither mode requests
 tracking writes, delegation, or a second model via `oc summarize`.
 
