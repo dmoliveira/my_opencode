@@ -24,9 +24,9 @@ from benchmark_lean_v2 import (
 from lean_context import cache_breakdown
 
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
-         "cache", "reuse", "triage", "shrink", "ci", "matches", "symbols", "focus", "continue",
+         "cache", "reuse", "turn-cache", "triage", "shrink", "ci", "matches", "symbols", "focus", "continue",
          "group", "group-full", "skills", "parallel")
-EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "shrink", "ci", "matches", "sections"}
+EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections"}
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -172,29 +172,43 @@ def cache_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str
     ), ("FAIL -550 -1152 +602 +877",)
 
 
-def reuse_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
-    """Replay request counts from two resolve pairs, including a zero-read last turn."""
-    def row(index: int, steps: list[list[int]], completion: int) -> dict:
+def followup_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Replay measured lookup counters, preserving the original user message boundaries."""
+    def row(index: int, steps: list[list[int]], completion: int, calls: int) -> dict:
         return {
             "task_id": f"lookup-{index}", "turns": len(steps), "passed": True, "session_prompts": [steps],
             "prompt_tokens": sum(p for p, _ in steps), "cached_prompt_tokens": sum(r for _, r in steps),
-            "completion_tokens": completion, "tool_calls": len(steps) - 1,
+            "completion_tokens": completion, "tool_calls": calls,
         }
 
-    compact, brief = cache_views(root, shared, {
-        "baseline": [row(i, [[1491, 0], [1573, 1408], [1725, last]], 79) for i, last in enumerate((1408, 0))],
-        "candidate": [row(i, [[1454, 0], [1600, 1280]], 41) for i in range(2)],
-    }, 0)
+    if case == "turn-cache":
+        # In the two continue trials, the zero read moved from the tool result to the resumption.
+        data = {
+            "baseline": [dict(row(i, [[1408, 0], [2031, 1280], [2086, 1920]], 48, 1),
+                              user_turn_steps=[2, 1], elapsed_seconds=seconds)
+                         for i, seconds in enumerate((7.394, 7.353))],
+            "candidate": [dict(row(i, [[1420, 0], [1616, tool], [1671, resume]], 60, 1),
+                               user_turn_steps=[2, 1], elapsed_seconds=seconds)
+                          for i, (tool, resume, seconds) in enumerate(((0, 1536, 7.753), (1280, 0, 7.852)))],
+        }
+        verdict, second, expected = 1, "resumed", [-1280, 450, -2304, 1474]
+    else:
+        data = {
+            "baseline": [row(i, [[1491, 0], [1573, 1408], [1725, last]], 79, 2) for i, last in enumerate((1408, 0))],
+            "candidate": [row(i, [[1454, 0], [1600, 1280]], 41, 1) for i in range(2)],
+        }
+        verdict, second, expected = 0, "extra", [-256, 310, -1408, -2042]
+    compact, brief = cache_views(root, shared, data, verdict)
     groups = json.loads(compact)["comparison"].get("followups", {})
-    changes = [groups.get(group, {}).get(key) for group in ("paired", "extra")
+    changes = [groups.get(group, {}).get(key) for group in ("paired", second)
                for key in ("cached_prompt_tokens", "uncached_prompt_tokens")]
-    if changes != [-256, 310, -1408, -2042] or not all(f"{n:+}".encode() in brief for n in changes):
+    if changes != expected or not all(f"{n:+}".encode() in brief for n in changes):
         raise RuntimeError("missing request-level cache breakdown; update the shared evaluator")
     return compact, brief, (
         "Give candidate-minus-baseline changes in cache-read tokens and uncached input tokens for "
-        "paired follow-ups, then the same two changes for extra follow-ups. "
+        f"paired follow-ups, then the same two changes for {second} follow-ups. "
         "Reply with just the four signed integers in that order, separated by spaces."
-    ), ("-256 +310 -1408 -2042",)
+    ), (" ".join(f"{n:+}" for n in expected),)
 
 
 def shrink_inputs() -> tuple[bytes, bytes, str, tuple[str, ...]]:
@@ -296,8 +310,8 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         return caller_inputs(root, together=case == "together")
     if case == "cache":
         return cache_inputs(root, shared)
-    if case == "reuse":
-        return reuse_inputs(root, shared)
+    if case in ("reuse", "turn-cache"):
+        return followup_inputs(case, root, shared)
     if case == "shrink":
         return shrink_inputs()
     if case == "review":

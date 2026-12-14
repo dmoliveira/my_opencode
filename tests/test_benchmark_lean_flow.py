@@ -12,6 +12,30 @@ import benchmark_lean_flow as flow
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def test_turn_cache_requires_distinct_tool_and_resumption_evidence(self):
+        def views(root, shared, data, verdict):
+            self.assertEqual(verdict, 1)
+            for rows in data.values():
+                for row in rows:
+                    self.assertEqual(row["user_turn_steps"], [2, 1])
+                    self.assertEqual(row["tool_calls"], 1)
+            groups = {}
+            for index, name in ((1, "paired"), (2, "resumed")):
+                requests = [row["session_prompts"][0][index] for row in data["baseline"]]
+                candidates = [row["session_prompts"][0][index] for row in data["candidate"]]
+                reads = sum(r for _, r in candidates) - sum(r for _, r in requests)
+                uncached = sum(p - r for p, r in candidates) - sum(p - r for p, r in requests)
+                groups[name] = {"cached_prompt_tokens": reads, "uncached_prompt_tokens": uncached}
+            return json.dumps({"comparison": {"followups": groups}}).encode(), b"-1280 +450 -2304 +1474"
+
+        with patch.object(flow, "cache_views", views):
+            _, _, question, required = flow.inputs("turn-cache", Path.cwd(), Path.cwd())
+        self.assertIn("resumed", question)
+        self.assertEqual(required, ("-1280 +450 -2304 +1474",))
+        with (patch.object(flow, "cache_views", return_value=(b'{"comparison":{"followups":{"paired":{}}}}', b"")),
+              self.assertRaisesRegex(RuntimeError, "update the shared evaluator")):
+            flow.inputs("turn-cache", Path.cwd(), Path.cwd())
+
     def test_grouping_holds_commands_and_facts_fixed_and_requires_both_answers(self):
         visits = []
 

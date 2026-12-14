@@ -27,7 +27,9 @@ for `--case callers` to use `--together` on the same question. These are two
 presentations of one task, not independent accuracy samples. Skills uses seven
 unrelated synthetic descriptions. `--case cache` compares the compact JSON
 and brief text verdicts for the same strict cache regression. `--case reuse`
-compares those views when one run saves a turn. `--case ci`
+compares those views when one run saves a turn. `--case turn-cache`
+asks which changes occurred [after a tool and on resumption](#cache-reads-across-user-messages).
+`--case ci`
 and `--case matches` replay an entire saved log versus a job summary or
 file index. These tasks measure model consumption of
 one evidence file; local preparation is outside the model timer. The
@@ -883,9 +885,11 @@ python3 tests/benchmark_lean_flow.py --case resolve --both-orders --model 'opena
 python3 "$shared/scripts/evaluate_efficiency.py" --brief --strict-tasks --zero-cost-unknown --input resolve.json
 ```
 
-The evaluator pairs follow-ups by position **within each task**, then
-reports trailing requests on the longer side as `extra`. A request
-counts as having reads when the provider reports a positive number.
+The evaluator pairs follow-ups by position **within each task**. With
+`user_turn_steps` and the shared evaluator at `067ed21` or newer, it
+restarts the comparison at each user message. Unmatched steps within a
+message are `extra`. A request counts as having reads when the provider
+reports a positive number.
 `multi_session` keeps the follow-ups from direct versus delegated tasks
 separate from positional comparisons. Every worker and the parent
 contribute their own initial request.
@@ -994,6 +998,33 @@ on both requests. One focused run reported zero reads after the tool,
 the other on resumption. Neither resumed prompt shrank. A smaller input
 and a cache hit on the next message are separate outcomes.
 
+### Cache reads across user messages
+
+Use `--case turn-cache` to replay the four `continue` runs above using
+only their counters. It compares the shared evaluator's compact JSON and
+brief text. Both views need `067ed21` or newer in the shared checkout.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case turn-cache --both-orders --model 'openai/gpt-6.3-astra#low' > turn-cache.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input turn-cache.json
+```
+
+The recorded lookup had 1,924 more uncached follow-up tokens. The new
+breakdown shows where the increase occurred:
+
+| Matching request | Cache-read change | Uncached change |
+| --- | ---: | ---: |
+| `paired`: after the tool | −1,280 | +450 |
+| `resumed`: first request for the next message | −2,304 | +1,474 |
+
+The separate `turn-cache` benchmark asks for those four signed values.
+All four runs answered exactly with one read and two model requests.
+Evidence fell from 1,946 to 504 bytes, total tokens from 6,158 to 5,522
+and elapsed time from 15.953 to 9.714 s. Strict evaluation **flagged
+uncached input**: 3,786 → 5,454. The brief text saved 318 prompt tokens
+per pair, but neither brief run reported a cache read after the tool.
+Both JSON runs read 1,152 cached tokens at that step.
+
 ### Grouping known questions
 
 ```sh
@@ -1014,7 +1045,8 @@ invocation for the baseline (OpenCode 2.5.1, macOS).
 | `group-full`: `cat`, 2,660 bytes | 7,838 → 4,434 | 14.371 → 10.098 s |
 
 The grouped question added 31 prompt tokens to each initial request and
-each post-tool request. For `focus`, matching requests had identical cache
+each post-tool request. `extra_resume` accounts for all four avoided
+resumptions (1,486 uncached tokens). For `focus`, matching requests had identical cache
 reads. Avoiding the two resumptions saved 518 uncached tokens, less 124
 for the longer questions: **394 saved (9.8%)**. For `cat`, avoiding
 resumptions saved 968, less the same 124. Another 2,560 came from cache
