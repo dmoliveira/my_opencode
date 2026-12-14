@@ -245,6 +245,13 @@ uncached input on matched tasks; a growing thread can have a higher hit
 rate and still use more input. Warming makes extra provider calls and
 remains opt-in.
 
+If you already know which facts you need from the same files, ask for
+them together. For example: “For `quiet_period`, name the implementation
+method, test and guide section. Compare the code default, tested override
+and documented default.” This also works as a single brief for a requested
+reviewer. If the next question depends on the answer, wait for it.
+[See the matched timing comparison](lean-harness.md#grouping-known-questions).
+
 When a benchmark saves turns, fewer cache reads can mean fewer requests.
 In the shared evaluator's `--brief` verdict, check `paired` follow-ups
 separately from `extra` turns. See the

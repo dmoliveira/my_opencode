@@ -40,7 +40,9 @@ with one declaration-only scan, also timing the actual tool calls.
 `focus` compares reading three complete files with a single
 [literal lookup](#focused-excerpts) across the same files.
 `continue` splits that question over two messages in the same archived
-session. `shrink` compares a step table with a [cache breakdown](#shrinking-requests-and-resumed-sessions).
+session. `group` and `group-full` [vary the message boundary](#grouping-known-questions)
+while keeping the evidence fixed. `shrink` compares a step table with
+a [cache breakdown](#shrinking-requests-and-resumed-sessions).
 `triage` compares two session diagnostics with a single combined call
 against the same [checkpoint counters](#one-snapshot-for-pressure-and-cache).
 Runs alternate which side goes first;
@@ -991,6 +993,36 @@ of the two subsequent requests per pair. Both baselines had cache reads
 on both requests. One focused run reported zero reads after the tool,
 the other on resumption. Neither resumed prompt shrank. A smaller input
 and a cache hit on the next message are separate outcomes.
+
+### Grouping known questions
+
+```sh
+python3 tests/benchmark_lean_flow.py --case group --case group-full --both-orders --model 'openai/gpt-6.3-astra#low' > group.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input group.json
+```
+
+Both questions are known up front. The baseline asks for the three names
+and then resumes the session for the three values. The candidate requests
+all six facts in order in one message. Each pair uses the same command,
+permissions and files. In both orders all eight runs returned the exact
+facts with one shell call each. Timings include the second `run --standalone`
+invocation for the baseline (OpenCode 2.5.1, macOS).
+
+| Evidence per run | Uncached input, both orders | Elapsed, both orders |
+| --- | ---: | ---: |
+| `group`: `focus`, 596 bytes | 4,014 → 3,620 | 15.974 → 10.611 s |
+| `group-full`: `cat`, 2,660 bytes | 7,838 → 4,434 | 14.371 → 10.098 s |
+
+The grouped question added 31 prompt tokens to each initial request and
+each post-tool request. For `focus`, matching requests had identical cache
+reads. Avoiding the two resumptions saved 518 uncached tokens, less 124
+for the longer questions: **394 saved (9.8%)**. For `cat`, avoiding
+resumptions saved 968, less the same 124. Another 2,560 came from cache
+reads on the grouped post-tool requests that both baselines missed.
+
+Strict evaluation passed both cases. Across the four pairs, model
+requests fell from 12 to 8, total tokens from 20,644 to 13,370 and elapsed
+time from 30.345 to 20.709 s (31.8%). Each grouped run was faster.
 
 ## Long sessions
 
