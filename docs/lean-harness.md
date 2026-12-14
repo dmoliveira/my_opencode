@@ -748,6 +748,52 @@ order, Python 3.12 on macOS). The larger cost can be test execution:
 `scripts/bounded_subprocess.py` selected 28 test files instead of four.
 All 405 tests in that plan passed in 47.5 seconds with `isolated_unittest.py`.
 
+### Faster Python check selection
+
+The selector and `code_context.py` share a bounded reader. Where
+`O_NOFOLLOW_ANY` is available, the kernel rejects symlinks in any path
+component at open time. Other systems keep the resolved-path check.
+The reader checks the open file's identity, link count and size, and
+rejects incomplete reads. Each command starts from the current files.
+
+The Python walker follows statement blocks directly, including exception
+handlers and match cases. It defers cyclic garbage collection while
+processing one Python tree and restores the previous setting on success
+or error. The selector retains imports for the current scan only.
+
+On the same `2526b39c` checkout (285 Python files, macOS, Python 3.12.16),
+all 30 targeted entry points produced identical plans. An independent
+`ast.walk` over 2,934 imports agreed on all 114 script/test pairs.
+Six alternating pairs per entry point after warm-up gave these in-process
+`checks({path})` times, including the Git file list and reads:
+
+| Selection | Previous | Updated |
+| --- | ---: | ---: |
+| Median of 30 per-entry medians | 35.11 ms | 29.70 ms |
+| `scripts/bounded_subprocess.py` (28 test files) | 360.12 ms | 294.33 ms |
+| Sum of the 30 medians | 1,880.74 ms | 1,556.56 ms |
+
+Every entry point's median fell. These are planning times; the tests
+themselves still take much longer. Snapshot time alone fell from 16.61
+to 12.73 ms (14 alternating pairs). With the portable path forced on
+macOS the corresponding times were 16.77 and 16.64 ms. Python 3.14 also
+selected the same 114 pairs via that path.
+
+An intermediate version slowed `outline` on `scripts/selftest.py` by
+8.07 ms. Extending the per-tree collection guard to navigation improved all
+six final CLI medians against the original checkout. Output was identical
+in eight alternating pairs per query after warm-up (`python3.12 -B
+scripts/code_context.py`):
+
+| Arguments | Previous | Updated |
+| --- | ---: | ---: |
+| `outline scripts/selftest.py --limit 12` | 165.20 ms | 135.23 ms |
+| `show scripts/selftest.py main --limit 12` | 171.95 ms | 138.70 ms |
+| `focus scripts/selftest.py --literal 'def main('` | 165.98 ms | 133.29 ms |
+| `resolve changed_files --scope scripts --limit 12` | 73.51 ms | 65.67 ms |
+| `impact scripts/bounded_subprocess.py --scope scripts` | 193.32 ms | 165.71 ms |
+| `symbol importing_tests --scope scripts` | 62.88 ms | 57.00 ms |
+
 ### Concise check results
 
 `make check-changed` prints the scope, a short list of selected commands
