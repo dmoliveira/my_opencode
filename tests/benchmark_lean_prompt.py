@@ -16,7 +16,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-from benchmark_lean_flow import NO_SESSION_KEY, ROOT, home, render, skill_fixtures
+from benchmark_lean_flow import (
+    NO_SESSION_KEY,
+    ROOT,
+    home,
+    reader_profile,
+    skill_fixtures,
+)
 
 
 class Snapshot(NamedTuple):
@@ -62,7 +68,7 @@ def capture(path, respond):
 def chat_response(request: dict, names: list[str], snapshots: list[Snapshot]) -> bytes:
     system = [m for m in request["messages"] if m["role"] in {"system", "developer"}]
     text = "\n".join(m["content"] for m in system)
-    tools = request["tools"]
+    tools = request.get("tools") or []
     snapshots.append(Snapshot(text.encode(), sum(name in text for name in names),
                               len(tools), digest(system), digest(tools)))
     chunks = [
@@ -77,9 +83,8 @@ def configure(home: Path, port: int) -> None:
     config = home / ".config/opencode"
     config.mkdir(parents=True)
     # Use only the workflow settings, with no installed credentials, plugins or MCP.
-    profile = render()
-    settings = {k: profile[k] for k in ("permissions", "commands", "instructions", "tool_output", "default_agent")}
-    settings["agents"] = {"reviewer": profile["agents"]["reviewer"], "title": {"model": "capture/mock"}}
+    settings = reader_profile()
+    settings["agents"]["title"] = {"model": "capture/mock"}
     settings["providers"] = {"capture": {
         "name": "Fixture", "package": "@opencode/ai/providers/openai-compatible",
         "settings": {"baseURL": f"http://127.0.0.1:{port}/v1", "apiKey": "fixture"},
@@ -90,7 +95,8 @@ def configure(home: Path, port: int) -> None:
     shutil.copyfile(ROOT / "instructions/shell_strategy.md", config / "lean-shell.md")
 
 
-def run(home: Path, project: Path, state: Path, *, timeout: int = 30) -> bytes:
+def run(home: Path, project: Path, state: Path, *, timeout: int = 30, agent: str = "build",
+        attach: bool = False) -> bytes:
     # Separate stores for every call, even when the instruction path is stable.
     (state / "run").mkdir(parents=True, mode=0o700)
     env = {
@@ -99,9 +105,10 @@ def run(home: Path, project: Path, state: Path, *, timeout: int = 30) -> bytes:
         "XDG_STATE_HOME": str(state / "state"), "XDG_CACHE_HOME": str(state / "cache"),
         "XDG_RUNTIME_DIR": str(state / "run"), "GIT_EDITOR": "true", "GIT_TERMINAL_PROMPT": "0",
     }
+    attachment = ["--file", "evidence.txt"] if attach else []
     return subprocess.run(
         ["opencode", "run", "--standalone", "--archived", "--format", "json", "--model", "capture/mock",
-         "--agent", "build", "--title", "Fixture", "Reply OK."],
+         "--agent", agent, "--title", "Fixture", *attachment, "Reply OK."],
         cwd=project, env=env, timeout=timeout, check=True, stdin=subprocess.DEVNULL, capture_output=True,
     ).stdout
 
@@ -136,6 +143,42 @@ def replay(root: Path) -> dict:
                                          relocated.system.replace(os.fsencode(moved), os.fsencode(home)) == scoped.system),
         "passed": (scoped == repeat and scoped.visible == relocated.visible == 0 and enabled.visible == len(names)
                    and 0 < len(scoped.system) < len(enabled.system) and scoped.tools > 0 and same_tools),
+    }
+
+
+def replay_reader(root: Path) -> dict:
+    """Check the attachment, inherited project rules and absence of tool schemas on the wire."""
+    project, directory = root / "project", root / "home"
+    project.mkdir()
+    (project / "AGENTS.md").write_text("PROJECT_RULE: answer briefly.")
+    (project / "evidence.txt").write_text("RECORD_MARKER: 17 passed")
+    snapshots: list[Snapshot] = []
+    copies = []
+
+    def respond(request):
+        copies.append(json.dumps(request["messages"]).count("RECORD_MARKER"))
+        return chat_response(request, [], snapshots)
+
+    with capture("/v1/chat/completions", respond) as port:
+        configure(directory, port)
+        path = directory / ".config/opencode/opencode.json"
+        full = path.read_bytes()
+        prior = json.loads(full)
+        reader = prior["agents"].pop("handoff-reader")
+        path.write_text(json.dumps(prior))
+        run(directory, project, root / "prior", attach=True)
+        path.write_bytes(full)
+        run(directory, project, root / "default", attach=True)
+        run(directory, project, root / "reader", agent="handoff-reader", attach=True)
+    before, default, selected = snapshots
+    inherited = all(b"PROJECT_RULE" in s.system for s in snapshots)
+    return {
+        "default_unchanged": before == default, "project_rules": inherited, "attachment_copies": copies,
+        "build_system_bytes": len(default.system), "reader_system_bytes": len(selected.system),
+        "build_tools": default.tools, "reader_tools": selected.tools,
+        "passed": (before == default and inherited and copies == [1, 1, 1] and default.tools > 0
+                   and selected.tools == 0 and reader["system"].encode() in selected.system
+                   and len(selected.system) < len(default.system)),
     }
 
 
@@ -188,11 +231,14 @@ def replay_keys(root: Path) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache-key", action="store_true", help="check OpenAI Responses session keys on loopback")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cache-key", action="store_true", help="check OpenAI Responses session keys on loopback")
+    mode.add_argument("--reader", action="store_true", help="check the tool-free attachment reader on loopback")
     args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="lean-prompt-") as directory:
-            result = (replay_keys if args.cache_key else replay)(Path(directory).resolve())
+            probe = replay_keys if args.cache_key else replay_reader if args.reader else replay
+            result = probe(Path(directory).resolve())
     except (OSError, ValueError, subprocess.SubprocessError):
         print("Native prompt replay unavailable; check the local OpenCode V2 CLI.", file=sys.stderr)
         return 2

@@ -27,6 +27,7 @@ class MatchedRunTest(unittest.TestCase):
                 args, kwargs = cli.call_args
                 self.assertNotIn("$HOME", str(args))
                 self.assertNotIn("$HOME", str(row))
+                self.assertEqual(args[0][args[0].index("--agent") + 1], "build")
                 self.assertEqual(args[0].count("--file"), int(via == "file"))
                 if via == "file":
                     self.assertEqual(args[0][args[0].index("--file") + 1], "evidence.txt")
