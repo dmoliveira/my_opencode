@@ -126,10 +126,11 @@ offline `test_benchmark_*.py`. Others still trigger full validation.
 After editing a widely shared module, preview the extra direct and
 indirect test counts with `/check local plan`.
 
-The selector reads tracked and non-ignored Python files without importing
-them. An incomplete scan or a parse error in a candidate selects full
-validation (1,200 files, 1 MiB each, 8 MiB total). Dynamic loading and
-subprocess calls without a matching test name may need additional checks.
+The selector takes a [fresh snapshot](lean-harness.md#faster-python-check-selection)
+of tracked and non-ignored Python files without importing them. A linked
+file or ancestor in the scan, an incomplete read or a parse error in a candidate
+selects full validation (1,200 files, 1 MiB each, 8 MiB total). Dynamic
+loading and subprocess calls without a matching test name may need additional checks.
 Unmerged index entries stop validation until the resolution is staged.
 
 ### Filter large command results

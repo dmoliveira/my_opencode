@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import argparse
 import ast
+import gc
+import os
 import re
 import stat
 import subprocess
 import sys
 import unicodedata
 from bisect import bisect_left, bisect_right
+from contextlib import contextmanager
 from itertools import chain, pairwise, zip_longest
 from pathlib import Path
 from typing import NamedTuple
@@ -20,8 +23,10 @@ from symbol_patterns import JS_SUFFIXES, symbol_patterns
 FILE_LIMIT = 1024 * 1024
 SCAN_LIMIT = 16 * FILE_LIMIT
 FILE_COUNT = 1200
+NOFOLLOW_ANY = getattr(os, "O_NOFOLLOW_ANY", 0)
 MARKDOWN = {".md", ".markdown"}
 DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+STATEMENT_BLOCKS = {"body", "handlers", "orelse", "finalbody", "cases"}
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 SCOPES = frozenset((*DEFINITIONS, ast.Lambda, *COMPREHENSIONS))
 BINDINGS = SCOPES | {ast.Name, ast.Import, ast.ImportFrom}
@@ -36,13 +41,45 @@ class Hit(NamedTuple):
     key: str = ""
 
 
-def source(path: Path) -> bytes:
-    metadata = path.lstat()
-    if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1 or metadata.st_size > FILE_LIMIT
-            or path.is_absolute() or ".." in path.parts or path.resolve() != Path.cwd() / path):
+def source(path: Path, *, root: Path | None = None, limit: int = FILE_LIMIT) -> bytes:
+    """Read one repository file relative to the working directory or a resolved root."""
+    if path.anchor or ".." in path.parts:
         raise ValueError("unsupported file")
-    with path.open("rb") as stream:
-        return stream.read(FILE_LIMIT + 1)
+    target = root / path if root is not None else path
+    metadata = target.lstat()
+    if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
+            or metadata.st_size > min(limit, FILE_LIMIT)):
+        raise ValueError("unsupported file")
+    # Where supported, have the kernel reject links in every path component
+    # at open time instead of resolving the same parent chain for every file.
+    if not NOFOLLOW_ANY and target.resolve() != (root or Path.cwd()) / path:
+        raise ValueError("unsupported file")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(target, flags | (NOFOLLOW_ANY or getattr(os, "O_NOFOLLOW", 0)))
+    try:
+        opened = os.fstat(fd)
+        if (not os.path.samestat(metadata, opened) or not stat.S_ISREG(opened.st_mode)
+                or opened.st_nlink != 1 or opened.st_size != metadata.st_size):
+            raise ValueError("source changed during scan")
+        data = os.read(fd, metadata.st_size + 1)
+        if len(data) != metadata.st_size:
+            raise ValueError("incomplete source read")
+        return data
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def transient_ast(path: Path):
+    """Defer cyclic collection until a single bounded Python tree has been consumed."""
+    pause = path.suffix == ".py" and gc.isenabled()
+    try:
+        if pause:
+            gc.disable()
+        yield
+    finally:
+        if pause:
+            gc.enable()
 
 
 def signature(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> Hit:
@@ -62,8 +99,12 @@ def statement_scopes(tree: ast.Module):
             name = f"{name}.{node.name}" if name else node.name
             owner = node
         yield node, name, owner
-        stack.extend((child, name, owner) for child in ast.iter_child_nodes(node)
-                     if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)))
+        # Keep AST field order, but skip arguments, decorators and expressions.
+        # Both exception handlers and match cases have statement bodies.
+        for field in node._fields:
+            if field in STATEMENT_BLOCKS:
+                for child in getattr(node, field):
+                    stack.append((child, name, owner))
 
 
 def statements(tree: ast.Module):
@@ -524,7 +565,10 @@ def focus(requests: list[tuple[Path, str]], line: int | None, limit: int, budget
         raise ValueError("--line requires one file")
     if limit < len(grouped) or budget < 128 * len(grouped):
         raise ValueError("allow at least one match and 128 bytes per file")
-    items = [focus_file(p, grouped[p], line or 1, limit, context) for p in sources(list(grouped))]
+    items = []
+    for path in sources(list(grouped)):
+        with transient_ast(path):
+            items.append(focus_file(path, grouped[path], line or 1, limit, context))
     return render_pages(items, limit, budget)
 
 
@@ -541,7 +585,10 @@ def show(requests: list[tuple[Path, str]], line: int | None, limit: int, budget:
         elif path.suffix != ".py" or not all(part.isidentifier() for part in symbol.split(".")):
             raise ValueError("expected a Python name such as Parser.parse or a Markdown heading title")
         grouped.setdefault(path, []).append(symbol)
-    files = {p: definitions(p, grouped[p], line, limit, budget, whole=whole) for p in sources(list(grouped))}
+    files = {}
+    for path in sources(list(grouped)):
+        with transient_ast(path):
+            files[path] = definitions(path, grouped[path], line, limit, budget, whole=whole)
     return render_pages([files[path][symbol] for path, symbol in requests], limit, budget, whole=whole)
 
 
@@ -595,7 +642,8 @@ def resolve(symbols: list[str], scope: Path, line: int | None, limit: int, budge
                 if not any(k in normalized for k in leaves):
                     continue
             text = text.replace("\r\n", "\n").replace("\r", "\n")
-            matches = python_spans(ast.parse(text), symbols, None)
+            with transient_ast(path):
+                matches = python_spans(ast.parse(text), symbols, None)
         except (OSError, ValueError, SyntaxError, RecursionError):
             message = f"incomplete Python scan at {str(path)!a}; narrow --scope or use show"
             raise ValueError(bounded(message, budget - 1).decode()) from None
@@ -674,7 +722,9 @@ def scan(mode: str, query: str, scope: Path, limit: int,
             test = (nearby or "tests" in path.parts or "test" in path.parts or path.name.startswith("test_")
                     or path.stem.endswith(("_test", ".test", ".spec")))
             found = False
-            for hit in file_hits(path, text, lookup, target, keys, word, together):
+            with transient_ast(path):
+                hits = file_hits(path, text, lookup, target, keys, word, together)
+            for hit in hits:
                 found = True
                 name = key if target else hit.key
                 group = groups[name][0 if hit.definition else 1 if test else 2]
