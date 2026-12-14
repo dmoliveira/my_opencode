@@ -12,6 +12,34 @@ import benchmark_lean_flow as flow
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def test_grouping_holds_commands_and_facts_fixed_and_requires_both_answers(self):
+        visits = []
+
+        def simulate(task, project, home, model, messages):
+            command = messages[0].splitlines()[1]
+            permissions = json.loads((home / ".config/opencode/opencode.json").read_text())["permissions"]
+            self.assertEqual([rule["resource"] for rule in permissions if rule["action"] == "shell"], [command])
+            self.assertIn("tested override and documented default", messages[-1])
+            visits.append((command, len(messages)))
+            answers = ["release_after test_release_after_override Deferred delivery", "17 23 18"]
+            calls = [[{"tool": "shell", "state": {"status": "completed", "input": {"command": command}}}]]
+            if len(messages) == 1:
+                if len(visits) == 2:
+                    answers.pop()
+                answers = ["\n".join(answers)]
+            else:
+                calls.append([])
+            return {"task_id": task}, answers, calls
+
+        with patch.object(flow, "measure_turns", simulate):
+            report = flow.compare(["group", "group-full"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual([n for _, n in visits], [2, 1, 1, 2, 1, 2, 2, 1])
+        for group, marker in ((visits[:4], " focus "), (visits[4:], "cat ")):
+            self.assertEqual(len({cmd for cmd, _ in group}), 1)
+            self.assertIn(marker, group[0][0])
+        self.assertTrue(all(r["passed"] for r in report["baseline"]))
+        self.assertEqual([r["passed"] for r in report["candidate"]], [False, True, True, True])
+
     def test_shrink_evidence_reconciles_both_decreases_against_the_table(self):
         table, summary, _, expected = flow.inputs("shrink", Path.cwd(), Path.cwd())
         rows = [list(map(int, line.split()[:4])) for line in table.splitlines()[1:]]
