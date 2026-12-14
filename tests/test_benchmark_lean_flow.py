@@ -3,6 +3,7 @@
 import json
 import shlex
 import sys
+import tempfile
 import unittest
 from itertools import pairwise
 from pathlib import Path
@@ -13,6 +14,28 @@ import benchmark_lean_flow as flow
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def test_mixed_check_keeps_the_complete_inner_log_in_the_disposable_fixture(self):
+        source = (
+            "import unittest\nclass Inventory(unittest.TestCase):\n"
+            "    def test_items(self):\n"
+            "        print('inventory probe ' * 200, flush=True)\n"
+            "        self.fail('missing tag')\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "suite with spaces"
+            root.mkdir()
+            transcript, inner = flow.mixed_check(root, source)
+            self.assertEqual(inner.parent, root)
+            self.assertFalse(inner.stat().st_mode & 0o077)
+            self.assertIn(f"Partial failure; full log: {inner}\n".encode(), transcript)
+            self.assertIn(b"inventory probe", inner.read_bytes())
+            self.assertNotIn(b"inventory probe", transcript)
+            self.assertIn(b"AssertionError: missing tag", transcript)
+            self.assertIn(b"AssertionError: missing tag", inner.read_bytes())
+            self.assertLess(transcript.index(b"invalid_bucket"), transcript.index(b"FAIL: test_items"))
+            self.assertLess(transcript.index(b"FAILED (failures=1)"), transcript.index(b"stale_cursor"))
+        self.assertFalse(inner.exists())
+
     def test_reports_require_ordered_answers_from_the_supplied_evidence(self):
         visits = []
 

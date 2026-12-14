@@ -27,7 +27,7 @@ from lean_context import cache_breakdown
 
 NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
-REPORTS = ("report", "compact-report")
+REPORTS = ("report", "compact-report", "mixed-report")
 INLINE = {"handoff": "file", "inline-cache": "stdin"}
 GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
 SECTIONS = ("Mailbox backfill", "Index repair")
@@ -115,30 +115,62 @@ def report_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[st
     ), ("test_resume invalid_cursor test_publish stale_revision 4 1",)
 
 
-def traceback_inputs(root: Path, shared: Path, *, compact: bool = False) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+def mixed_check(root: Path, source: str) -> tuple[bytes, Path]:
+    """Capture a real partial check between independent synthetic build errors."""
+    git(root, "init", "-q", "-b", "main")
+    scripts, tests = root / "scripts", root / "tests"
+    scripts.mkdir()
+    tests.mkdir()
+    (tests / "__init__.py").touch()
+    for name in ("check_changed.py", "isolated_unittest.py"):
+        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    git(root, "add", "--", "scripts", "tests")
+    git(root, "commit", "-qm", "base")
+    (tests / "test_inventory.py").write_text(source)
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "scripts/check_changed.py", "--base", "HEAD"], cwd=root,
+        env=dict(os.environ, TMPDIR=str(root), GIT_EDITOR="true", GIT_TERMINAL_PROMPT="0"),
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, check=False,
+    )
+    logs = list(root.glob("opencode-check-*.log"))
+    if (result.returncode != 1 or len(logs) != 1 or logs[0].is_symlink()
+            or f"Partial failure; full log: {logs[0]}\n".encode() not in result.stdout
+            or b"inventory probe" in result.stdout or b"inventory probe" not in logs[0].read_bytes()):
+        raise RuntimeError("expected a clipped check with one recoverable unittest log")
+    return b"src/queue.c:37: error: invalid_bucket\n" + result.stdout + b"cleanup: error: stale_cursor\n", logs[0]
+
+
+def traceback_inputs(root: Path, shared: Path, *, case: str = "traceback") -> tuple[bytes, bytes, str, tuple[str, ...]]:
     """One real unittest run supplies both arms, including the subtest ordering."""
     cases = [
         ("dashboard", "summary", "overview"), ("docs", "guide", "manual"),
         ("audit", "policy", "access"), ("lean", "lean-refresh", "legacy-setup"),
         ("gateway", "inspect", "status"), ("checks", "validate", "verify"), ("tools", "list", "catalog"),
     ]
-    (root / "test_inventory.py").write_text(
+    noise = '        print("inventory probe " * 100, flush=True)\n' if case == "mixed-report" else ""
+    source = (
         "import unittest\nclass Commands(unittest.TestCase):\n"
         "    def test_inventory(self):\n"
+        f"{noise}"
         f"        for profile, actual, expected in {cases!r}:\n"
         "            with self.subTest(profile=profile):\n"
         "                self.assertSetEqual({actual}, {expected})\n"
     )
-    full = failing_suite(root)
+    if case == "mixed-report":
+        full, inner = mixed_check(root, source)
+    else:
+        (root / "test_inventory.py").write_text(source)
+        full = failing_suite(root)
     if full.count(b"\nFAIL: ") != len(cases):
         raise RuntimeError("unexpected unittest failure fixture")
     log = root / "suite.log"
     log.write_bytes(full)
     replay = (sys.executable, "-B", str(shared / "scripts/agent_bash.py"), "--from-log", str(log))
-    if compact:
+    if case != "traceback":
         # Compare two complete presentations. A clipped baseline would be
         # missing the very facts the model is asked to retrieve.
-        views = [run(root, *replay, "--view", "unittest", "--max-bytes", str(n)) for n in (len(full), 1200)]
+        view_name = "checks" if case == "mixed-report" else "unittest"
+        views = [run(root, *replay, "--view", view_name, "--max-bytes", str(n)) for n in (len(full), 1200)]
         if not len(views[1]) <= 1200 < len(views[0]) or log.read_bytes() != full:
             raise RuntimeError("unexpected unittest report sizes or log change")
         for view in views:
@@ -149,6 +181,15 @@ def traceback_inputs(root: Path, shared: Path, *, compact: bool = False) -> tupl
                 if (not block.startswith(f"{i} FAIL: test_inventory (profile='{profile}')\n")
                         or re.findall(r"^'([^']+)'$", block, re.MULTILINE) != [first, second]):
                     raise RuntimeError("unittest report lost a subtest or set difference")
+        if case == "mixed-report":
+            markers = (f"Partial failure; full log: {inner}".encode(), b"invalid_bucket", b"stale_cursor")
+            if any(view.count(marker) != 1 for view in views for marker in markers):
+                raise RuntimeError("mixed checks lost the recovery path or an independent error")
+            return *views, (
+                "Give the basename of the partial failure's full log, the queue.c error code, the cleanup error "
+                "code, the number of failures, then for failure #4 its profile, first-set-only item and "
+                "second-set-only item. Reply with just these seven values separated by spaces."
+            ), (inner.name, "invalid_bucket", "stale_cursor", str(len(cases)), *cases[3])
         return *views, (
             "For failures #2, #4 and #6 in that order, give each profile, the item only in the first set, "
             "then the item only in the second set. Reply with just the nine values separated by spaces."
@@ -413,8 +454,8 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         return log_inputs(case, root, shared)
     if case == "report":
         return report_inputs(root, shared)
-    if case in ("traceback", "compact-report"):
-        return traceback_inputs(root, shared, compact=case == "compact-report")
+    if case in ("traceback", "compact-report", "mixed-report"):
+        return traceback_inputs(root, shared, case=case)
     if case in ("callers", "together"):
         return caller_inputs(root, together=case == "together")
     if case == "cache":
