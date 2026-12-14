@@ -144,20 +144,34 @@ def passed(task: str, project: Path, original: str, answer: str) -> bool:
     )
 
 
+Delivery = str | tuple[str, ...] | None
+
+
+def attachment_args(via: Delivery) -> list[str]:
+    """Attach only synthetic fixture names, in order. Keep contents out of argv."""
+    if via in (None, "stdin"):
+        return []
+    if via == "file":
+        return ["--file", "evidence.txt"]
+    if (not isinstance(via, tuple) or not via or len(set(via)) != len(via)
+            or not all(re.fullmatch(r"record-[1-8]\.txt", name) for name in via)):
+        raise ValueError("expected distinct handoff fixtures")
+    return [arg for name in via for arg in ("--file", name)]
+
+
 def measure(task: str, project: Path, home: Path, model: str, prompt: str, *,
-            evidence_via: str | None = None, agent: str = "build") -> tuple[dict, str, list]:
+            evidence_via: Delivery = None, agent: str = "build") -> tuple[dict, str, list]:
     row, answers, tools = measure_turns(task, project, home, model, (prompt,), evidence_via=evidence_via, agent=agent)
     return row, answers[0], tools[0]
 
 
 def measure_turns(task: str, project: Path, home: Path, model: str,
-                  messages: tuple[str, ...], *, evidence_via: str | None = None,
+                  messages: tuple[str, ...], *, evidence_via: Delivery = None,
                   agent: str = "build") -> tuple[dict, list[str], list[list]]:
     """One archived session. Keep each user turn's answer and calls separate for grading."""
-    if evidence_via not in (None, "file", "stdin") or (evidence_via and len(messages) != 1):
-        raise ValueError("inline evidence requires a single message and file or stdin delivery")
-    # Only the fixed synthetic fixture can be attached. Never put its contents in argv.
-    attachment = ["--file", "evidence.txt"] if evidence_via == "file" else []
+    if evidence_via is not None and len(messages) != 1:
+        raise ValueError("inline evidence requires a single message")
+    attachment = attachment_args(evidence_via)
     payload = (project / "evidence.txt").read_text(encoding="utf-8") if evidence_via == "stdin" else None
     env = {
         "PATH": str(home / "bin") + os.pathsep + os.environ["PATH"], "CI": "true", "HOME": str(home),

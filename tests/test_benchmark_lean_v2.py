@@ -38,6 +38,15 @@ class MatchedRunTest(unittest.TestCase):
                 bench.measure_turns("handoff", project, project, "fixture", ("one", "two"), evidence_via="file")
             self.assertEqual(cli.call_count, 3)
 
+    def test_record_attachments_are_ordered_distinct_fixtures_only(self):
+        self.assertEqual(bench.attachment_args(("record-3.txt", "record-1.txt")),
+                         ["--file", "record-3.txt", "--file", "record-1.txt"])
+        with patch.object(bench.subprocess, "run") as cli:
+            for via in ((), ("record-1.txt",) * 2, ("../record-1.txt",), ("--title",), ("other.txt",)):
+                with self.assertRaisesRegex(ValueError, "distinct handoff"):
+                    bench.measure("reader-batch", Path.cwd(), Path.cwd(), "fixture", "Facts", evidence_via=via)
+            cli.assert_not_called()
+
     def test_continuation_uses_its_own_session_and_counts_the_new_turn_once(self):
         def response(session, inputs):
             events = [{"type": "step_finish", "sessionID": session, "part": {"cost": 0, "tokens": {
