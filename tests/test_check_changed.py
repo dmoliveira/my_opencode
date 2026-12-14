@@ -54,20 +54,36 @@ class ChangedChecksTest(unittest.TestCase):
             self.assertEqual(plan.count("\n+ "), 3)
             self.assertIn("tests/test_first.py tests/test_other.py", plan)
             verbose = check("--verbose")
-            self.assertEqual(verbose, plan + "check-changed: PASS\n")
+            self.assertEqual(verbose, plan + "unittest: ran=1\ncheck-changed: PASS\n")
             self.assertEqual(check(verbose="1"), verbose)
             receipt = check()
             self.assertIn("Local only (HEAD): 2 changed files", receipt)
             self.assertIn("Running 3 commands: staged whitespace; unstaged whitespace; unittest 2 files", receipt)
             self.assertNotIn("test_other.py", receipt)
-            self.assertTrue(receipt.endswith("check-changed: PASS\n"))
+            self.assertTrue(receipt.endswith("unittest: ran=1\ncheck-changed: PASS\n"))
+            other.write_text(
+                "import unittest\nclass Tests(unittest.TestCase):\n"
+                "    @unittest.skip('private reason')\n    def test_skip(self): pass\n"
+                "    @unittest.expectedFailure\n    def test_known(self): self.fail('private failure')\n"
+            )
+            mixed = check()
+            self.assertIn("unittest: ran=3, skipped=1, expected_failures=1\ncheck-changed: PASS", mixed)
+            self.assertNotIn("private", mixed)
             other.write_text("import unittest\nclass Tests(unittest.TestCase):\n"
                              "    def test_bad(self): self.fail('expected diagnostic')\n")
             failed = check(status=1)
             self.assertIn("expected diagnostic", failed)
+            self.assertNotIn("unittest: ran=", failed)
             self.assertNotIn("check-changed: PASS", failed)
             self.assertEqual([line for line in failed.splitlines() if line.startswith("+ ")], [plan.splitlines()[-1]])
             self.assertEqual(check(verbose="1", status=1).count(plan.splitlines()[-1]), 1)
+
+    def test_count_receipt_requires_a_terminal_success_report(self):
+        footer = b"-" * 70 + b"\r\nRan 14 tests in 0.063s\r\n\r\nOK (skipped=2)\r\n"
+        self.assertEqual(check_changed.unittest_counts(b"setup\n" + footer), "unittest: ran=14, skipped=2")
+        for incomplete in (footer[1:], footer[:-4], footer + b"other output\n", footer.replace(b"OK", b"FAILED"),
+                           footer.replace(b"skipped=2", b"other data"), b"Ran 4 tests in 0.1s\n\nOK\n"):
+            self.assertIsNone(check_changed.unittest_counts(incomplete))
 
     def test_compact_summary_keeps_package_and_full_validation_checks_distinct(self):
         plan = check_changed.checks({"plugin/gateway-core/package.json", "plugin/persistent-v2/src/foo.ts",
