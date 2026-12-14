@@ -42,6 +42,39 @@ build is needed to use the plugin. The lean profile leaves it off by default.
 Update or remove the plugin when goals are idle: a reload pauses goals and
 can interrupt active work.
 
+## GPT Ultra
+
+In **Build**, choose an eligible OpenAI model with `/models`, then press
+**Ctrl+T** until `ultra` appears. Cycle again to leave Ultra. You can also
+select it for one run:
+
+```sh
+opencode run --model 'openai/gpt-6.3-astra#ultra' \
+  'Use parallel agents to review the parser and the cache independently. Reconcile the findings.'
+```
+
+This is an OpenCode adaptation of [Codex Ultra](https://developers.openai.com/codex/models#know-when-to-use-max-or-ultra).
+It gives the top-level agent guidance to split substantial independent work,
+use the fewest useful workers (up to eight), isolate writers and verify results.
+Ask for parallel work explicitly where required. OpenCode's delegation rules,
+permissions and project instructions still apply. With no subagent tool, in a
+child session or outside Build, only the underlying reasoning preset applies.
+Parallel work can use more tokens. For a hard sequential task, choose `max`.
+
+| OpenAI model | Reasoning sent for `#ultra` |
+| --- | --- |
+| GPT-6.3 Astra, GPT-6.2 Astra and Sol, GPT-6.1 Terra and Sol, GPT-6 Astra | `xhigh` |
+| GPT-6 Sol | `max` |
+
+The plugin uses the visible Ultra presets from `codex debug models` (0.177.4)
+and [Codex's effort mapping](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/openai_models/reasoning_effort.rs).
+It requires an enabled, active OpenAI Responses model with tools and the
+matching preset. Fast and Ultrafast entries keep their existing speed tier.
+Luna, other providers and unverified aliases get no new variant.
+Ultra uses OpenCode workers; it doesn't enable the separate
+[Responses Multi-agent beta](https://developers.openai.com/api/docs/guides/tools-multi-agent)
+or start a persistent goal.
+
 ## Session permissions
 
 Type `/permissions` or use **Ctrl+P → Change session permissions** in a
@@ -207,6 +240,7 @@ npm --prefix plugin/persistent-v2 run test:live -- --tui
 npm --prefix plugin/persistent-v2 run test:live -- --parallel --tui
 npm --prefix plugin/persistent-v2 run test:live -- --worktree
 npm --prefix plugin/persistent-v2 run test:live -- --permissions
+npm --prefix plugin/persistent-v2 run test:live -- --ultra
 npm --prefix plugin/persistent-v2 run test:live -- --recovery
 npm --prefix plugin/persistent-v2 run test:live -- --accelerated
 ```
@@ -225,6 +259,8 @@ wake, a visible blocker and an independent native schedule.
 The permissions run checks the picker and palette, shell and external-directory
 approvals, explicit denials, a switch to Read-only mid-request and restoration
 of the original prompt. The worktree and restart runs also check saved access.
+The Ultra run checks the actual requests for both reasoning presets, ordinary
+Max and a project-defined `ultra` against a local Responses endpoint.
 The recovery run holds an incoming prompt while Stop cancels it, steers a
 resting goal, restarts the private server, and verifies the original deadline
 and explicit resume after an incomplete reply.

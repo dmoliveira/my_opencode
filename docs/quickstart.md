@@ -565,6 +565,10 @@ The same plugin adds [session permissions](persistent-mode.md#session-permission
 Type `/permissions` to choose **Default**, **Read-only**, **Auto** or **Full access**
 for just this session. You can use it before starting a goal or on its own.
 
+For independent parallel work, the plugin also adds [GPT Ultra](persistent-mode.md#gpt-ultra).
+In **Build**, select a supported OpenAI model with `/models`, cycle to `ultra`
+with **Ctrl+T**, and ask for parallel work. Use `max` for single-agent depth.
+
 For long sessions, OpenCode normally prepares a summary in the background.
 This avoids a pause but retains work done while the summary was pending.
 If reducing repeated input takes priority over latency, V2 supports

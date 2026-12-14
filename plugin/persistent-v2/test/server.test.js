@@ -55,6 +55,7 @@ async function fixture(storage = new Map(), now = start, directory = "/work", pr
     } },
     session,
     storage: store,
+    model: { transform: async fn => fn({ list: () => [], provider: new Map() }) },
     command: { transform: async fn => fn({ add: command => commands.set(command.name, command.execute) }) },
     event: {
       async *subscribe({ signal }) {

@@ -5,6 +5,7 @@ import {
 } from "./mode.ts"
 import { installPermissions, isAccess } from "./permissions.ts"
 import { Persistent } from "./rpc.ts"
+import { installUltra } from "./ultra.ts"
 
 const clock = {
   now: () => Date.now(),
@@ -104,6 +105,7 @@ export async function setup(ctx: Plugin.Context, time = clock) {
   }
 
   const permissions = await installPermissions(ctx)
+  await installUltra(ctx)
   const rpc = await ctx.rpc.register(Persistent, {
     status: async input => {
       const { sessionID } = input as { sessionID: string }
