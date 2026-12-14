@@ -279,10 +279,25 @@ def summary(commands: list[list[str]]) -> str:
     return "Running " + count(len(commands), "command") + ": " + "; ".join(labels)
 
 
+def unittest_counts(tail: bytes) -> str | None:
+    """Report only a complete, final unittest success footer, never setup output."""
+    match = re.search(
+        rb"(?m)^-{70}\nRan (\d+) tests? in \d+(?:\.\d+)?s\n\n"
+        rb"OK(?: \((skipped=\d+(?:, expected failures=\d+)?|expected failures=\d+)\))?\n\Z",
+        tail.replace(b"\r\n", b"\n"),
+    )
+    if not match:
+        return None
+    counts = b"ran=" + match[1]
+    if match[2]:
+        counts += b", " + match[2].replace(b"expected failures", b"expected_failures")
+    return "unittest: " + counts.decode("ascii")
+
+
 def run(command: list[str], *, echo_failure: bool = False) -> int:
     import tempfile
 
-    # Keep successes quiet. Retain the first diagnostic and failure summary of large logs.
+    # Keep success logs private. Retain the first diagnostic and failure summary of large logs.
     with tempfile.NamedTemporaryFile(prefix="opencode-check-", suffix=".log", delete=False) as log:
         keep = False
         try:
@@ -297,6 +312,10 @@ def run(command: list[str], *, echo_failure: bool = False) -> int:
                 if echo_failure and status != 0:
                     print("+", shlex.join(command), flush=True)
             if not status:
+                if command[:2] in ([PYTHON, "scripts/isolated_unittest.py"], ["make", "validate"]):
+                    log.seek(max(0, log.tell() - 512))
+                    if counts := unittest_counts(log.read(512)):
+                        print(counts, flush=True)
                 return status
             size = log.tell()
             start = 0
