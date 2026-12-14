@@ -78,6 +78,11 @@ reuses the same absolute paths with fresh runtime state. Evidence cases
 generate their inputs once across all four calls. The two observations
 are repeats of one task, not two independent accuracy samples.
 
+Add `--by-order` to the shared evaluator for these paired results. It
+matches full task IDs before the order suffix and shows signed changes
+for baseline-first, then candidate-first. `opposite` counts tasks whose
+deltas switched sign before aggregation. See [reading both orders](#reading-both-orders).
+
 For `callers`, `traceback`, `cache` and `matches`, one balanced run built
 four evidence fixtures instead of eight. Five alternating local trials
 after warm-up took 922 → 479 ms median for preparation and grading with
@@ -1347,6 +1352,33 @@ model requests each. Total tokens tied at 14,092 per arm. Strict evaluation
 increase. The override was faster in both `fresh-code` pairs and slower in
 both `fresh` pairs. The loopback checks client serialization; the remote
 measurements show reported reuse, not why a particular request missed.
+
+### Reading both orders
+
+```sh
+python3 tests/benchmark_lean_flow.py --case order --both-orders --model 'openai/gpt-6.3-astra#low' > order.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input order.json
+```
+
+In 34 saved comparisons with both orders and request counters, elapsed
+time changed direction in eight and uncached input in six. The breakdown
+reproduced all 476 signed metric deltas from the full reports and all
+strict verdicts (11 passes, 23 failures). The CLI returned 19,193 bytes
+with `--brief --by-order` versus 200,803 for the full reports, or 12,937
+with `--brief` alone. Over those 34 alternating pairs, median time for
+full versus brief with orders was 29.47 versus 30.38 ms.
+
+The `order` case asks for the verdict and six signed changes from the
+earlier `focus-fit` counters. Both orders saved 417 prompt tokens, but
+reads fell by 1,408 and 128 tokens respectively. The resulting uncached
+changes were **+991 and −289**. The aggregate alone hides that reversal.
+
+Reading the 622-byte breakdown instead of 6,019 bytes of full JSON gave
+four exact answers with one read each. Total tokens fell from 9,336 to
+5,622. Uncached input fell from 8,110 to 1,836: 3,714 fewer prompt tokens
+and 2,560 more observed cache reads, including 1,152 on an initial
+request. Time was 11.068 → 10.950 s overall. Strict evaluation flagged
+one slower trial: −1.191 s baseline-first, **+1.073 s** candidate-first.
 
 ### Cache triage
 
