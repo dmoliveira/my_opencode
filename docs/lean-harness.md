@@ -34,7 +34,9 @@ request](#one-request-handoffs) with a separate file read.
 `--case ci`
 and `--case matches` replay an entire saved log versus a job summary or
 file index. These tasks measure model consumption of
-one evidence file; local preparation is outside the model timer. The
+one evidence file; local preparation is outside the model timer.
+The [guide cases](#whole-sections-or-a-full-attachment) include the time
+to select sections, either before attachment or in a shell call. The
 evidence and direct lookup pairs reuse the same project and home paths,
 rebuilding the private home for each arm. `related` compares three individual `show`
 commands with one batch, timing the actual tool calls and checking that
@@ -272,6 +274,58 @@ follow-up reused 1,152 tokens. The two pairs saved 1,177 prompt tokens
 each, so uncached input fell 41.9% (5,614 → 3,260) with no cache variation.
 Total elapsed time fell from 10.618 to 9.558 s. Strict evaluation still
 flagged the candidate-first trial for a 158 ms latency increase.
+
+### Whole sections or a full attachment
+
+Use the short record directly. If a longer guide contains a few known
+sections, select them locally with [`--whole`](quickstart.md#complete-blocks-for-a-handoff)
+and include the reviewed result once. This keeps the source ranges and
+omits per-line numbers. An oversized selection fails before printing any
+source, so a partial section cannot be mistaken for the complete one.
+
+At `dee1ba48`, the 232 files matching `scripts/*.py` and `docs/*.md`
+had 3,765 unique qualified definitions and unambiguous titled sections.
+Default paged output matched the previous helper in every comparison.
+With 100 source lines and 3,200 bytes, 3,402 → 3,462 selections fit
+completely. For the 3,402 that fit both ways, output fell from 2,895,002
+to 2,600,064 bytes (10.2%). Each selection was measured separately.
+
+```sh
+python3 tests/benchmark_lean_flow.py --both-orders --model 'openai/gpt-6.3-astra#low' \
+    --case guide-2 --case guide-6 --case guide-18 --case guide-excerpt > guides.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input guides.json
+```
+
+The baseline attaches the full guide. The first three candidates run
+`show --whole` in one shell call. `guide-excerpt` runs that command
+locally and attaches its output instead. The two current policies, line
+ranges, retired example, question and shell permission stay fixed. Only
+unrelated policies are appended as the guide grows. A loopback replay
+confirmed one tool catalog and both current answers in each final request.
+
+All 16 OpenCode 2.5.1 runs returned the four exact values. Each row sums
+both orders; candidates used the same 562 bytes of selected evidence.
+
+| Case | Full guide | Model requests | Uncached input | Elapsed |
+| --- | ---: | ---: | ---: | ---: |
+| `guide-2` | 587 B | 2 → 4 | 3,086 → 4,780 | 5.317 → 11.225 s |
+| `guide-6` | 1,571 B | 2 → 4 | 3,480 → 4,756 | 5.038 → 10.373 s |
+| `guide-18` | 4,561 B | 2 → 4 | 4,728 → 3,484 | 5.172 → 10.821 s |
+| `guide-excerpt` | 4,561 B | 2 → 2 | 4,732 → 3,070 | 5.118 → 5.180 s |
+
+Strict evaluation flagged every live lookup case for extra requests,
+calls, tokens and latency. Only the 18-policy lookup saved uncached input
+in **both** orders. Both follow-ups read 1,280 cached tokens. With six
+policies, the follow-up that read 1,280 saved just two uncached tokens;
+the one with zero reads cost 1,278 more. File size alone gives no stable
+cutoff.
+
+Preselection saved 35.1% of uncached input and reduced total tokens from
+4,754 to 3,092 without another request. Strict evaluation **flagged
+latency**: 62 ms longer overall, including 44 and 43 ms of local selection
+(`preparation_seconds`). The two trials were 135 ms faster and 197 ms
+slower. Compare within rows: independent fixture paths can tokenize
+differently, even for the same guide.
 
 ### Focused excerpts
 
@@ -1110,8 +1164,9 @@ also sent the record to the title model. All four titled sessions sent
 only the build request. The benchmark below supplies a title in both arms.
 
 These prompts ask about the supplied record, not the current checkout.
-Verify the base, ownership and pending changes before editing. For long
-logs or a missing detail, read only the relevant section at its source.
+Verify the base, ownership and pending changes before editing. For longer
+guides, [select complete sections](#whole-sections-or-a-full-attachment).
+For a missing detail, read only the relevant section at its source.
 
 ```sh
 python3 tests/benchmark_lean_flow.py --case handoff --case inline-cache --both-orders --model 'openai/gpt-6.3-astra#low' > inline.json

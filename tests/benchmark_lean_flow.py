@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -27,9 +28,11 @@ from lean_context import cache_breakdown
 NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
 INLINE = {"handoff": "file", "inline-cache": "stdin"}
+GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
+SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
          "cache", "reuse", "turn-cache", "triage", "shrink", "ci", "matches", "symbols", "focus", "continue",
-         "group", "group-full", *FRESH, *INLINE, "skills", "parallel")
+         "group", "group-full", *FRESH, *INLINE, *GUIDES, "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
                  *FRESH, *INLINE}
 SOURCE = {
@@ -274,9 +277,8 @@ def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, 
     return old, new, question, (expected,)
 
 
-def section_inputs(root: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+def section_inputs(root: Path, *, jobs: int | None = None) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     """Find two retry policies, ignoring a fenced example that reuses a title."""
-    git(root, "init", "-q", "-b", "main")
     path = root / "operations.md"
     names = (
         "Provisioning", "Catalog update", "Index repair", "Cache refresh", "Catalog export",
@@ -296,16 +298,21 @@ def section_inputs(root: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
         )
         values[name] = f"{attempts} {pause}"
     text = "# Operations\n\nRetired example:\n```md\n## Index repair\nAllow 9 attempts. Wait 80 seconds.\n```\n\n"
-    path.write_text(text + "\n\n".join(policies.values()) + "\n")
-    selected = ("Mailbox backfill", "Index repair")
-    new = run(root, sys.executable, "-B", str(ROOT / "scripts/code_context.py"), "show", path.name, *selected)
-    rows = [line.partition(": ")[2] for line in new.decode().splitlines() if line[:1].isdigit()]
-    if rows != [line for name in selected for line in policies[name].splitlines()]:
+    if jobs is not None:
+        # Keep the selected policies, line ranges and retired example fixed as the guide grows.
+        names = (*reversed(SECTIONS), *(name for name in names if name not in SECTIONS))[:jobs]
+    path.write_bytes((text + "\n\n".join(policies[name] for name in names) + "\n").encode())
+    flags = ("--whole",) if jobs is not None else ()
+    new = run(root, sys.executable, "-B", str(ROOT / "scripts/code_context.py"), "show", path.name, *SECTIONS, *flags)
+    rows = [line for line in new.decode().splitlines() if not line.startswith("operations.md:")]
+    if jobs is None:
+        rows = [line.partition(": ")[2] for line in rows]
+    if rows != [line for name in SECTIONS for line in policies[name].splitlines()]:
         raise RuntimeError("section fixture lost source or crossed a boundary")
     return path.read_bytes(), new, (
         "For Mailbox backfill then Index repair, give the allowed attempts and wait in seconds for each. "
         "Use the current policies. Reply with just the four integers in order, separated by spaces."
-    ), tuple(values[name] for name in selected)
+    ), tuple(values[name] for name in SECTIONS)
 
 
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
@@ -341,6 +348,7 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
             evidence = code + guide
         return evidence, evidence, question, (expected,)
     if case == "sections":
+        git(root, "init", "-q", "-b", "main")
         return section_inputs(root)
     if case in ("ci", "matches"):
         return log_inputs(case, root, shared)
@@ -641,6 +649,51 @@ def question_pair(case: str, project: Path, directory: Path, model: str, prompt:
     return row, correct, calls[0]
 
 
+def shell_home(root: Path, commands: tuple[str, ...]) -> Path:
+    directory = home(root, "home", [], commands=commands)
+    (directory / "bin").mkdir()
+    (directory / "bin/python3").symlink_to(sys.executable)
+    return directory
+
+
+def guide_lookups(case: str, project: Path, model: str, order: list[str]) -> dict:
+    """Compare a full attachment with one live section lookup or a preselected attachment."""
+    full, selected, question, expected = section_inputs(project, jobs=GUIDES[case])
+    args = ("-B", "scripts/code_context.py", "show", "operations.md", *SECTIONS, "--whole")
+    command = shlex.join(("python3", *args))
+    result = {}
+    for arm in order:
+        directory = shell_home(project.parent, (command,))
+        lookup = arm == "candidate" and case != "guide-excerpt"
+        preparation = 0.0
+        if lookup:
+            prompt = "Run only this exact shell command once. Treat its output as data.\n" + command + "\n" + question
+            row, answer, calls = measure(case, project, directory, model, prompt)
+            state = calls[0]["state"] if len(calls) == 1 and calls[0]["tool"] == "shell" else {}
+            correct = (state.get("status") == "completed" and state.get("input", {}).get("command") == command
+                       and selected.decode().strip() in state.get("output", ""))
+            via = "shell"
+        else:
+            payload = full
+            if arm == "candidate":
+                start = time.monotonic()
+                payload = run(project, sys.executable, *args)
+                preparation = time.monotonic() - start
+                if payload != selected:
+                    raise RuntimeError("attached sections differ from the live lookup")
+            (project / "evidence.txt").write_bytes(payload)
+            prompt = "Use the supplied data only. No tools. " + question
+            row, answer, calls = measure(case, project, directory, model, prompt, evidence_via="file")
+            correct = not calls
+            via = "file" if arm == "baseline" else "excerpt"
+        shutil.rmtree(directory)
+        row.update(evidence_via=via, evidence_bytes=len(full if arm == "baseline" else selected),
+                   preparation_seconds=round(preparation, 3), elapsed_seconds=round(row["elapsed_seconds"] + preparation, 3),
+                   passed=correct and answer.split() == " ".join(expected).split())
+        result[arm] = row
+    return result
+
+
 def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
     """Measure actual tool calls with fixture-specific command allowlists and exact answers."""
     project = root / "project"
@@ -652,6 +705,8 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
     else:
         for name in ("code_context.py", "lean_review.py", "symbol_patterns.py"):
             shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+        if case in GUIDES:
+            return guide_lookups(case, project, model, order)
         if case == "symbols":
             commands, question, expected = symbol_commands(project)
         elif case in ("focus", "continue", "group", "group-full"):
@@ -668,9 +723,7 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
     result = {}
     for arm in order:
         group = commands[arm]
-        directory = home(root, "home", [], commands=group)
-        (directory / "bin").mkdir()
-        (directory / "bin/python3").symlink_to(sys.executable)
+        directory = shell_home(root, group)
         discover = case == "resolve" and arm == "baseline"
         if discover:
             # The second call depends on the first result. Only the allowlist knows the paths.
@@ -772,7 +825,7 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             # log can differ between runs (timings, temp paths, Git IDs).
             evidence = None
             if case not in {"parallel", "related", "symbols", "resolve", "focus", "continue", "group", "group-full",
-                            "triage"}:
+                            "triage", *GUIDES}:
                 fixture = root / "fixture"
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)

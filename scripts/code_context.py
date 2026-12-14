@@ -402,13 +402,16 @@ def python_spans(tree: ast.Module, symbols: list[str], line: int | None):
     return matches
 
 
-def excerpt(path: Path, rows: list[str], span: tuple[int, int, str], line: int | None, limit: int) -> Page:
+def excerpt(path: Path, rows: list[str], span: tuple[int, int, str], line: int | None, limit: int, *,
+            whole: bool = False) -> Page:
     first, last, name = span
-    start = first if line is None else line
-    if not first <= start <= last:
+    if line is not None and not first <= line <= last:
         raise ValueError("--line must be inside the selected definition")
+    # In whole mode a line disambiguates the selection but never drops its beginning.
+    start = first if whole or line is None else line
     header = f"{ascii(str(path))[1:-1]}:{first}-{last} {name}"
-    body = [f"{n}: {rows[n - 1]}\n".encode() for n in range(start, min(start + limit, last + 1))]
+    body = [(("" if whole else f"{n}: ") + rows[n - 1] + "\n").encode()
+            for n in range(start, min(start + limit, last + 1))]
     return Page(header, range(start, last + 1), body)
 
 
@@ -424,7 +427,8 @@ def parse_source(path: Path) -> tuple[list[str], ast.Module | None]:
     return text.split("\n"), tree
 
 
-def definitions(path: Path, symbols: list[str], line: int | None, limit: int, budget: int) -> dict[str, Page]:
+def definitions(path: Path, symbols: list[str], line: int | None, limit: int, budget: int, *,
+                whole: bool = False) -> dict[str, Page]:
     """Parse a file once. Keep only requested ranges, including decorators."""
     rows, tree = parse_source(path)
     matches = sections(rows, symbols, line) if tree is None else python_spans(tree, symbols, line)
@@ -438,7 +442,7 @@ def definitions(path: Path, symbols: list[str], line: int | None, limit: int, bu
             hint = "a qualified name or " if tree is not None else ""
             message = f"ambiguous; use {hint}--line N: {options}"
             raise ValueError(bounded(message, budget - 1).decode())
-        result[symbol] = excerpt(path, rows, spans[0], line, limit)
+        result[symbol] = excerpt(path, rows, spans[0], line, limit, whole=whole)
     return result
 
 
@@ -524,7 +528,8 @@ def focus(requests: list[tuple[Path, str]], line: int | None, limit: int, budget
     return render_pages(items, limit, budget)
 
 
-def show(requests: list[tuple[Path, str]], line: int | None, limit: int, budget: int) -> bytes:
+def show(requests: list[tuple[Path, str]], line: int | None, limit: int, budget: int, *,
+         whole: bool = False) -> bytes:
     """Resolve a whole batch before printing, sharing both limits in request order."""
     if not 1 <= len(requests) <= 8 or (line is not None and len(requests) != 1):
         raise ValueError("use 1–8 definitions; --line requires exactly one")
@@ -536,13 +541,21 @@ def show(requests: list[tuple[Path, str]], line: int | None, limit: int, budget:
         elif path.suffix != ".py" or not all(part.isidentifier() for part in symbol.split(".")):
             raise ValueError("expected a Python name such as Parser.parse or a Markdown heading title")
         grouped.setdefault(path, []).append(symbol)
-    files = {p: definitions(p, grouped[p], line, limit, budget) for p in sources(list(grouped))}
-    return render_pages([files[path][symbol] for path, symbol in requests], limit, budget)
+    files = {p: definitions(p, grouped[p], line, limit, budget, whole=whole) for p in sources(list(grouped))}
+    return render_pages([files[path][symbol] for path, symbol in requests], limit, budget, whole=whole)
 
 
-def render_pages(results: list[Page], limit: int, budget: int) -> bytes:
+def render_pages(results: list[Page], limit: int, budget: int, *, whole: bool = False) -> bytes:
     # A short name and its qualified form may identify the very same definition.
     items = list({item.header: item for item in results}.values())
+    if whole:
+        lines = sum(len(item.numbers) for item in items)
+        if lines > limit:
+            raise ValueError(f"whole selection needs {lines} lines; narrow the selection or increase --limit")
+        size = sum(item.size(len(item.rows)) for item in items)
+        if size > budget:
+            raise ValueError(f"whole selection needs {size} bytes; narrow the selection or increase --max-bytes")
+        return b"".join(item.render(len(item.rows), budget) for item in items)
     if limit < len(items) or budget < 128 * len(items):
         raise ValueError("allow at least one line and 128 bytes per distinct definition")
     counts = shares([len(item.rows) for item in items], limit)
@@ -552,7 +565,8 @@ def render_pages(results: list[Page], limit: int, budget: int) -> bytes:
                     for item, count, portion in zip(items, counts, budgets, strict=True))
 
 
-def resolve(symbols: list[str], scope: Path, line: int | None, limit: int, budget: int) -> bytes:
+def resolve(symbols: list[str], scope: Path, line: int | None, limit: int, budget: int, *,
+            whole: bool = False) -> bytes:
     """Find unique Python definitions and capture their bodies from the scan itself."""
     if not 1 <= len(symbols) <= 8 or (line is not None and len(symbols) != 1):
         raise ValueError("use 1–8 Python names; --line requires exactly one")
@@ -594,11 +608,11 @@ def resolve(symbols: list[str], scope: Path, line: int | None, limit: int, budge
                     raise ValueError(bounded(message, budget - 1).decode())
                 if rows is None:
                     rows = text.split("\n")
-                found[key] = excerpt(path, rows, span, line, limit)
+                found[key] = excerpt(path, rows, span, line, limit, whole=whole)
     for key in symbols:
         if key not in found:
             raise ValueError(bounded(f"no matching Python definition: {key}", budget - 1).decode())
-    return render_pages([found[key] for key in symbols], limit, budget)
+    return render_pages([found[key] for key in symbols], limit, budget, whole=whole)
 
 
 def file_hits(path: Path, text: str, mode: str, target: Path | None, keys: tuple[str, ...],
@@ -692,6 +706,8 @@ def main() -> int:
     parser.add_argument("definition", nargs="*", help="focus: literal text; show: names or titles; other lookups: names")
     parser.add_argument("--together", action="store_true", help="callers: require all names in the same owner")
     parser.add_argument("--definitions", action="store_true", help="symbol: only declarations and Python bindings")
+    parser.add_argument("--whole", action="store_true",
+                        help="show/resolve: complete blocks without line prefixes; fail if the selection exceeds a limit")
     parser.add_argument("--also", action="append", nargs=2, metavar=("PATH", "TEXT"), default=[],
                         help="show/focus: add a name, title or literal from another file (repeatable)")
     parser.add_argument("-e", "--literal", action="append", metavar="TEXT",
@@ -706,6 +722,8 @@ def main() -> int:
         parser.error("--together requires callers")
     if args.definitions and args.mode != "symbol":
         parser.error("--definitions requires symbol")
+    if args.whole and args.mode not in ("show", "resolve"):
+        parser.error("--whole requires show or resolve")
     if args.context is not None and args.mode != "focus":
         parser.error("--context requires focus")
     if args.literal is not None and (args.mode != "focus" or args.also):
@@ -726,7 +744,7 @@ def main() -> int:
     try:
         if args.mode == "resolve":
             sys.stdout.buffer.write(resolve([args.query, *args.definition], args.scope, args.line,
-                                            args.limit, args.max_bytes))
+                                            args.limit, args.max_bytes, whole=args.whole))
             return 0
         if args.mode in ("show", "focus"):
             if args.literal is not None:
@@ -740,7 +758,7 @@ def main() -> int:
                 output = focus(requests, args.line, args.limit, args.max_bytes,
                                1 if args.context is None else args.context)
             else:
-                output = show(requests, args.line, args.limit, args.max_bytes)
+                output = show(requests, args.line, args.limit, args.max_bytes, whole=args.whole)
             sys.stdout.buffer.write(output)
             return 0
         rows, total, skipped, capped = scan(args.mode, args.query, args.scope, args.limit, tuple(args.definition),

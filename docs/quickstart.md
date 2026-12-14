@@ -94,6 +94,7 @@ The profile uses the built-in agents, one short instruction file and a
   [bounded pickup](codememory-workflow.md) in the current session.
   For a question answered by the record, include the short handoff with
   the question or [attach a reviewed text file](lean-harness.md#one-request-handoffs).
+  For a long guide, [select complete sections](#complete-blocks-for-a-handoff) first.
   Verify live Git state before editing.
 - `/pickup task_123`, `/pickup next` or `/pickup current` requests one read
   from the configured Codememory scope. No new session or tracking writes.
@@ -369,7 +370,7 @@ bytes. A clipped single line is marked; use a larger byte budget to see more.
 
 For related definitions, list names from the first file together and add
 `--also PATH NAME` for each other lookup. Up to eight names share the
-line and byte budgets. Short results return spare room to longer ones;
+line and byte budgets. In paged output, short results return spare room to longer ones;
 allow at least one source line and 128 bytes per distinct definition.
 The helper lists eligible paths once, parses each file once and returns
 results in request order, collapsing duplicate definitions. If any name
@@ -384,6 +385,31 @@ title. Fenced code, standalone HTML comments and initial `---` front matter
 are skipped when finding headings. This is a line-based lookup, not a full
 Markdown parser. Document and Python selections can share one budget.
 Only explicitly requested documents are read; code searches skip them.
+
+#### Complete blocks for a handoff
+
+For a short record, send it once with the question. When you already know
+which parts of a longer file matter, use `--whole` with `show` or `resolve`
+before sending the question:
+
+```sh
+python3 scripts/code_context.py show docs/lean-harness.md 'Markdown sections' --whole
+python3 scripts/code_context.py resolve cache_share --scope scripts --whole
+```
+
+Each block keeps its path, line range and name. The body has no line
+prefixes. If the selection exceeds 100 source lines or 3,200 bytes including
+headers, the command exits nonzero with **no source on stdout**. Narrow
+the selection or raise `--limit` (up to 200) or `--max-bytes` (up to 12000).
+With `--whole`, `--line N` selects a containing block from its start; use
+ordinary paged output for a continuation.
+
+Review the successful output and include it once. In the [matched guide
+comparison](lean-harness.md#whole-sections-or-a-full-attachment), attaching
+two sections instead of all 18 saved 35.1% of uncached input. Asking the
+model to fetch them added a request in every trial.
+
+#### References and callers
 
 Use `symbol NAME [NAME ...]` for definitions and references or
 `callers NAME [NAME ...]` for Python functions and tests that call them.
