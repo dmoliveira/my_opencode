@@ -384,7 +384,8 @@ class ContextTests(unittest.TestCase):
         }
         lines, _ = report([], [], [], [], usage, 800)
         self.assertIn("Compaction: 500 tokens to trigger (9,000)", lines)
-        self.assertIn("Cache read share: last unavailable, session 60.0%", lines)
+        self.assertIn("Cache read share: last unavailable, window 60.0%", lines)
+        self.assertIn("Window input excluding cache reads: 40 (includes 10 cache writes)", lines)
         self.assertIn("Largest context estimates: shell 7,200, chat 400", lines)
         self.assertNotIn("PRIVATE", str(lines))
         usage["window"]["measured"] = 9100

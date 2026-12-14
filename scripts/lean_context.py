@@ -82,7 +82,7 @@ def cache_diagnostics(usage: dict) -> list[str]:
     if cache_share(counts) == "unavailable":
         return []
     non_reads = counts["input"] + counts["cacheWrite"]
-    lines = [f"Input excluding cache reads: {non_reads:,} (includes {counts['cacheWrite']:,} cache writes)"]
+    lines = [f"Window input excluding cache reads: {non_reads:,} (includes {counts['cacheWrite']:,} cache writes)"]
     if not counts["cacheRead"]:
         return lines + ["No cache reads reported; reuse cannot be diagnosed."]
     pairs = drops = shrank = largest = 0
@@ -299,8 +299,10 @@ def usage_report(usage: dict, *, brief: bool = False) -> tuple[list[str], list[s
     lines, warnings = pressure_report(usage)
     cache = usage.get("cache") or {}
     if cache:
+        # context/usage covers the active epoch, even for the key named
+        # "session". It starts over at compaction.
         lines.append(f"Cache read share: last {cache_share(cache.get('last') or {})}, "
-                     f"session {cache_share(cache.get('session') or {})}")
+                     f"window {cache_share(cache.get('session') or {})}")
         if not brief:
             lines.extend(cache_diagnostics(usage))
     if not brief and (followups := cache_followups(usage.get("steps", []))):
