@@ -13,6 +13,42 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts" / "isolated_unittest.py"
 
 
+class ValidationLauncherTest(unittest.TestCase):
+    def test_isolated_mode_does_not_load_a_worktree_unittest_module(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "unittest.py").write_text("raise AssertionError('shadowed unittest')\n")
+            result = subprocess.run(
+                [sys.executable, "-I", str(RUNNER), "--help"], cwd=directory,
+                timeout=15, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("-m unittest", result.stdout)
+
+    def test_named_case_imports_from_worktree_and_reports_the_selected_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            runner = scripts / RUNNER.name
+            shutil.copyfile(RUNNER, runner)
+            (scripts / "project_value.py").write_text("raise ImportError('wrong directory')\n")
+            (root / "project_value.py").write_text("VALUE = 'project marker'\n")
+            (root / "test_cli.py").write_text(
+                "import unittest\nfrom project_value import VALUE\n"
+                "class Sample(unittest.TestCase):\n"
+                "    def test_other(self): pass\n"
+                "    def test_selected(self): self.fail(VALUE)\n"
+            )
+            result = subprocess.run(
+                [sys.executable, str(runner), "test_cli.Sample.test_selected"], cwd=root,
+                env={k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONSAFEPATH"}},
+                timeout=15, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("AssertionError: project marker", result.stderr)
+            self.assertIn("Ran 1 test in", result.stderr)
+
+
 @unittest.skipUnless(shutil.which("git"), "git is required")
 class ValidationGitEnvironmentTest(unittest.TestCase):
     def test_fixture_git_commands_cannot_modify_inherited_repository(self) -> None:
