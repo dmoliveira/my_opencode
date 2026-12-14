@@ -12,6 +12,44 @@ import benchmark_lean_flow as flow
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def test_fresh_sessions_change_only_the_selected_models_cache_key_setting(self):
+        visits = []
+
+        def simulate(task, project, home, model, prompt):
+            config = json.loads((home / ".config/opencode/opencode.json").read_bytes())
+            provider = config.pop("providers", None)
+            if provider:
+                self.assertEqual(provider, {"openai": {"models": {"gpt-test": {
+                    "compatibility": {"supportsPromptCacheKey": False},
+                }}}})
+            self.assertEqual(model, "openai/gpt-test#low")
+            evidence = (project / "evidence.txt").read_bytes()
+            self.assertEqual("def release_after" in prompt, task == "fresh-code")
+            self.assertEqual(b"def release_after" in evidence, task == "fresh")
+            self.assertIn(b"Deferred delivery", evidence)
+            visits.append((bool(provider), (project, home, prompt, evidence, config)))
+            answer = "release_after 17 test_release_after_override 23 Deferred delivery 18"
+            if len(visits) == 2:
+                answer += " extra"
+            return {"task_id": task}, answer, [{"tool": "read", "state": {"status": "completed"}}]
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["fresh", "fresh-code"], "openai/gpt-test#low", Path.cwd(), both_orders=True)
+        self.assertEqual([omit for omit, _ in visits], [False, True, True, False, True, False, False, True])
+        for group in (visits[:4], visits[4:]):
+            self.assertTrue(all(v == group[0][1] for _, v in group))
+        self.assertTrue(all(r["cache_key_policy"] == "default" and r["passed"] for r in report["baseline"]))
+        self.assertTrue(all(r["cache_key_policy"] == "omit" for r in report["candidate"]))
+        self.assertEqual([r["passed"] for r in report["candidate"]], [False, True, True, True])
+
+    def test_fresh_requires_both_orders_and_openai_before_any_model_run(self):
+        with patch.object(flow, "measure") as measure:
+            for model, balanced in (("openai/gpt-test", False), ("other/model", True),
+                                    ("openai/", True), ("openai/model#x#y", True)):
+                with self.subTest(model=model), self.assertRaisesRegex(ValueError, "fresh-session"):
+                    flow.compare(["shrink", "fresh"], model, Path.cwd(), both_orders=balanced)
+            measure.assert_not_called()
+
     def test_turn_cache_requires_distinct_tool_and_resumption_evidence(self):
         def views(root, shared, data, verdict):
             self.assertEqual(verdict, 1)

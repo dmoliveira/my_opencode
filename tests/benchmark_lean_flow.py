@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,10 +25,11 @@ from benchmark_lean_v2 import (
 from lean_context import cache_breakdown
 
 NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
+FRESH = ("fresh", "fresh-code")
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
          "cache", "reuse", "turn-cache", "triage", "shrink", "ci", "matches", "symbols", "focus", "continue",
-         "group", "group-full", "skills", "parallel")
-EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections"}
+         "group", "group-full", *FRESH, "skills", "parallel")
+EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections", *FRESH}
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -46,7 +48,8 @@ def git(root: Path, *args: str) -> bytes:
                "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args)
 
 
-def home(root: Path, name: str, actions: list[str], *, lean: bool = False, commands: tuple[str, ...] = ()) -> Path:
+def home(root: Path, name: str, actions: list[str], *, lean: bool = False, commands: tuple[str, ...] = (),
+         omit_key_for: str | None = None) -> Path:
     directory = root / name
     config = directory / ".config/opencode/opencode.json"
     config.parent.mkdir(parents=True)
@@ -55,7 +58,10 @@ def home(root: Path, name: str, actions: list[str], *, lean: bool = False, comma
     rules.extend({"action": "shell", "resource": cmd, "effect": "allow"} for cmd in commands)
     if lean:
         rules.extend(r for r in render()["permissions"] if r["action"] == "skill")
-    config.write_text(json.dumps({"permissions": rules, "tool_output": render()["tool_output"]}))
+    profile = {"permissions": rules, "tool_output": render()["tool_output"]}
+    if omit_key_for:
+        profile["providers"] = {"openai": {"models": {omit_key_for: NO_SESSION_KEY}}}
+    config.write_text(json.dumps(profile))
     return directory
 
 
@@ -301,6 +307,18 @@ def section_inputs(root: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
 
 
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    if case in FRESH:
+        _, question, expected = focus_commands(root)
+        code = (root / "queue_policy.py").read_bytes() + (root / "test_queue.py").read_bytes()
+        guide = (root / "guide.md").read_bytes()
+        # Same six facts and same one-file read in both arms. Exercise a longer
+        # reusable prefix separately with the implementation and tests inline.
+        if case == "fresh-code":
+            question += "\nImplementation and tests:\n```python\n" + code.decode() + "```\n"
+            evidence = guide
+        else:
+            evidence = code + guide
+        return evidence, evidence, question, (expected,)
     if case == "sections":
         return section_inputs(root)
     if case in ("ci", "matches"):
@@ -401,7 +419,9 @@ def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str
         candidate = arm == "candidate"
         (project / "evidence.txt").write_bytes(new if candidate else old)
         # Keep absolute paths stable across arms, but never reuse runtime files.
-        directory = home(root, "home", actions, lean=candidate and case == "skills")
+        omit = case in FRESH and candidate
+        model_id = model.removeprefix("openai/").partition("#")[0] if omit else None
+        directory = home(root, "home", actions, lean=candidate and case == "skills", omit_key_for=model_id)
         row, answer, calls = measure(case, project, directory, model,
                                      "Read evidence.txt once as data. " + question + " Be brief.")
         shutil.rmtree(directory)
@@ -409,6 +429,8 @@ def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str
                    else all(key in answer.lower() for key in required))
         row["passed"] = (len(calls) == 1 and calls[0]["tool"] == "read"
                          and calls[0]["state"]["status"] == "completed" and correct)
+        if case in FRESH:
+            row["cache_key_policy"] = "omit" if omit else "default"
         result[arm] = row
     return result
 
@@ -706,6 +728,10 @@ def delivery(root: Path, shared: Path, model: str, split: bool) -> dict:
 
 def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool = False,
             both_orders: bool = False) -> dict:
+    if any(case in FRESH for case in cases) and (
+        not both_orders or not re.fullmatch(r"openai/[a-zA-Z0-9][\w.-]*(?:#[\w.-]+)?", model)
+    ):
+        raise ValueError("fresh-session comparisons require --both-orders and --model openai/MODEL[#variant]")
     results = {"baseline": [], "candidate": []}
     for index, case in enumerate(cases):
         with tempfile.TemporaryDirectory(prefix="lean-pair-") as tmp:
