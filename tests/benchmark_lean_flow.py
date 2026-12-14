@@ -470,8 +470,7 @@ def focus_commands(project: Path) -> tuple[dict, str, str]:
                      f"The default is {documented} seconds.\n")
     for name, rows in (("queue_policy.py", policy), ("test_queue.py", tests), ("guide.md", guide)):
         (project / name).write_text("".join(rows))
-    focused = ("python3 -B scripts/code_context.py focus queue_policy.py quiet_period "
-               "--also test_queue.py quiet_period --also guide.md quiet_period")
+    focused = "python3 -B scripts/code_context.py focus queue_policy.py test_queue.py guide.md -e quiet_period"
     commands = {
         "baseline": ("cat queue_policy.py test_queue.py guide.md",),
         "candidate": (focused,),

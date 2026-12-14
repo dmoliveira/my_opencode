@@ -487,6 +487,19 @@ class CodeContextTest(unittest.TestCase):
         self.assertNotIn("more:", second)
         self.assertNotIn("log()", self.run_cli("focus", "queue.py", "send()", "--context", "0"))
 
+    def test_focus_shared_literal_handles_flags_and_files_with_no_matches(self):
+        (self.root / "cli.py").write_text("def run():\n    return '--force'\n")
+        (self.root / "guide.md").write_text("# CLI\nUse --force carefully.\n")
+        direct = self.run_cli("focus", "cli.py", "guide.md", "parser.py", "--literal=--force")
+        self.assertIn("@ 1 run", direct)
+        self.assertIn("Use --force carefully.", direct)
+        self.assertIn("parser.py: 0 matching lines", direct)
+        self.assertEqual(self.run_cli("focus", "cli.py", "guide.md", "-e", "force"),
+                         self.run_cli("focus", "cli.py", "force", "--also", "guide.md", "force"))
+        self.assertIn("1: def run():", self.run_cli("focus", "cli.py", "-e", "def", "-e", "force"))
+        self.assertEqual(self.run_cli("focus", "cli.py", "guide.md", *(["-e", "x"] * 5), success=False), "")
+        self.assertEqual(self.run_cli("focus", "cli.py", "missing.py", "-e", "force", success=False), "")
+
     def test_focus_preserves_a_late_unicode_anchor_and_continues_past_a_clipped_result(self):
         (self.root / "wide.md").write_text("# A\n" + "苗" * 400 + "目标\nnote\n目标 again\n")
         result = self.run_cli("focus", "wide.md", "目标", "--max-bytes", "128")

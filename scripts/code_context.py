@@ -694,6 +694,8 @@ def main() -> int:
     parser.add_argument("--definitions", action="store_true", help="symbol: only declarations and Python bindings")
     parser.add_argument("--also", action="append", nargs=2, metavar=("PATH", "TEXT"), default=[],
                         help="show/focus: add a name, title or literal from another file (repeatable)")
+    parser.add_argument("-e", "--literal", action="append", metavar="TEXT",
+                        help="focus PATH [PATH ...] -e TEXT: shared literal across files (repeatable)")
     parser.add_argument("--line", type=int, help="show/resolve/focus: start at this absolute line")
     parser.add_argument("--context", type=int, help="focus: adjacent lines per side (default 1, max 8)")
     parser.add_argument("--scope", type=Path, default=Path("."), help="limit search to a relative directory or file")
@@ -706,8 +708,11 @@ def main() -> int:
         parser.error("--definitions requires symbol")
     if args.context is not None and args.mode != "focus":
         parser.error("--context requires focus")
+    if args.literal is not None and (args.mode != "focus" or args.also):
+        parser.error("-e requires focus and cannot be combined with --also")
     if args.mode in ("show", "focus"):
-        if not args.definition or args.scope != Path(".") or (args.line is not None and args.line < 1):
+        if ((not args.definition and args.literal is None) or args.scope != Path(".")
+                or (args.line is not None and args.line < 1)):
             parser.error(f"use {args.mode} PATH TEXT [TEXT ...] [--also PATH TEXT] or --line N")
     elif args.mode == "resolve":
         if args.also or (args.line is not None and args.line < 1):
@@ -724,8 +729,13 @@ def main() -> int:
                                             args.limit, args.max_bytes))
             return 0
         if args.mode in ("show", "focus"):
-            requests = [(Path(args.query), symbol) for symbol in args.definition]
-            requests.extend((Path(path), symbol) for path, symbol in args.also)
+            if args.literal is not None:
+                if (1 + len(args.definition)) * len(args.literal) > 8:
+                    raise ValueError("use at most 8 file/literal pairs")
+                requests = [(Path(p), term) for p in (args.query, *args.definition) for term in args.literal]
+            else:
+                requests = [(Path(args.query), symbol) for symbol in args.definition]
+                requests.extend((Path(path), symbol) for path, symbol in args.also)
             if args.mode == "focus":
                 output = focus(requests, args.line, args.limit, args.max_bytes,
                                1 if args.context is None else args.context)
