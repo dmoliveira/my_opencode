@@ -166,6 +166,16 @@ acting on a snapshot.
 
 ### Context pressure and cache reuse
 
+For both questions at once, use `make context BRIEF=1 CACHE=1` or
+`python3 scripts/lean_context.py --brief --cache`. One text-free snapshot
+shows room until compaction, the cost of the first request, and how much
+uncached input came from prompt growth versus a prior-size gap.
+`Growth by primary` groups uncached growth across comparable follow-ups
+by the step's primary category. It shows the largest three known categories
+and groups the rest, including unknowns, under `other`. A step can mix
+several tools, so `shell` here is a reason to check command output sizes,
+not an exact count of tokens from the shell.
+
 Inside an active session, `make context BRIEF=1` or `python3 scripts/lean_context.py --brief`
 uses one text-free V2 usage request. It reports the measured window,
 compaction headroom, cache share and largest context categories without
@@ -187,7 +197,7 @@ do not count toward growth or gaps. `Known uncached` marks a partial sum
 when counters are missing or invalid. A first step marked `compaction`
 is the cost of reading the new window, not of generating its summary.
 
-Both views compare up to eight consecutive steps ending at the last
+Both forms of `BRIEF=1` compare up to eight consecutive steps ending at the last
 measurement. The recent line distinguishes prompt growth from input
 excluding cache reads. It stops at a reset, missing measurement or
 inconsistent delta. The peak category comes from V2 when recognized.

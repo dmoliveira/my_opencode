@@ -37,6 +37,8 @@ commands with one batch, timing the actual tool calls and checking that
 both return identical source. `resolve` uses the same question without
 providing the file paths. `symbols` compares three reference searches
 with one declaration-only scan, also timing the actual tool calls.
+`triage` compares two session diagnostics with a single combined call
+against the same [checkpoint counters](#one-snapshot-for-pressure-and-cache).
 Runs alternate which side goes first;
 `--candidate-first` reverses that order.
 
@@ -865,6 +867,31 @@ text gave exact answers with one read and two turns each. Evidence shrank
 prompt tokens; one also read 128 more cached tokens. Uncached input fell
 3,692 → 3,014 (18.4%). Strict evaluation **flagged latency**: 3.895 →
 4.104 s and 4.255 → 4.363 s.
+
+### One snapshot for pressure and cache
+
+`make context BRIEF=1 CACHE=1` answers both questions without a second
+service read. Eight alternating pairs after warm-up on one unchanged
+OpenCode 2.5.1 window (macOS, Python 3.12) took 224.0 → 112.8 ms median
+and printed 531 → 360 bytes. The combined view replaces read shares,
+bucket estimates and individual peaks with uncached growth grouped by
+step category. Of 89,979 uncached tokens, 52,580 belonged to the first
+post-compaction request. The 37,399 remaining tokens were growth:
+34,751 on shell-primary steps, 2,434 on skills and 214 on Code Mode.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case triage --both-orders --model 'openai/gpt-6.3-astra#low' > triage.json
+python3 "$shared/scripts/evaluate_efficiency.py" --brief --strict-tasks --zero-cost-unknown --input triage.json
+```
+
+This times real shell calls with the usage service replaced by ten fixed
+steps. The last read was lowered from 93,056 to 65,536 to exercise a
+26,601-token gap. All four answers gave the exact headroom, initial cost,
+growth and gap. Calls fell from four to two with four turns per arm.
+Across both orders elapsed time fell from 11.375 to 9.051 s and uncached
+input from 5,006 to 3,454 tokens. The strict check passed. Prompt size
+fell by 136 tokens per pair. One pair also had 1,280 extra cache reads,
+which accounted for most of the uncached savings.
 
 ## Long sessions
 
