@@ -27,7 +27,7 @@ from lean_context import cache_breakdown
 
 NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
-REPORTS = ("report", "compact-report", "mixed-report")
+REPORTS = ("report", "compact-report", "mixed-report", "actions")
 TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file"}
@@ -361,19 +361,48 @@ def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, 
         question = ("Which checks failed at the last snapshot? Return just each failed check name "
                     "and numeric job ID in ascending ID order, separated by spaces.")
         expected = "unit 103 typecheck 107"
+        markers = (b"fail unit", b"/103", b"fail typecheck", b"/107")
+    elif case == "actions":
+        rows = []
+        for job, phase, caller, helper, exception, code in (
+            ("api", "drain", 274, 83, "TimeoutError", 1),
+            ("worker", "restore", 318, 96, "ValueError", 2),
+        ):
+            source = f"/home/runner/work/queue/queue/test/{job}.py"
+            wait = source if job == "api" else "/home/runner/work/queue/queue/src/routes.py"
+            output = [
+                "##[group]Run integration checks", "##[endgroup]",
+                f"> python3 test/{job}.py --phase setup",
+                *(f"PASS: checked route {i} with the default policy" for i in range(28)),
+                f"> python3 test/{job}.py --phase {phase}", "",
+                "Traceback (most recent call last):",
+                f'  File "{source}", line 406, in main', "    run_checks()",
+                f'  File "{source}", line {caller}, in check_{phase}', "    wait_for_route()",
+                f'  File "{wait}", line {helper}, in wait_for_route', "    raise problem",
+                f"{exception}: no matching route", f"##[error]Process completed with exit code {code}.",
+            ]
+            rows.extend(f"{job}\tCheck queue routes\t2026-08-10T14:36:{i:02}.1234567Z {line}"
+                        for i, line in enumerate(output))
+        question = ("For api then worker give the failing command's --phase value, the function that directly "
+                    "called wait_for_route, that caller's line number, the line number inside wait_for_route, "
+                    "the exception class and the process exit code. Reply with just the twelve values in order, "
+                    "separated by spaces.")
+        expected = "drain check_drain 274 83 TimeoutError 1 restore check_restore 318 96 ValueError 2"
+        markers = (b"api / Check queue routes", b"--phase drain", b"274, in check_drain", b"83, in wait_for_route",
+                   b"TimeoutError:", b"exit code 1.", b"worker / Check queue routes", b"--phase restore",
+                   b"318, in check_restore", b"96, in wait_for_route", b"ValueError:", b"exit code 2.")
     else:
         rows = [f"src/module_{i:02d}.py:{20 + i + j}:    validate(record_{j}, strict=True)"
                 for i in range(24) for j in range(1 + i % 5)]
         question = ("For module_13.py and module_18.py give the first matching line and number of matches "
                     "for each. Reply with just the four integers in that order, separated by spaces.")
         expected = "33 4 38 4"
+        markers = (b"module_13.py:33 (4)", b"module_18.py:38 (4)")
     data = ("\n".join(rows) + "\n").encode()
     log.write_bytes(data)
     cli = (sys.executable, "-B", str(shared / "scripts/agent_bash.py"), "--from-log", str(log))
     old = run(root, *cli, "--view", "raw", "--max-bytes", "12000")
     new = run(root, *cli, "--view", case, "--max-bytes", "1200")
-    markers = (b"fail unit", b"/103", b"fail typecheck", b"/107") if case == "ci" else (
-        b"module_13.py:33 (4)", b"module_18.py:38 (4)")
     if old != data or log.read_bytes() != data or not all(m in new for m in markers):
         raise RuntimeError("log comparison lost required evidence")
     return old, new, question, (expected,)
@@ -452,7 +481,7 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
     if case == "sections":
         git(root, "init", "-q", "-b", "main")
         return section_inputs(root)
-    if case in ("ci", "matches"):
+    if case in ("ci", "matches", "actions"):
         return log_inputs(case, root, shared)
     if case == "report":
         return report_inputs(root, shared)
