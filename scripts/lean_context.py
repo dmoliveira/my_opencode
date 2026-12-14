@@ -7,6 +7,7 @@ import json
 import os
 import re
 import subprocess
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatchcase
 from itertools import pairwise
@@ -117,7 +118,7 @@ def growth_between(before: dict, after: dict) -> int | None:
     return delta if type(delta) is int and delta == current - previous else None
 
 
-def cache_breakdown(steps: list[dict]) -> list[str]:
+def cache_breakdown(steps: list[dict], *, brief: bool = False) -> list[str]:
     """Account for non-read input without assuming the previous prefix was cacheable."""
     if not isinstance(steps, list):
         raise TypeError
@@ -125,6 +126,7 @@ def cache_breakdown(steps: list[dict]) -> list[str]:
     unpaired = unknown = 0
     pairs = hits = reads = growth = gap = 0
     peak_growth = peak_gap = (0, "")
+    by_primary: Counter[str] = Counter()
     for index, after in enumerate(steps):
         prompt = after.get("prompt") if isinstance(after, dict) else None
         read = after.get("cacheRead") if isinstance(after, dict) else None
@@ -151,8 +153,16 @@ def cache_breakdown(steps: list[dict]) -> list[str]:
         growth += added
         gap += shortfall
         primary = after.get("primary")
+        if not isinstance(primary, str) or primary not in BUCKETS:
+            primary = None
+        if brief:
+            # A step can mix tools. Group only its uncached growth, never a
+            # prior-size gap or the first request after a checkpoint.
+            if primary and added:
+                by_primary[primary] += added
+            continue
         where = f"step {index + 1}"
-        if isinstance(primary, str) and primary in BUCKETS:
+        if primary:
             where += f" ({primary})"
         if added > peak_growth[0]:
             peak_growth = added, where
@@ -171,8 +181,18 @@ def cache_breakdown(steps: list[dict]) -> list[str]:
         lines.append(f"{label}: {total:,}; first {start}{extra}")
     if not pairs:
         return [*lines, f"Cache: no comparable follow-ups; {omitted}."]
+    split = f"Follow-ups: {growth + gap:,} = {growth:,} growth + {gap:,} prior-size gap"
+    if brief:
+        lines.append(split + (f"; {omitted}" if excluded else ""))
+        if growth:
+            top = by_primary.most_common(3)
+            groups = [f"{name} {amount:,}" for name, amount in top]
+            if rest := growth - sum(amount for _, amount in top):
+                groups.append(f"other {rest:,}")
+            lines.append("Growth by primary: " + ", ".join(groups))
+        return lines
     lines.append(f"Cache: {hits}/{pairs} follow-ups with reads; {reads:,} tokens read; {omitted}")
-    lines.append(f"Follow-ups: {growth + gap:,} = {growth:,} growth + {gap:,} prior-size gap")
+    lines.append(split)
     peaks = [f"{name} {amount:,} at {where}" for name, (amount, where)
              in (("growth", peak_growth), ("gap", peak_gap)) if amount]
     if peaks:
@@ -210,7 +230,7 @@ def recent_growth(steps: list[dict], measured: int) -> tuple[str, int]:
             f"peak +{peak:,}{category}{cost}"), peak
 
 
-def usage_report(usage: dict, *, brief: bool = False) -> tuple[list[str], list[str]]:
+def pressure_report(usage: dict) -> tuple[list[str], list[str]]:
     lines, warnings = [], []
     window = usage.get("window") or {}
     # A fresh or just-compacted window can have an estimate before its first measurement.
@@ -234,6 +254,11 @@ def usage_report(usage: dict, *, brief: bool = False) -> tuple[list[str], list[s
         lines.append(f"Context: ~{usage['estimatedTotal']:,} tokens (estimate; no measured step)")
     else:
         lines.append("Context: unavailable (no measured session)")
+    return lines, warnings
+
+
+def usage_report(usage: dict, *, brief: bool = False) -> tuple[list[str], list[str]]:
+    lines, warnings = pressure_report(usage)
     cache = usage.get("cache") or {}
     if cache:
         lines.append(f"Cache read share: last {cache_share(cache.get('last') or {})}, "
@@ -395,9 +420,9 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    view = parser.add_mutually_exclusive_group()
-    view.add_argument("--brief", action="store_true", help="only the current session's usage; one service read")
-    view.add_argument("--cache", action="store_true", help="split follow-up input into growth and gaps; one service read")
+    parser.add_argument("--brief", action="store_true", help="current session pressure; one service read")
+    parser.add_argument("--cache", action="store_true",
+                        help="split follow-up input into growth and gaps; add --brief for pressure and growth by primary")
     args = parser.parse_args(argv)
     session = os.getenv("OPENCODE_SESSION_ID", "")
     usage_path = (f"experimental/session/{quote(session, safe='')}/context/usage?topItems=1&includeText=false"
@@ -411,9 +436,10 @@ def main(argv: list[str] | None = None) -> int:
             if not isinstance(snapshot, dict) or not snapshot:
                 raise ValueError
             if args.cache:
-                print(*cache_breakdown(snapshot["steps"]), sep="\n")
-                return 0
-            lines, warnings = usage_report(snapshot, brief=True)
+                lines, warnings = pressure_report(snapshot) if args.brief else ([], [])
+                lines.extend(cache_breakdown(snapshot["steps"], brief=args.brief))
+            else:
+                lines, warnings = usage_report(snapshot, brief=True)
         except (TypeError, KeyError, AttributeError, ValueError):
             print("Context unavailable: check the current session and OpenCode V2 service.")
             return 1
