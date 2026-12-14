@@ -38,6 +38,7 @@ request](#one-request-handoffs) with a separate file read.
 `reader` and `reader-pr` hold the attachment fixed and compare
 [`build` with `handoff-reader`](#tool-free-handoff-reader).
 `reader-batch` holds the reader fixed and [groups three records](#grouping-handoffs).
+`lane-tips` compares [two reports about the same four writers](#verified-writer-tips).
 `--case ci`, `--case actions`, `--case actions-report` and `--case matches`
 replay an entire saved log versus a job summary, [failed step excerpts](#failed-actions-steps)
 or a file index. `--case pr` and `--case pr-file` measure
@@ -188,6 +189,48 @@ the same comparison used two vs four reviewer requests and 6,049 vs
 11,180 serialized message bytes. This measures request size, not billed
 tokens or review accuracy. On 41 files per layer, page two reached all
 four last files, and `file 164` isolated the last untracked file.
+
+### Verified writer tips
+
+When collecting a handoff from explicitly requested writers, add `--tips`
+to the existing verification. Use the original lane order, shared paths
+and full preflight SHA. For example:
+
+```sh
+python3 "$shared/scripts/check_lanes.py" --lane ../parser src/parser --lane ../tests tests/parser --shared docs Makefile --verify "$base" --tips
+```
+
+The first line counts distinct changed paths. Each numbered lane gives
+the observed full `head` and the path counts for `committed` (base to
+head) and `pending` (index, worktree and non-ignored new files). A path
+can appear in both. Check the actual diffs before integrating; repeat
+verification if a writer moves.
+
+The shared checker already collects these facts. Against verification
+followed by bounded parallel status and diff reads, `--tips` returned
+identical reports with fewer Git calls. Eight alternating pairs per size,
+Python 3.12 on macOS, excluding interpreter startup:
+
+| Writers | Git calls | Median ms |
+| ---: | ---: | ---: |
+| 1 | 8 → 6 | 42.53 → 30.54 |
+| 2 | 14 → 10 | 46.91 → 35.29 |
+| 4 | 23 → 16 | 50.66 → 36.98 |
+| 8 | 47 → 32 | 110.58 → 68.73 |
+
+```sh
+python3 tests/benchmark_lean_flow.py --case lane-tips --both-orders --model 'openai/gpt-6.3-astra#low' > tips.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input tips.json
+```
+
+This case creates four disposable worktrees without launching workers.
+It attaches either the ordinary summary with Git status and path lists
+or the verified tips to `handoff-reader`. One writer has two committed
+and two pending paths but only three distinct changes. All four answers
+were exact on OpenCode 2.5.1, one request each, no tools or cache reads.
+Evidence fell from 769 to 362 bytes, uncached input from 1,718 to 1,366
+(20.5%), total tokens from 1,758 to 1,406 and elapsed time from 5.133
+to 4.760 s. Strict evaluation passed.
 
 ### Offline review replay
 
