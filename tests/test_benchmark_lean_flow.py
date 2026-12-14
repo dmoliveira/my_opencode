@@ -1,6 +1,7 @@
 """Exercise evidence generation and grading without contacting a provider."""
 
 import json
+import os
 import shlex
 import sys
 import tempfile
@@ -241,6 +242,39 @@ class FlowBenchmarkTests(unittest.TestCase):
         for row in report["candidate"]:
             self.assertEqual(row["evidence_bytes"], len(selection))
             self.assertAlmostEqual(row["elapsed_seconds"], 1 + row["preparation_seconds"])
+
+    def test_fixture_commands_ignore_inherited_git_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            project = root / "project"
+            project.mkdir()
+            with patch.dict(os.environ, GIT_DIR=str(root / "other"), GIT_WORK_TREE=str(root),
+                            GIT_INDEX_FILE=str(root / "other-index")):
+                flow.git(project, "init", "-q", "-b", "main")
+                (project / "sample").touch()
+                flow.git(project, "add", "--", "sample")
+                self.assertEqual(flow.git(project, "ls-files", "--", "."), b"sample\n")
+            self.assertEqual(list(root.iterdir()), [project])
+            self.assertTrue((project / ".git/index").is_file())
+
+    def test_lane_tips_hold_reader_fixed_and_reject_double_counting_overlaps(self):
+        visits = []
+        answer = "01234567 2 2 3 3 4"
+
+        def simulate(task, project, home, model, prompt, *, agent, evidence_via):
+            self.assertEqual((agent, evidence_via), ("handoff-reader", "file"))
+            visits.append((project / "evidence.txt").read_bytes())
+            text = answer.replace("2 2 3", "2 2 4") if len(visits) == 3 else answer
+            return {"task_id": task, "turns": 1}, text, []
+
+        fixture = (b"status and diff", b"tips", "Which paths?", (answer,))
+        with patch.object(flow, "inputs", return_value=fixture), patch.object(flow, "measure", simulate):
+            report = flow.compare(["lane-tips"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual(visits, [fixture[0], fixture[1], fixture[1], fixture[0]])
+        self.assertTrue(all(r["passed"] for r in report["baseline"]))
+        self.assertEqual([r["passed"] for r in report["candidate"]], [True, False])
+        for arm, body in zip(("baseline", "candidate"), fixture[:2], strict=True):
+            self.assertEqual([r["evidence_bytes"] for r in report[arm]], [len(body)] * 2)
 
     def test_reader_comparison_changes_only_the_selected_agent_and_rejects_extra_work(self):
         visits = []
