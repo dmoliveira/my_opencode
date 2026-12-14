@@ -15,7 +15,7 @@ from pathlib import Path
 from benchmark_lean_v2 import ROOT, measure, order_options, orders, record_pair, render
 
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
-         "cache", "reuse", "triage", "ci", "matches", "symbols", "skills", "parallel")
+         "cache", "reuse", "triage", "ci", "matches", "symbols", "focus", "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "ci", "matches", "sections"}
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
@@ -446,6 +446,42 @@ def symbol_commands(project: Path) -> tuple[dict, str, str]:
     return commands, question, expected
 
 
+def focus_commands(project: Path) -> tuple[dict, str, str]:
+    """Resolve a configuration discrepancy across implementation, tests and guide."""
+    policy = ["class QueuePolicy:\n"]
+    tests = ["from queue_policy import QueuePolicy\n\n\nclass TestQueue:\n"]
+    guide = ["# Delivery settings\n"]
+    for method, key, title, default, override, documented in (
+        ("heartbeat", "pulse_interval", "Worker liveness", 10, 15, 10),
+        ("retry_delay", "backoff", "Retry delay", 8, 16, 8),
+        ("reservation", "lease_duration", "Job lease", 120, 180, 120),
+        ("release_after", "quiet_period", "Deferred delivery", 17, 23, 18),
+        ("settle", "drain_timeout", "Drain queue", 90, 120, 90),
+        ("archive_after", "retention", "Delete receipts", 7200, 3600, 7200),
+        ("reconnect", "connect_timeout", "Connection deadline", 30, 12, 30),
+    ):
+        policy.append(f"\n    def {method}(self, settings):\n"
+                      f"        value = settings.get('{key}')\n"
+                      f"        return {default} if value is None else int(value)\n")
+        tests.append(f"\n    def test_{method}_override(self):\n"
+                     f"        settings = {{'{key}': '{override}'}}\n"
+                     f"        assert QueuePolicy().{method}(settings) == {override}\n")
+        guide.append(f"\n## {title}\nSet `{key}` to override this duration.\n"
+                     f"The default is {documented} seconds.\n")
+    for name, rows in (("queue_policy.py", policy), ("test_queue.py", tests), ("guide.md", guide)):
+        (project / name).write_text("".join(rows))
+    focused = ("python3 -B scripts/code_context.py focus queue_policy.py quiet_period "
+               "--also test_queue.py quiet_period --also guide.md quiet_period")
+    commands = {
+        "baseline": ("cat queue_policy.py test_queue.py guide.md",),
+        "candidate": (focused,),
+    }
+    question = ("For quiet_period, give the implementation method, code default, test method, tested override, "
+                "guide section title and documented default. Reply with just those values in order, separated by "
+                "spaces. Use unqualified method names, exact title without markup, and integers without units.")
+    return commands, question, "release_after 17 test_release_after_override 23 Deferred delivery 18"
+
+
 def triage_commands(project: Path) -> tuple[dict, str, str]:
     """Replay post-checkpoint counts with a smaller last read to exercise a nonzero gap."""
     prompts = [57700, 61058, 62668, 66799, 71392, 75082, 80712, 86006, 92137, 95360]
@@ -499,6 +535,8 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
             shutil.copyfile(ROOT / "scripts" / name, scripts / name)
         if case == "symbols":
             commands, question, expected = symbol_commands(project)
+        elif case == "focus":
+            commands, question, expected = focus_commands(project)
         else:
             commands, question, expected = related_commands(project, discover=case == "resolve")
     result = {}
@@ -599,7 +637,7 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             # Reuse the same evidence in both directions. Even a local test
             # log can differ between runs (timings, temp paths, Git IDs).
             evidence = None
-            if case not in {"parallel", "related", "symbols", "resolve", "triage"}:
+            if case not in {"parallel", "related", "symbols", "resolve", "focus", "triage"}:
                 fixture = root / "fixture"
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)

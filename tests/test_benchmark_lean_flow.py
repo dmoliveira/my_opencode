@@ -11,6 +11,31 @@ import benchmark_lean_flow as flow
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def test_focus_keeps_owners_and_adjacent_defaults_in_the_actual_command_output(self):
+        evidence = []
+
+        def simulate(task, project, home, model, prompt):
+            command, = prompt.splitlines()[1:-1]
+            if command.startswith("cat "):
+                data = b"".join((project / name).read_bytes() for name in command.split()[1:])
+            else:
+                data = flow.run(project, sys.executable, *command.split()[1:])
+            evidence.append(data)
+            calls = [{"tool": "shell", "state": {"status": "completed", "input": {"command": command}}}]
+            return {"task_id": task}, "release_after 17 test_release_after_override 23 Deferred delivery 18", calls
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["focus"], "fixture", Path.cwd())
+        self.assertTrue(all(rows[0]["passed"] for rows in report.values()))
+        old, new = evidence
+        self.assertIn(b"pulse_interval", old)
+        self.assertNotIn(b"pulse_interval", new)
+        for data in evidence:
+            self.assertEqual(data.count(b"quiet_period"), 3)
+            for key in (b"release_after", b"return 17", b"test_release_after_override", b"== 23",
+                        b"Deferred delivery", b"default is 18"):
+                self.assertIn(key, data)
+
     def test_triage_replays_one_snapshot_and_rejects_recent_growth_as_window_growth(self):
         counts = []
 
