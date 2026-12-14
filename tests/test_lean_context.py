@@ -350,16 +350,20 @@ class ContextTests(unittest.TestCase):
                     "agents": {"reviewer": {"steps": base["agents"]["reviewer"]["steps"]}}}
         layers = [{"info": base}, {"info": personal}]
         _, warnings = report(layers, [], [], [], {}, 800)
-        self.assertFalse(any(w.startswith(("/", "reviewer:")) for w in warnings))
+        self.assertFalse(any(w.startswith(("/", "reviewer:", "handoff-reader:")) for w in warnings))
         del base["commands"]["handoff"]
         personal["commands"]["check"] = {**base["commands"]["check"], "template": "secret text", "PRIVATE": 1}
         personal["agents"]["reviewer"] = {"steps": 3, "permissions": [
             {"action": "shell", "resource": "PRIVATE", "effect": "deny"},
         ]}
+        personal["agents"]["handoff-reader"] = {"permissions": [
+            {"action": "read", "resource": "PRIVATE", "effect": "allow"},
+        ]}
         lines, warnings = report(layers, [], [], [], {}, 800)
         self.assertIn("/check: template, extra fields", warnings)
         self.assertIn("/handoff: missing", warnings)
         self.assertIn("reviewer: steps, permissions", warnings)
+        self.assertIn("handoff-reader: permissions", warnings)
         self.assertNotIn("PRIVATE", str((lines, warnings)))
         self.assertNotIn("secret text", str((lines, warnings)))
 
