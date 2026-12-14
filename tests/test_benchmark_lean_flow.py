@@ -91,6 +91,24 @@ class FlowBenchmarkTests(unittest.TestCase):
         self.assertEqual([r["passed"] for r in report["baseline"]], [True, True])
         self.assertEqual([r["passed"] for r in report["candidate"]], [False, False])
 
+    def test_actions_report_rejects_a_preview_with_only_make_exits(self):
+        def old_preview(root, *args):
+            raw = (root / "results.log").read_bytes()
+            if args[args.index("--view") + 1] == "raw":
+                return raw
+            self.assertIn(b"nested_only", raw)
+            self.assertIn(b"empty_header", raw)
+            self.assertIn(b"FAILED (failures=1, errors=1, skipped=1)", raw)
+            self.assertEqual(raw.count(b"##[error]Process completed"), 2)
+            return b"make: *** [install] Error 1\nmake: *** [unit] Error 1"
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(flow, "run", old_preview),
+            self.assertRaisesRegex(RuntimeError, "lost required evidence"),
+        ):
+            flow.inputs("actions-report", Path(tmp), Path.cwd())
+
     def test_mixed_file_sends_only_the_compact_view_and_rejects_an_extra_read(self):
         visits = []
         compact = b"error: missing\n#1 FAIL: test_policy"

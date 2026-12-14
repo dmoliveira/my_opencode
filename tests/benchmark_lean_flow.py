@@ -27,7 +27,7 @@ from lean_context import cache_breakdown
 
 NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
-REPORTS = ("report", "compact-report", "mixed-report", "actions")
+REPORTS = ("report", "compact-report", "mixed-report", "actions", "actions-report")
 TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file"}
@@ -83,7 +83,7 @@ def failing_suite(root: Path) -> bytes:
     return result.stdout
 
 
-def report_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+def probe_suite(root: Path) -> bytes:
     """A passing test exercises negative probes alongside a real error, failure and skip."""
     (root / "test_queue.py").write_text(
         "import unittest\n"
@@ -101,6 +101,11 @@ def report_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[st
     full = failing_suite(root)
     if b"FAILED (failures=1, errors=1, skipped=1)" not in full:
         raise RuntimeError("unexpected mixed unittest fixture")
+    return full
+
+
+def report_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    full = probe_suite(root)
     log = root / "suite.log"
     log.write_bytes(full)
     views = [run(root, sys.executable, "-B", str(shared / "scripts/agent_bash.py"), "--from-log", str(log),
@@ -347,9 +352,28 @@ def shrink_inputs() -> tuple[bytes, bytes, str, tuple[str, ...]]:
     ), ("2 288259 71 169256 4864",)
 
 
+def action_reports(root: Path) -> list[str]:
+    """Wrap a local unittest failure and a failed JSON check in distinct Actions steps."""
+    report = {
+        "result": "FAIL",
+        "checks": [{"result": "FAIL", "problems": ["nested_only"], "stdout": "retry queued " * 30}],
+        "warnings": [f"optional transport {i} unavailable" for i in range(12)],
+        "problem_count": 2,
+        "problems": ["orphan_route", "stale_binding"],
+        "profile": "full",
+    }
+    rows = []
+    for job, step, data in (("install", "Inspect routes", json.dumps(report, indent=2)),
+                            ("unit", "Test queue", probe_suite(root).decode())):
+        lines = [*data.splitlines(), f"make: *** [{job}] Error 1", "##[error]Process completed with exit code 2."]
+        rows.extend(f"{job}\t{step}\t2026-08-10T14:36:09.{i:07}Z {line}" for i, line in enumerate(lines))
+    return rows
+
+
 def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     """Compare two presentations of one completed local log, with no network or rerun."""
     log = root / "results.log"
+    view = case
     if case == "ci":
         names = ["build", "smoke", "unit", "lint", "docs", "contracts", "typecheck", "package"]
         rows = []
@@ -362,6 +386,16 @@ def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, 
                     "and numeric job ID in ascending ID order, separated by spaces.")
         expected = "unit 103 typecheck 107"
         markers = (b"fail unit", b"/103", b"fail typecheck", b"/107")
+    elif case == "actions-report":
+        rows = action_reports(root)
+        view = "actions"
+        question = ("Give the install report's two top-level problems in order, then the unittest ERROR method "
+                    "and exception message, the FAIL method and assertion message, tests run and tests skipped. "
+                    "Use just the eight values separated by spaces, with unqualified method names.")
+        expected = "orphan_route stale_binding test_resume invalid_cursor test_publish stale_revision 4 1"
+        markers = (b"install / Inspect routes", b"orphan_route", b"stale_binding", b"unit / Test queue",
+                   b"ERROR: test_resume", b"invalid_cursor", b"FAIL: test_publish", b"stale_revision",
+                   b"Ran 4 tests", b"skipped=1")
     elif case == "actions":
         rows = []
         for job, phase, caller, helper, exception, code in (
@@ -402,7 +436,7 @@ def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, 
     log.write_bytes(data)
     cli = (sys.executable, "-B", str(shared / "scripts/agent_bash.py"), "--from-log", str(log))
     old = run(root, *cli, "--view", "raw", "--max-bytes", "12000")
-    new = run(root, *cli, "--view", case, "--max-bytes", "1200")
+    new = run(root, *cli, "--view", view, "--max-bytes", "1200")
     if old != data or log.read_bytes() != data or not all(m in new for m in markers):
         raise RuntimeError("log comparison lost required evidence")
     return old, new, question, (expected,)
@@ -481,7 +515,7 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
     if case == "sections":
         git(root, "init", "-q", "-b", "main")
         return section_inputs(root)
-    if case in ("ci", "matches", "actions"):
+    if case in ("ci", "matches", "actions", "actions-report"):
         return log_inputs(case, root, shared)
     if case == "report":
         return report_inputs(root, shared)

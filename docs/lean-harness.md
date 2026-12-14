@@ -35,8 +35,8 @@ compares those views when one run saves a turn. `--case turn-cache`
 asks which changes occurred [after a tool and on resumption](#cache-reads-across-user-messages).
 `handoff` and `inline-cache` compare [supplying small records in the first
 request](#one-request-handoffs) with a separate file read.
-`--case ci`, `--case actions` and `--case matches` replay an entire saved
-log versus a job summary, [failed step excerpts](#failed-actions-steps)
+`--case ci`, `--case actions`, `--case actions-report` and `--case matches`
+replay an entire saved log versus a job summary, [failed step excerpts](#failed-actions-steps)
 or a file index. These tasks measure model consumption of
 one evidence file; local preparation is outside the model timer.
 The [guide cases](#whole-sections-or-a-full-attachment) include the time
@@ -849,6 +849,31 @@ time 9.915 → 9.119 s. Strict evaluation passed. The initial requests
 matched, and both arms read 2,304 cached tokens. The saving came from
 2,753 fewer prompt tokens on each follow-up. The timer excludes log
 retrieval and local formatting.
+
+### Reports behind a Make exit
+
+When the failed step ends with a report followed by Make errors, the
+`actions` preview can recover the failed tests or the top-level `problems`
+of a failed JSON check. In two historical 423,191-byte installer logs,
+even a 12,000-byte raw preview missed the problem. The earlier `actions`
+preview showed the footer and exit in 192 bytes; the updated preview kept
+the problem as well in 321. Median local time to preview both logs rose
+from 81.3 to 95.0 ms over eight alternating pairs. Adding Actions prefixes
+to five local test reports recovered 14 of 14 failed test names and
+locations, previously zero, at 1,200 bytes per log.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case actions-report --both-orders --model 'openai/gpt-6.3-astra#low' > reports.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input reports.json
+```
+
+This case wraps a disposable failing `unittest` run and a synthetic JSON
+check in two steps. Both orders reuse one generated log. All four answers
+had the exact eight values with one read each. Evidence fell from 8,278 to
+649 bytes, total tokens from 11,026 to 5,642 and uncached input from 9,794
+to 3,258. The follow-ups used 5,384 fewer prompt tokens and read 1,152
+more cached tokens in aggregate. Elapsed time fell from 9.685 to 8.026 s,
+but strict evaluation **flagged one 45 ms latency regression**.
 
 ### Profile refresh
 
