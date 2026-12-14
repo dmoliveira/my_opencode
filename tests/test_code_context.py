@@ -372,6 +372,37 @@ class CodeContextTest(unittest.TestCase):
         self.assertIn("return 99", clipped)
         self.assertNotIn("step 0", clipped)
 
+    def test_whole_keeps_complete_mixed_blocks_and_rejects_a_short_budget_atomically(self):
+        doc = "## Queue\n\n12: queued\n### State\n" + "東京" * 12 + "\n"
+        (self.root / "jobs.md").write_bytes(("# Jobs\n" + doc + "\n## Other\nPRIVATE\n").replace("\n", "\r\n").encode())
+        args = ("show", "parser.py", "parse_item", "Parser.parse_item", "--also", "jobs.md", "Queue", "--whole")
+        expected = ("parser.py:2-3 Parser.parse_item\n    async def parse_item(self, value: int = 0):\n"
+                    "        return value\njobs.md:2-6 Queue\n" + doc)
+        size = len(expected.encode())
+        self.assertEqual(self.run_cli(*args, "--limit", "7", "--max-bytes", str(size)), expected)
+        for flag, cap, need in (("--limit", 6, "7 lines"), ("--max-bytes", size - 1, f"{size} bytes")):
+            with self.subTest(flag=flag):
+                result = subprocess.run([sys.executable, "-B", str(CLI), *args, flag, str(cap)],
+                                        cwd=self.root, capture_output=True, timeout=8, check=False)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(need, result.stderr.decode())
+                self.assertNotIn(b"queued", result.stderr)
+
+    def test_whole_disambiguates_without_losing_a_heading_or_decorator(self):
+        (self.root / "jobs.md").write_text("# Run\nOLD\n# Run\ncurrent\n## Gates\npassed\n")
+        self.assertEqual(self.run_cli("show", "jobs.md", "Run", "--line", "6", "--whole"),
+                         "jobs.md:3-6 Run\n# Run\ncurrent\n## Gates\npassed\n")
+        self.assertEqual(self.run_cli("show", "jobs.md", "Run", "--whole", success=False), "")
+        body = "@guard\nasync def locked():\n    return 'ok'\n"
+        (self.root / "worker.py").write_text(body + "PRIVATE = True\n")
+        expected = "worker.py:1-3 locked\n" + body
+        for args in (("show", "worker.py", "locked"), ("resolve", "locked")):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_cli(*args, "--whole", "--line", "3"), expected)
+                self.assertEqual(self.run_cli(*args, "--whole", "--limit", "2", success=False), "")
+                self.assertEqual(self.run_cli(*args, "--whole", "--line", "4", success=False), "")
+
     def test_show_batch_keeps_each_start_and_independent_continuations_under_byte_pressure(self):
         (self.root / "wide.py").write_text(
             "def first():\n    x = '" + "🍒" * 3000 + "'\n    return x\n"
