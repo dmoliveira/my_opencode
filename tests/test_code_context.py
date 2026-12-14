@@ -570,6 +570,46 @@ class CodeContextTest(unittest.TestCase):
         self.assertEqual(self.run_cli("focus", "cli.py", "guide.md", *(["-e", "x"] * 5), success=False), "")
         self.assertEqual(self.run_cli("focus", "cli.py", "missing.py", "-e", "force", success=False), "")
 
+    def test_focus_resumes_multiple_files_in_order_without_repeating_matches(self):
+        (self.root / "jobs.py").write_text(
+            "def ship():\n    mark('first')\n    mark('second')\n    mark('last')\n"
+        )
+        (self.root / "notes.md").write_text(
+            "# Queue\nmark('start')\n\n## Archives\nsaved\nmark('end')\n"
+        )
+        args = ("focus", "jobs.py", "parser.py", "notes.md", "-e", "mark(", "-e", "return", "--limit", "3")
+        first = self.run_cli(*args)
+        self.assertIn("2:     mark('first')\n[more: --line 3]", first)
+        self.assertIn("parser.py: 1 matching line", first)
+        self.assertIn("[more: --line 6]", first)
+        last = self.run_cli(*args, "--resume", "3", "0", "6")
+        self.assertEqual(last, self.run_cli("focus", "jobs.py", "mark(", "--line", "3")
+                         + self.run_cli("focus", "notes.md", "mark(", "--line", "6"))
+        self.assertNotIn("first", last)
+        self.assertNotIn("start", last)
+        self.assertIn("3:     mark('second')\n4:     mark('last')", last)
+        self.assertIn("@ 4 Archives\n5- saved\n6: mark('end')", last)
+
+    def test_focus_resume_groups_terms_and_skips_finished_source_reads(self):
+        (self.root / "jobs.py").write_text("def run():\n    check()\n    retry()\n")
+        (self.root / "done.py").write_text("def invalid(")
+        args = ("focus", "jobs.py", "check", "--also", "done.py", "check", "--also", "jobs.py", "retry")
+        resumed = self.run_cli(*args, "--resume", "3", "0", "--limit", "1", "--max-bytes", "128")
+        self.assertIn("@ 1 run\n3:     retry()", resumed)
+        self.assertNotIn("check()", resumed)
+        self.assertNotIn("done.py", resumed)
+        self.assertEqual(self.run_cli(*args, "--resume", "3", "1", success=False), "")
+
+    def test_focus_resume_rejects_inconsistent_or_stale_positions_before_printing(self):
+        (self.root / "plans.md").write_text("# Start\nreturn early\nlater\nreturn late\n")
+        args = ("focus", "parser.py", "plans.md", "-e", "return", "--resume")
+        for positions in (("3",), ("3", "2", "0"), ("-1", "2"), ("0", "0"), ("3", "2", "--line", "3"),
+                          ("3", "1"), ("3", "3"), ("4", "3"), ("3", "50000")):
+            with self.subTest(positions=positions):
+                self.assertEqual(self.run_cli(*args, *positions, success=False), "")
+        self.assertEqual(self.run_cli("focus", "parser.py", "return", "--line", "1"),
+                         self.run_cli("focus", "parser.py", "return", "--resume", "3"))
+
     def test_focus_preserves_a_late_unicode_anchor_and_continues_past_a_clipped_result(self):
         (self.root / "wide.md").write_text("# A\n" + "苗" * 400 + "目标\nnote\n目标 again\n")
         result = self.run_cli("focus", "wide.md", "目标", "--max-bytes", "128")

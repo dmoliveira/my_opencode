@@ -347,12 +347,42 @@ class FlowBenchmarkTests(unittest.TestCase):
             self.assertIn("QueuePolicy.reconnect", text)
             self.assertIn("settings = {'connect_timeout': '12'}", text)
             self.assertIn("The default is 30 seconds.", text)
+
         def hits(text):
             return sorted(line for line in text.splitlines() if line.partition(":")[0].isdigit())
 
         self.assertEqual(hits(combined), hits("".join(old)))
         self.assertEqual([r["passed"] for r in report["baseline"]], [False, True])
         self.assertEqual([r["passed"] for r in report["candidate"]], [True, False])
+
+    def test_focus_resume_compares_identical_tails_and_rejects_stale_or_wrong_answers(self):
+        visits = []
+
+        def simulate(task, project, home, model, prompt):
+            commands = prompt.splitlines()[1:-1]
+            outputs = [flow.run(project, sys.executable, *shlex.split(cmd)[1:]).decode() for cmd in commands]
+            visits.append((commands, "".join(outputs)))
+            calls = [{"tool": "shell", "state": {"status": "completed", "input": {"command": cmd}, "output": out}}
+                     for cmd, out in zip(commands, outputs, strict=True)]
+            answer = "settle 120 90 archive_after 3600 7200 reconnect 12 30"
+            if len(visits) == 2:
+                calls[0]["state"]["input"]["command"] = commands[0].replace("--resume 20", "--resume 16")
+            if len(visits) == 4:
+                answer = answer.replace("3600 7200", "7200 3600")
+            return {"task_id": task}, answer, calls
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["focus-resume"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual([len(commands) for commands, _ in visits], [3, 1, 1, 3])
+        self.assertEqual(len({data for _, data in visits}), 1)
+        commands, text = visits[1]
+        self.assertTrue(commands[0].endswith("--resume 20 23 21"))
+        self.assertNotIn("quiet_period", text)
+        self.assertNotIn("[more:", text)
+        for key in ("drain_timeout", "retention", "connect_timeout"):
+            self.assertEqual(text.count(key), 3)
+        self.assertEqual([r["passed"] for r in report["baseline"]], [True, False])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [False, True])
 
     def test_triage_replays_one_snapshot_and_rejects_recent_growth_as_window_growth(self):
         counts = []
