@@ -58,6 +58,39 @@ class FlowBenchmarkTests(unittest.TestCase):
         for arm, evidence in zip(("baseline", "candidate"), data[:2]):
             self.assertEqual([r["evidence_bytes"] for r in report[arm]], [len(evidence)] * 2)
 
+    def test_actions_requires_both_callers_and_rejects_swapped_exit_codes(self):
+        def replay(root, *args):
+            data = (root / "results.log").read_bytes()
+            view = args[args.index("--view") + 1]
+            if view == "raw":
+                return data
+            self.assertEqual(view, "actions")
+            self.assertEqual(data.count(b"##[error]"), 2)
+            return (b"api / Check queue routes\n--phase drain\n274, in check_drain -> :83, in wait_for_route\n"
+                    b"TimeoutError: no matching route\nexit code 1.\nworker / Check queue routes\n--phase restore\n"
+                    b"318, in check_restore\n96, in wait_for_route\nValueError: no matching route\nexit code 2.")
+
+        def damaged(root, *args):
+            return replay(root, *args).replace(b"318, in check_restore", b"")
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(flow, "run", damaged),
+            self.assertRaisesRegex(RuntimeError, "lost required evidence"),
+        ):
+            flow.inputs("actions", Path(tmp), Path.cwd())
+
+        def simulate(task, project, home, model, prompt):
+            state = {"status": "completed", "input": {"path": "evidence.txt"}}
+            ids = (1, 2) if b"--phase setup" in (project / "evidence.txt").read_bytes() else (2, 1)
+            answer = f"drain check_drain 274 83 TimeoutError {ids[0]} restore check_restore 318 96 ValueError {ids[1]}"
+            return {"task_id": task}, answer, [{"tool": "read", "state": state}]
+
+        with patch.object(flow, "run", replay), patch.object(flow, "measure", simulate):
+            report = flow.compare(["actions"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual([r["passed"] for r in report["baseline"]], [True, True])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [False, False])
+
     def test_mixed_file_sends_only_the_compact_view_and_rejects_an_extra_read(self):
         visits = []
         compact = b"error: missing\n#1 FAIL: test_policy"
