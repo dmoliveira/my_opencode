@@ -32,7 +32,7 @@ GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
 SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
          "cache", "reuse", "turn-cache", "triage", "gap", "shrink", "ci", "matches", "symbols", "focus", "continue",
-         "group", "group-full", *FRESH, *INLINE, *GUIDES, "skills", "parallel")
+         "group", "group-full", "receipt", *FRESH, *INLINE, *GUIDES, "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
                  *FRESH, *INLINE}
 SOURCE = {
@@ -41,16 +41,16 @@ SOURCE = {
 }
 
 
-def run(root: Path, *cmd: str) -> bytes:
+def run(root: Path, *cmd: str, **overrides: str) -> bytes:
     return subprocess.check_output(
         cmd, cwd=root, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20,
-        env=dict(os.environ, GIT_EDITOR="true", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1"),
+        env=dict(os.environ, GIT_EDITOR="true", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", **overrides),
     )
 
 
-def git(root: Path, *args: str) -> bytes:
+def git(root: Path, *args: str, **overrides: str) -> bytes:
     return run(root, "git", "--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
-               "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args)
+               "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args, **overrides)
 
 
 def home(root: Path, name: str, actions: list[str], *, lean: bool = False, commands: tuple[str, ...] = (),
@@ -592,6 +592,43 @@ def focus_commands(project: Path) -> tuple[dict, str, str]:
     return commands, question, "release_after 17 test_release_after_override 23 Deferred delivery 18"
 
 
+def receipt_commands(project: Path) -> tuple[dict, str, str]:
+    """Run the same local validation with and without the command trace."""
+    scripts, tests = project / "scripts", project / "tests"
+    for name in ("check_changed.py", "isolated_unittest.py"):
+        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    tests.mkdir()
+    (tests / "__init__.py").touch()
+    (project / ".gitignore").write_text("__pycache__/\n")
+    (scripts / "limits.py").write_text("ATTEMPTS = 2\n")
+    (scripts / "retry.py").write_text("from scripts.limits import ATTEMPTS\nRETRIES = ATTEMPTS - 1\n")
+    (scripts / "wait.py").write_text("PAUSE = 3\n")
+    body = (
+        "import unittest\nfrom scripts.retry import RETRIES\nfrom scripts.wait import PAUSE\n"
+        "class Policy(unittest.TestCase):\n"
+        "    def test_positive(self): self.assertGreater(RETRIES * PAUSE, 0)\n"
+    )
+    for name in ("limits", "retry", "wait", "backfill", "sync", "audit", "export", "cleanup"):
+        (tests / f"test_{name}.py").write_text(body)
+    (tests / "test_unrelated.py").write_text("raise AssertionError('unrelated test selected')\n")
+    # Fix both commit IDs so the two orders see the very same diff and scope.
+    dates = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+    git(project, "add", "--", "scripts", "tests", ".gitignore")
+    git(project, "commit", "-qm", "base", **dates)
+    (scripts / "limits.py").write_text("ATTEMPTS = 5\n")
+    git(project, "add", "--", "scripts/limits.py")
+    git(project, "commit", "-qm", "limits", **dates)
+    (scripts / "wait.py").write_text("PAUSE = 6\n")
+    git(project, "add", "--", "scripts/wait.py")
+    (tests / "test_retry.py").write_text(body + "    def test_limit(self): self.assertEqual(RETRIES, 4)\n")
+    (tests / "test_archive.py").write_text(body)
+    cli = "python3 -B scripts/check_changed.py --base HEAD~1"
+    question = ("Give the final PASS or FAIL status, count of changed files, number of whitespace checks, "
+                "number of Python files compiled, and number of unittest files selected (not test cases). "
+                "Reply with just these five values separated by spaces.")
+    return {"baseline": (cli + " --verbose",), "candidate": (cli,)}, question, "PASS 4 3 2 9"
+
+
 def triage_commands(project: Path, *, gap: bool = False) -> tuple[dict, str, str]:
     """Replay fixed post-checkpoint counts through the real context CLI."""
     if gap:
@@ -720,7 +757,9 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
             shutil.copyfile(ROOT / "scripts" / name, scripts / name)
         if case in GUIDES:
             return guide_lookups(case, project, model, order)
-        if case == "symbols":
+        if case == "receipt":
+            commands, question, expected = receipt_commands(project)
+        elif case == "symbols":
             commands, question, expected = symbol_commands(project)
         elif case in ("focus", "continue", "group", "group-full"):
             commands, question, expected = focus_commands(project)
@@ -759,6 +798,11 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
         row["passed"] = (correct and all(call["tool"] == "shell" for call in calls)
                          and (used == list(group) if discover else sorted(used) == sorted(group))
                          and all(s["status"] == "completed" for s in states))
+        if case == "receipt":
+            output = states[0].get("output", "") if len(states) == 1 else ""
+            row["passed"] &= ("check-changed: PASS" in output and
+                              ("+ git --no-pager diff" if arm == "baseline" else "Running 5 commands:") in output)
+            row["evidence_bytes"] = len(output.encode())
         result[arm] = row
     return result
 
@@ -838,7 +882,7 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             # log can differ between runs (timings, temp paths, Git IDs).
             evidence = None
             if case not in {"parallel", "related", "symbols", "resolve", "focus", "continue", "group", "group-full",
-                            "triage", "gap", *GUIDES}:
+                            "triage", "gap", "receipt", *GUIDES}:
                 fixture = root / "fixture"
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)
