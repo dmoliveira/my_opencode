@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -10,11 +11,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-from benchmark_lean_flow import ROOT, render, skill_fixtures
+from benchmark_lean_flow import NO_SESSION_KEY, ROOT, home, render, skill_fixtures
 
 
 class Snapshot(NamedTuple):
@@ -30,7 +32,8 @@ def digest(value) -> bytes:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()).digest()
 
 
-def capture(names: list[str], snapshots: list[Snapshot]):
+@contextmanager
+def capture(path, respond):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -38,28 +41,36 @@ def capture(names: list[str], snapshots: list[Snapshot]):
         def do_POST(self):
             self.connection.settimeout(5)
             size = int(self.headers.get("Content-Length", "0"))
-            if self.path != "/v1/chat/completions" or not 0 < size <= 2_000_000:
+            if self.path != path or not 0 < size <= 2_000_000:
                 self.send_error(400)
                 return
-            request = json.loads(self.rfile.read(size))
-            system = [m for m in request["messages"] if m["role"] in {"system", "developer"}]
-            text = "\n".join(m["content"] for m in system)
-            tools = request["tools"]
-            snapshots.append(Snapshot(text.encode(), sum(name in text for name in names),
-                                      len(tools), digest(system), digest(tools)))
-            chunks = [
-                {"id": "chatcmpl-fixture", "model": "mock", "object": "chat.completion.chunk", "created": 1,
-                 "choices": [{"index": 0, "delta": delta, "finish_reason": reason}]}
-                for delta, reason in (({"role": "assistant", "content": "OK"}, None), ({}, "stop"))
-            ]
-            body = ("".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n").encode()
+            body = respond(json.loads(self.rfile.read(size)))
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
-    return Handler
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        try:
+            yield server.server_port
+        finally:
+            server.shutdown()
+
+
+def chat_response(request: dict, names: list[str], snapshots: list[Snapshot]) -> bytes:
+    system = [m for m in request["messages"] if m["role"] in {"system", "developer"}]
+    text = "\n".join(m["content"] for m in system)
+    tools = request["tools"]
+    snapshots.append(Snapshot(text.encode(), sum(name in text for name in names),
+                              len(tools), digest(system), digest(tools)))
+    chunks = [
+        {"id": "chatcmpl-fixture", "model": "mock", "object": "chat.completion.chunk", "created": 1,
+         "choices": [{"index": 0, "delta": delta, "finish_reason": reason}]}
+        for delta, reason in (({"role": "assistant", "content": "OK"}, None), ({}, "stop"))
+    ]
+    return ("".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n").encode()
 
 
 def configure(home: Path, port: int) -> None:
@@ -100,20 +111,16 @@ def replay(root: Path) -> dict:
     home, moved = root / "home-a", root / "home-b"
     names = skill_fixtures(project)
     snapshots: list[Snapshot] = []
-    with ThreadingHTTPServer(("127.0.0.1", 0), capture(names, snapshots)) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            configure(home, server.server_port)
-            configure(moved, server.server_port)
-            for count, name in enumerate(("scoped", "repeat", "moved", "opt-in"), 1):
-                if name == "opt-in":
-                    rule = {"action": "skill", "resource": "google-agents-cli-*", "effect": "allow"}
-                    (project / "opencode.json").write_text(json.dumps({"permissions": [rule]}))
-                run(moved if name == "moved" else home, project, root / name)
-                if len(snapshots) != count:
-                    raise ValueError("expected one model request per run")
-        finally:
-            server.shutdown()
+    with capture("/v1/chat/completions", lambda request: chat_response(request, names, snapshots)) as port:
+        configure(home, port)
+        configure(moved, port)
+        for count, name in enumerate(("scoped", "repeat", "moved", "opt-in"), 1):
+            if name == "opt-in":
+                rule = {"action": "skill", "resource": "google-agents-cli-*", "effect": "allow"}
+                (project / "opencode.json").write_text(json.dumps({"permissions": [rule]}))
+            run(moved if name == "moved" else home, project, root / name)
+            if len(snapshots) != count:
+                raise ValueError("expected one model request per run")
     scoped, repeat, relocated, enabled = snapshots
     same_tools = all(s.tool_digest == scoped.tool_digest for s in snapshots)
     return {
@@ -132,10 +139,60 @@ def replay(root: Path) -> dict:
     }
 
 
+def replay_keys(root: Path) -> dict:
+    """Inspect only synthetic Responses requests. Retain neither keys nor message content."""
+    project = root / "project"
+    project.mkdir()
+    directory = home(root, "home", ["read"])
+    config = directory / ".config/opencode/opencode.json"
+    profile = json.loads(config.read_bytes())
+    keys, bodies = [], []
+
+    def respond(request: dict) -> bytes:
+        if not request.get("input") or not request.get("tools"):
+            raise ValueError("expected input and tools")
+        if "prompt_cache_key" in request:
+            key = request.pop("prompt_cache_key")
+            keys.append(digest(key) if isinstance(key, str) and key else b"")
+        else:
+            keys.append(None)
+        bodies.append(digest(request))
+        response = {"id": "resp_fixture", "object": "response", "model": "mock", "status": "completed", "output": []}
+        event = {"type": "response.completed", "response": response}
+        return f"event: response.completed\ndata: {json.dumps(event)}\n\n".encode()
+
+    with capture("/v1/responses", respond) as port:
+        profile["model"] = "capture/mock"
+        provider = {
+            "name": "Fixture", "package": "@opencode/ai/providers/openai",
+            "settings": {"baseURL": f"http://127.0.0.1:{port}/v1",
+                         "apiKey": "fixture", "transport": "http"},
+        }
+        profile["providers"] = {"capture": provider}
+        explicit = {**NO_SESSION_KEY, "body": {"prompt_cache_key": "fixture-override"}}
+        for index, options in enumerate(({}, NO_SESSION_KEY, NO_SESSION_KEY, {}, explicit), 1):
+            provider["models"] = {"mock": {"name": "mock", "capabilities": {"tools": True}, **options}}
+            config.write_text(json.dumps(profile))
+            events = [json.loads(line)["type"] for line in run(directory, project, root / str(index)).splitlines()]
+            if len(keys) != index or events.count("step_finish") != 1 or "error" in events:
+                raise ValueError("expected one successful request per run")
+
+    checks = {
+        "distinct_session_keys": bool(keys[0] and keys[3] and keys[0] != keys[3]),
+        "omitted_when_disabled": keys[1:3] == [None, None],
+        "explicit_body_wins": keys[4] == digest("fixture-override"),
+        "same_body_except_key": len(set(bodies)) == 1,
+    }
+    return {"requests": len(keys), **checks, "passed": all(checks.values())}
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache-key", action="store_true", help="check OpenAI Responses session keys on loopback")
+    args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="lean-prompt-") as directory:
-            result = replay(Path(directory).resolve())
+            result = (replay_keys if args.cache_key else replay)(Path(directory).resolve())
     except (OSError, ValueError, subprocess.SubprocessError):
         print("Native prompt replay unavailable; check the local OpenCode V2 CLI.", file=sys.stderr)
         return 2

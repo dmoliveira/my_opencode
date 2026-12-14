@@ -23,6 +23,7 @@ from benchmark_lean_v2 import (
 )
 from lean_context import cache_breakdown
 
+NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
          "cache", "reuse", "turn-cache", "triage", "shrink", "ci", "matches", "symbols", "focus", "continue",
          "group", "group-full", "skills", "parallel")
