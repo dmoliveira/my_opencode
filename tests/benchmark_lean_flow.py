@@ -31,7 +31,7 @@ INLINE = {"handoff": "file", "inline-cache": "stdin"}
 GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
 SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
-         "cache", "reuse", "turn-cache", "triage", "shrink", "ci", "matches", "symbols", "focus", "continue",
+         "cache", "reuse", "turn-cache", "triage", "gap", "shrink", "ci", "matches", "symbols", "focus", "continue",
          "group", "group-full", *FRESH, *INLINE, *GUIDES, "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
                  *FRESH, *INLINE}
@@ -592,11 +592,19 @@ def focus_commands(project: Path) -> tuple[dict, str, str]:
     return commands, question, "release_after 17 test_release_after_override 23 Deferred delivery 18"
 
 
-def triage_commands(project: Path) -> tuple[dict, str, str]:
-    """Replay post-checkpoint counts with a smaller last read to exercise a nonzero gap."""
-    prompts = [57700, 61058, 62668, 66799, 71392, 75082, 80712, 86006, 92137, 95360]
-    reads = [5120, 58624, 61568, 62848, 67200, 72064, 75136, 81152, 86400, 65536]
-    primary = ["compaction", "skills"] + ["shell"] * 8
+def triage_commands(project: Path, *, gap: bool = False) -> tuple[dict, str, str]:
+    """Replay fixed post-checkpoint counts through the real context CLI."""
+    if gap:
+        # Measured first nine steps, then a larger unpaired shrink and a
+        # smaller paired gap. Neither the last step nor the total is the peak.
+        prompts = [63483, 64625, 67411, 69998, 71025, 71053, 73374, 82246, 90834, 86006, 92137, 95360]
+        reads = [5120, 64256, 65152, 67840, 70784, 4864, 71808, 73472, 82688, 4864, 86400, 65536]
+        primary = ["compaction", "shell", "skills", "codemode", "shell", "chat",
+                   "shell", "shell", "shell", "chat", "shell", "shell"]
+    else:
+        prompts = [57700, 61058, 62668, 66799, 71392, 75082, 80712, 86006, 92137, 95360]
+        reads = [5120, 58624, 61568, 62848, 67200, 72064, 75136, 81152, 86400, 65536]
+        primary = ["compaction", "skills"] + ["shell"] * 8
     usage = {
         "window": {"measured": prompts[-1], "compactionTrigger": 231200, "limit": 272000},
         "compactionCount": 7,
@@ -626,6 +634,11 @@ def triage_commands(project: Path) -> tuple[dict, str, str]:
     )
     cli = "python3 -B scripts/replay.py "
     commands = {"baseline": (cli + "--brief", cli + "--cache"), "candidate": (cli + "--brief --cache",)}
+    if gap:
+        question = ("How many tokens remain until compaction? Then for the largest single prior-size gap "
+                    "on a non-shrinking follow-up, give the step number, gap, cache read and next step's cache read. "
+                    "Reply with just five integers without commas, separated by spaces.")
+        return commands, question, "135840 6 66161 4864 71808"
     question = ("How many tokens remain until compaction? Give that number, then uncached input on the first "
                 "request, uncached growth across all follow-ups, and the prior-size gap. "
                 "Reply with just four integers without commas, separated by spaces.")
@@ -700,8 +713,8 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
     scripts = project / "scripts"
     scripts.mkdir(parents=True)
     git(project, "init", "-q", "-b", "main")
-    if case == "triage":
-        commands, question, expected = triage_commands(project)
+    if case in ("triage", "gap"):
+        commands, question, expected = triage_commands(project, gap=case == "gap")
     else:
         for name in ("code_context.py", "lean_review.py", "symbol_patterns.py"):
             shutil.copyfile(ROOT / "scripts" / name, scripts / name)
@@ -825,7 +838,7 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             # log can differ between runs (timings, temp paths, Git IDs).
             evidence = None
             if case not in {"parallel", "related", "symbols", "resolve", "focus", "continue", "group", "group-full",
-                            "triage", *GUIDES}:
+                            "triage", "gap", *GUIDES}:
                 fixture = root / "fixture"
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)

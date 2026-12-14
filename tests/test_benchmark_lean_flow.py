@@ -270,6 +270,42 @@ class FlowBenchmarkTests(unittest.TestCase):
         self.assertFalse(report["baseline"][0]["passed"])
         self.assertTrue(report["candidate"][0]["passed"])
 
+    def test_gap_triage_distinguishes_peak_from_shrink_last_gap_and_total(self):
+        snapshots = []
+        visits = []
+
+        def simulate(task, project, home, model, prompt):
+            counts = (project / "usage.json").read_bytes()
+            snapshots.append(counts)
+            usage = json.loads(counts)
+            steps = usage["steps"]
+            gaps = [(a["prompt"] - b["cacheRead"], i) for i, (a, b) in enumerate(pairwise(steps), 1)
+                    if b["prompt"] >= a["prompt"] and a["prompt"] > b["cacheRead"]]
+            peak, index = max(gaps)
+            self.assertGreater(peak, gaps[-1][0])
+            commands = prompt.splitlines()[1:-1]
+            visits.append(len(commands))
+            evidence = b"".join(flow.run(project, sys.executable, *cmd.split()[1:]) for cmd in commands)
+            self.assertIn(b"92,762 prior-size gap", evidence)
+            self.assertIn(b"shrink 81,142", evidence)
+            self.assertIn(b"66,161 at step 6 (chat), prompt 71,025", evidence)
+            self.assertIn(b"read 4,864; next read 71,808", evidence)
+            window = usage["window"]
+            facts = [window["compactionTrigger"] - window["measured"], index + 1, peak,
+                     steps[index]["cacheRead"], steps[index + 1]["cacheRead"]]
+            if len(visits) == 2:
+                facts[2] = sum(value for value, _ in gaps)
+            calls = [{"tool": "shell", "state": {"status": "completed", "input": {"command": cmd}}}
+                     for cmd in commands]
+            return {"task_id": task}, " ".join(map(str, facts)), calls
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["gap"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual(visits, [2, 1, 1, 2])
+        self.assertEqual(len(set(snapshots)), 1)
+        self.assertEqual([r["passed"] for r in report["baseline"]], [True, True])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [False, True])
+
     def test_resolve_hides_paths_and_grades_the_dependent_lookup_in_order(self):
         visits = []
 
