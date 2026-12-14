@@ -21,10 +21,11 @@ from benchmark_lean_v2 import (
     record_pair,
     render,
 )
+from lean_context import cache_breakdown
 
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
-         "cache", "reuse", "triage", "ci", "matches", "symbols", "focus", "continue", "skills", "parallel")
-EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "ci", "matches", "sections"}
+         "cache", "reuse", "triage", "shrink", "ci", "matches", "symbols", "focus", "continue", "skills", "parallel")
+EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "shrink", "ci", "matches", "sections"}
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -195,6 +196,28 @@ def reuse_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str
     ), ("-256 +310 -1408 -2042",)
 
 
+def shrink_inputs() -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Keep two measured decreases and their positions. Interpolate ordinary steps."""
+    steps = [{"prompt": 57700, "cacheRead": 5120, "primary": "compaction"}]
+    for count, last, smaller, primary in ((32, 132108, 123867, "chat"), (36, 182519, 174120, "reasoning")):
+        start = steps[-1]["prompt"]
+        for n in range(1, count + 1):
+            steps.append({"prompt": start + (last - start) * n // count,
+                          "cacheRead": steps[-1]["prompt"] // 128 * 128, "primary": "shell"})
+        steps.append({"prompt": smaller, "cacheRead": 4864, "primary": primary})
+    rows = ["step prompt cache_read uncached primary"]
+    for index, step in enumerate(steps, 1):
+        size, read = step["prompt"], step["cacheRead"]
+        rows.append(f"{index} {size} {read} {size - read} {step['primary']}")
+    table = ("\n".join(rows) + "\n").encode()
+    summary = ("\n".join(cache_breakdown(steps)) + "\n").encode()
+    return table, summary, (
+        "For steps whose prompt shrank versus the previous step, give the count and total uncached input. "
+        "Then give the step number, uncached input and cache read for the largest uncached input among them. "
+        "Reply with just five integers without commas, separated by spaces."
+    ), ("2 288259 71 169256 4864",)
+
+
 def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     """Compare two presentations of one completed local log, with no network or rerun."""
     log = root / "results.log"
@@ -274,6 +297,8 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         return cache_inputs(root, shared)
     if case == "reuse":
         return reuse_inputs(root, shared)
+    if case == "shrink":
+        return shrink_inputs()
     if case == "review":
         git(root, "init", "-q", "-b", "main")
         first, last = root / "a.py", root / "z.py"

@@ -3,6 +3,7 @@
 import json
 import sys
 import unittest
+from itertools import pairwise
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +12,17 @@ import benchmark_lean_flow as flow
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def test_shrink_evidence_reconciles_both_decreases_against_the_table(self):
+        table, summary, _, expected = flow.inputs("shrink", Path.cwd(), Path.cwd())
+        rows = [list(map(int, line.split()[:4])) for line in table.splitlines()[1:]]
+        drops = [curr for prev, curr in pairwise(rows) if curr[1] < prev[1]]
+        number, prompt, read, peak = max(drops, key=lambda row: row[3])
+        total = sum(row[1] - row[2] for row in drops)
+        self.assertEqual(expected, (f"{len(drops)} {total} {number} {peak} {read}",))
+        self.assertIn(f"shrink {total:,} ({len(drops)} steps)".encode(), summary)
+        self.assertIn(f"peak {peak:,} at step {number}".encode(), summary)
+        self.assertIn(f"→ {prompt:,}, read {read:,}".encode(), summary)
+
     def test_continuation_requires_a_correct_tool_free_answer_after_the_lookup(self):
         visits = []
 
