@@ -214,6 +214,15 @@ def terminal(runtime, session):
         tmux("kill-server", check=False)
 
 
+def select_command(screen, tmux, title):
+    tmux("send-keys", "C-p")
+    screen("Search commands")  # The palette must own the input before typing.
+    tmux("send-keys", "-l", title)
+    # The unfiltered list can already contain the title. Require the query too.
+    screen(title, copies=2)
+    tmux("send-keys", "Enter")
+
+
 def check_picker(screen, tmux, slash):
     # The session title can render before the location's commands are ready.
     tmux("send-keys", "-l", "/per")
@@ -223,11 +232,7 @@ def check_picker(screen, tmux, slash):
     screen("Persistent goal ·", present=False)
 
     # "persistent" alone also matches the permission action's plugin ID.
-    title = "Show persistent goals"
-    tmux("send-keys", "C-p")
-    tmux("send-keys", "-l", title)
-    screen(title, copies=2)  # Filter text and the matching action.
-    tmux("send-keys", "Enter")
+    select_command(screen, tmux, "Show persistent goals")
     screen("None in this directory")
     slash()
     menu = screen("maximum duration")
@@ -299,12 +304,7 @@ def check_permissions(runtime, state, session, other):
         if (runtime.root / "tmp/external.txt").read_text() != "external":
             raise RuntimeError("Auto did not preserve an external-directory prompt")
 
-        tmux("send-keys", "C-p")
-        tmux("send-keys", "-l", "Change session permissions")
-        # The unfiltered list can already contain the option. Wait for
-        # both the typed query and the matching row before pressing Enter.
-        screen("Change session permissions", copies=2)
-        tmux("send-keys", "Enter")
+        select_command(screen, tmux, "Change session permissions")
         screen("Permissions · this session")
         tmux("send-keys", "-l", "Full access")
         screen("Full access", copies=2)
