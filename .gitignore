@@ -16,4 +16,7 @@ plugin/persistent-v2/node_modules/
 runtime/
 bg/
 .codememory/*.sqlite3
+.codememory/*.sqlite3-journal
+.codememory/*.sqlite3-shm
+.codememory/*.sqlite3-wal
 .opencode/*
