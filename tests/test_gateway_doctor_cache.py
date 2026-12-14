@@ -7,7 +7,9 @@ import stat
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -319,9 +321,13 @@ class GatewayDoctorCacheTest(unittest.TestCase):
             self.assertEqual(9, module.main(["doctor", "--deep", "--json"]))
         doctor.assert_called_once_with(True, fresh=False, deep=True)
 
-        with patch.object(module, "command_doctor") as doctor:
+        with (
+            patch.object(module, "command_doctor") as doctor,
+            redirect_stdout(StringIO()) as output,
+        ):
             self.assertEqual(2, module.main(["doctor", "--deep", "--fresh"]))
         doctor.assert_not_called()
+        self.assertIn("/gateway doctor [--fresh|--deep]", output.getvalue())
 
 
 if __name__ == "__main__":
