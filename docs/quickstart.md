@@ -161,6 +161,9 @@ python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --failure 2 --max-by
 - [`unittest`](lean-harness.md#isolating-unittest-reports) shows the Python
   reports alone. Use it when passing tests print expected errors. It keeps
   subtest labels and run totals. An `OK` here covers only that suite.
+- If the titles overflow, follow `[more: --failure-start N]` on the same
+  log. For example, `--failure-start 8` lists failures starting at #8.
+  Use `--failure-start 1` for the index alone (at least 128 bytes per page).
 - `--failure 2` opens the second `FAIL:` or `ERROR:` block, including captured
   output, using the same numbering in both views.
 
