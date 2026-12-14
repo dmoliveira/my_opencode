@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import gc
 import os
 import re
 import shlex
@@ -135,23 +134,9 @@ def python_entrypoint(path: Path) -> bool:
             or path.parent == Path("tests") and path.match("benchmark_*.py"))
 
 
-def import_nodes(data: bytes) -> list[ast.Import | ast.ImportFrom]:
-    from code_context import statements
-
-    # One bounded, short-lived tree at a time. Drop the tree before resuming
-    # cyclic collection so large modules don't trigger scans of live AST nodes.
-    enabled = gc.isenabled()
-    try:
-        gc.disable()
-        return [n for n, _ in statements(ast.parse(data)) if isinstance(n, (ast.Import, ast.ImportFrom))]
-    finally:
-        if enabled:
-            gc.enable()
-
-
 def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
     """Walk reverse imports, parsing each candidate at most once. None requests full validation."""
-    from code_context import imports_target
+    from code_context import imports_target, statements, transient_ast
 
     try:
         files = import_sources()
@@ -170,7 +155,9 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
                 if not possible:
                     continue
                 if path not in imports:
-                    imports[path] = import_nodes(files[path])
+                    with transient_ast(path):
+                        imports[path] = [n for n, _ in statements(ast.parse(files[path]))
+                                         if isinstance(n, (ast.Import, ast.ImportFrom))]
                 if not any(imports_target(node, path, target) for node in imports[path] for target in possible):
                     continue
                 consumers.add(path)

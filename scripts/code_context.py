@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import gc
 import os
 import re
 import stat
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import unicodedata
 from bisect import bisect_left, bisect_right
+from contextlib import contextmanager
 from itertools import chain, pairwise, zip_longest
 from pathlib import Path
 from typing import NamedTuple
@@ -65,6 +67,19 @@ def source(path: Path, *, root: Path | None = None, limit: int = FILE_LIMIT) -> 
         return data
     finally:
         os.close(fd)
+
+
+@contextmanager
+def transient_ast(path: Path):
+    """Defer cyclic collection until a single bounded Python tree has been consumed."""
+    pause = path.suffix == ".py" and gc.isenabled()
+    try:
+        if pause:
+            gc.disable()
+        yield
+    finally:
+        if pause:
+            gc.enable()
 
 
 def signature(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> Hit:
@@ -550,7 +565,10 @@ def focus(requests: list[tuple[Path, str]], line: int | None, limit: int, budget
         raise ValueError("--line requires one file")
     if limit < len(grouped) or budget < 128 * len(grouped):
         raise ValueError("allow at least one match and 128 bytes per file")
-    items = [focus_file(p, grouped[p], line or 1, limit, context) for p in sources(list(grouped))]
+    items = []
+    for path in sources(list(grouped)):
+        with transient_ast(path):
+            items.append(focus_file(path, grouped[path], line or 1, limit, context))
     return render_pages(items, limit, budget)
 
 
@@ -567,7 +585,10 @@ def show(requests: list[tuple[Path, str]], line: int | None, limit: int, budget:
         elif path.suffix != ".py" or not all(part.isidentifier() for part in symbol.split(".")):
             raise ValueError("expected a Python name such as Parser.parse or a Markdown heading title")
         grouped.setdefault(path, []).append(symbol)
-    files = {p: definitions(p, grouped[p], line, limit, budget, whole=whole) for p in sources(list(grouped))}
+    files = {}
+    for path in sources(list(grouped)):
+        with transient_ast(path):
+            files[path] = definitions(path, grouped[path], line, limit, budget, whole=whole)
     return render_pages([files[path][symbol] for path, symbol in requests], limit, budget, whole=whole)
 
 
@@ -621,7 +642,8 @@ def resolve(symbols: list[str], scope: Path, line: int | None, limit: int, budge
                 if not any(k in normalized for k in leaves):
                     continue
             text = text.replace("\r\n", "\n").replace("\r", "\n")
-            matches = python_spans(ast.parse(text), symbols, None)
+            with transient_ast(path):
+                matches = python_spans(ast.parse(text), symbols, None)
         except (OSError, ValueError, SyntaxError, RecursionError):
             message = f"incomplete Python scan at {str(path)!a}; narrow --scope or use show"
             raise ValueError(bounded(message, budget - 1).decode()) from None
@@ -700,7 +722,9 @@ def scan(mode: str, query: str, scope: Path, limit: int,
             test = (nearby or "tests" in path.parts or "test" in path.parts or path.name.startswith("test_")
                     or path.stem.endswith(("_test", ".test", ".spec")))
             found = False
-            for hit in file_hits(path, text, lookup, target, keys, word, together):
+            with transient_ast(path):
+                hits = file_hits(path, text, lookup, target, keys, word, together)
+            for hit in hits:
                 found = True
                 name = key if target else hit.key
                 group = groups[name][0 if hit.definition else 1 if test else 2]
