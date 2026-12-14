@@ -40,9 +40,47 @@ class ContextTests(unittest.TestCase):
         self.assertIn("would reach the trigger", text)
         self.assertIn("Window uncached: 14,500; first 6,000 (compaction)", text)
         self.assertIn("8,500 = 1,500 growth + 7,000 prior-size gap", text)
+        self.assertIn("Peak gap: 7,000 at step 2 (shell), prompt 8,000 → 8,300, read 1,000; next read 8,400", text)
         self.assertIn("Growth by primary: shell 800, files 600, other 100", text)
         self.assertNotIn("PRIVATE", text)
         self.assertNotIn("SECRET", text)
+
+    def test_gap_detail_uses_the_largest_paired_shortfall_and_counts_zero_as_a_read_value(self):
+        steps = [
+            {"prompt": 71025, "cacheRead": 70784},
+            {"prompt": 71053, "cacheRead": 4864, "primary": "chat", "label": "PRIVATE"},
+            {"prompt": 73374, "cacheRead": 71808},
+            {"prompt": 142068, "cacheRead": 73472},
+            {"prompt": 134197, "cacheRead": 4864, "primary": "chat"},
+        ]
+        for brief in (True, False):
+            text = "\n".join(cache_breakdown(steps, brief=brief))
+            self.assertIn("66,161 at step 2 (chat), prompt 71,025 → 71,053, read 4,864; next read 71,808", text)
+            self.assertIn("shrink 129,333 (1 step)", text)
+            self.assertNotIn("PRIVATE", text)
+        steps = [{"prompt": 2048, "cacheRead": 0}, {"prompt": 2048, "cacheRead": 0, "primary": "PRIVATE"},
+                 {"prompt": 2049, "cacheRead": 0}]
+        text = "\n".join(cache_breakdown(steps, brief=True))
+        self.assertIn("Peak gap: 2,048 at step 2, prompt 2,048 → 2,048, read 0; next read 0", text)
+        self.assertNotIn("PRIVATE", text)
+        for step in steps[1:]:
+            step["cacheRead"] = 1
+        text = "\n".join(cache_breakdown(steps, brief=True))
+        self.assertIn("4,094 prior-size gap", text)
+        self.assertNotIn("Peak gap", text)
+
+    def test_gap_detail_never_looks_past_a_missing_or_noncomparable_next_step(self):
+        steps = [{"prompt": 27000, "cacheRead": 26000, "seq": 4},
+                 {"prompt": 27400, "cacheRead": 5000, "seq": 6}]
+        next_step = {"prompt": 27500, "cacheRead": 26500, "seq": 8}
+        for tail in ([], [None, next_step], [{**next_step, "primary": "compaction"}],
+                     [{**next_step, "seq": 6}], [{**next_step, "delta": 101}],
+                     [{**next_step, "prompt": 27100}], [{**next_step, "cacheRead": False}],
+                     [{**next_step, "cacheRead": 28000}]):
+            with self.subTest(tail=tail):
+                text = "\n".join(cache_breakdown(steps + tail, brief=True))
+                self.assertIn("Peak gap: 22,000 at step 2, prompt 27,000 → 27,400, read 5,000", text)
+                self.assertNotIn("next read", text)
 
     def test_combined_view_bounds_categories_and_keeps_unpaired_costs_separate(self):
         steps = [{"prompt": 100, "cacheRead": 0}, {"prompt": 50, "cacheRead": 10}]
@@ -213,6 +251,23 @@ class ContextTests(unittest.TestCase):
         self.assertIn("cannot be diagnosed", " ".join(cache_diagnostics(usage)))
         del usage["cache"]["session"]["cacheRead"]
         self.assertEqual(cache_diagnostics(usage), [])
+
+    def test_full_report_rejects_false_gaps_at_checkpoints_and_broken_boundaries(self):
+        usage = {"cache": {"session": {"input": 46956, "cacheRead": 31544, "cacheWrite": 0}},
+                 "steps": [
+                     {"prompt": 8000, "cacheRead": 7900, "seq": 9},
+                     {"prompt": 9200, "cacheRead": 0, "seq": 56, "primary": "compaction"},
+                     {"prompt": 10300, "cacheRead": 100, "seq": 56},
+                     {"prompt": 12400, "cacheRead": 0, "seq": 97, "delta": 2000},
+                     {"prompt": 12500, "cacheRead": 10000, "seq": 117, "delta": 100},
+                     {"prompt": 12900, "cacheRead": 12544, "seq": 132},
+                     {"prompt": 13200, "cacheRead": 1000, "seq": 167},
+                 ]}
+        lines = cache_diagnostics(usage)
+        self.assertIn("1/3 recent long step pairs", lines[-1])
+        self.assertIn("largest ~11,900 tokens", lines[-1])
+        usage["steps"][3]["delta"] = 2100
+        self.assertIn("2/4 recent long step pairs", cache_diagnostics(usage)[-1])
 
     def test_project_can_restore_adk_without_exposing_skill_contents(self):
         skills = [{"id": "google-agents-cli-eval", "description": "PRIVATE"}]

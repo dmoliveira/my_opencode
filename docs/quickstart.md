@@ -174,6 +174,15 @@ For both questions at once, use `make context BRIEF=1 CACHE=1` or
 `python3 scripts/lean_context.py --brief --cache`. One text-free snapshot
 shows room until compaction, the cost of the first request, and how much
 uncached input came from prompt growth versus a prior-size gap.
+
+If a single follow-up has a prior-size gap of at least 2,048 tokens,
+`Peak gap` identifies the largest one. Both cache views show the previous
+and current prompt sizes and the reported read for that step. `next read`
+is the immediately following step's read, including zero. It is omitted
+at the end of the window or across a shrink, checkpoint, invalid boundary
+or missing count. Compare [the two reads](lean-harness.md#locating-a-large-gap)
+before treating one drop as a continuing problem.
+
 `Growth by primary` groups uncached growth across comparable follow-ups
 by the step's primary category. It shows the largest three known categories
 and groups the rest, including unknowns, under `other`. A step can mix
@@ -240,7 +249,9 @@ nonzero. Other warnings are informational.
 `make context` also reports input excluding cache reads, including writes.
 For adjacent available steps with at least 4,096 prompt tokens each, it
 flags reads below 75% of the **smaller** prompt with a gap of at least
-2,048 tokens. A shrink is a drop in prompt size over 20%. This is a
+2,048 tokens. Pairs crossing a compaction, a non-increasing event sequence
+or a contradictory prompt delta are excluded. The full report counts
+shrinks over 20% separately in that estimate. This is a
 diagnostic estimate, not lost billing credit or proof of eviction. The API
 may return only recent steps. Check resets and compaction first, then idle
 time, model switches and changes to instructions, skills and tools. Keep

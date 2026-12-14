@@ -51,6 +51,8 @@ while keeping the evidence fixed. `shrink` compares a step table with
 a [cache breakdown](#shrinking-requests-and-resumed-sessions).
 `triage` compares two session diagnostics with a single combined call
 against the same [checkpoint counters](#one-snapshot-for-pressure-and-cache).
+`gap` checks whether the [largest individual gap](#locating-a-large-gap)
+can be distinguished from a larger shrink and a smaller, later gap.
 Runs alternate which side goes first;
 `--candidate-first` reverses that order.
 
@@ -1014,7 +1016,7 @@ prompt tokens; one also read 128 more cached tokens. Uncached input fell
 service read. Eight alternating pairs after warm-up on one unchanged
 OpenCode 2.5.1 window (macOS, Python 3.12) took 224.0 → 112.8 ms median
 and printed 531 → 360 bytes. The combined view replaces read shares,
-bucket estimates and individual peaks with uncached growth grouped by
+bucket estimates and the growth peak with uncached growth grouped by
 step category. Of 89,979 uncached tokens, 52,580 belonged to the first
 post-compaction request. The 37,399 remaining tokens were growth:
 34,751 on shell-primary steps, 2,434 on skills and 214 on Code Mode.
@@ -1032,6 +1034,51 @@ Across both orders elapsed time fell from 11.375 to 9.051 s and uncached
 input from 5,006 to 3,454 tokens. The strict check passed. Prompt size
 fell by 136 tokens per pair. One pair also had 1,280 extra cache reads,
 which accounted for most of the uncached savings.
+
+### Locating a large gap
+
+`make context BRIEF=1 CACHE=1` can locate a large prior-size gap without
+a second snapshot. In a 44-step window, all 42 comparable follow-ups
+reported reads. Only one had a positive prior-size gap:
+
+```text
+Peak gap: 66,161 at step 6 (chat), prompt 71,025 → 71,053, read 4,864; next read 71,808
+```
+
+The prompt grew by 28 tokens. The gap accounts for the other 66,161
+uncached tokens on that step. The next read exceeded 71,053, so the low
+read did not persist on the next request. This says nothing about the
+exact prefix reused or the cause of the drop. Step 43 also read 4,864
+tokens, but its prompt **shrank** from 142,068 to 134,197. Its 129,333
+uncached tokens are counted separately under `Unpaired input`.
+
+Both cache views add detail when the **largest individual** gap reaches
+2,048 tokens, regardless of its percentage. The first tied step wins.
+The next read is shown only for an immediately comparable successor.
+The full profile report uses a different [overlap estimate](quickstart.md#context-pressure-and-cache-reuse)
+that also considers verified decreases. On a seven-step fixture, rejecting
+a compaction, a repeated sequence number and a contradictory delta removed
+three false positives (4/6 → 1/3 flagged pairs).
+
+On a fixed 53-step window, eight alternating pairs after warm-up took
+162.77 → 81.62 ms median for `--brief` plus `--cache` versus one
+`--brief --cache` call (OpenCode 2.5.1, macOS, Python 3.12). Output fell
+from 753 to 617 bytes. Both cache views remained byte-identical on 106
+saved session sequences with no gap reaching the threshold.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case gap --both-orders --model 'openai/gpt-6.3-astra#low' > gap.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input gap.json
+```
+
+`gap` uses the first nine measured steps above followed by three synthetic
+steps. All four runs gave the exact headroom, peak step, gap and two reads.
+Evidence fell from 747 to 609 bytes, shell calls from four to two and
+elapsed time from 11.975 to 10.591 s, with four model requests per arm.
+Total tokens fell from 6,610 to 6,326 and uncached input from 5,040 to
+4,956. Strict evaluation **flagged one uncached increase**: both pairs
+saved 106 prompt tokens, but the candidate-first run read 128 fewer
+cached tokens, leaving 22 more uncached.
 
 ### Shrinking requests and resumed sessions
 
