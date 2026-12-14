@@ -193,6 +193,18 @@ watch, `--from-log "$log" --view ci` shows the last status per check name
 and job URL, with failures first. Inspect the original exit code before
 acting on a snapshot.
 
+For a single PR handoff with exact revisions and review state:
+
+```sh
+fields=number,state,isDraft,mergeStateStatus,reviewDecision,baseRefName,baseRefOid,headRefName,headRefOid,statusCheckRollup
+python3 "${shared_scripts}/agent_bash.py" --view pr --max-bytes 1200 -- gh pr view 42 --json "$fields,mergeCommit,changedFiles,files,commits"
+```
+
+The fields after `$fields` are optional. `...` means rows were omitted;
+replay with `--from-log "$log" --view pr` and a larger budget. The
+[snapshot](lean-harness.md#pull-request-snapshots) describes the returned
+checks. Refresh live facts before acting on them.
+
 ### Context pressure and cache reuse
 
 For both questions at once, use `make context BRIEF=1 CACHE=1` or

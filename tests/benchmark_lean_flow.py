@@ -27,10 +27,10 @@ from lean_context import cache_breakdown
 
 NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
-REPORTS = ("report", "compact-report", "mixed-report", "actions", "actions-report")
+REPORTS = ("report", "compact-report", "mixed-report", "actions", "actions-report", "pr")
 TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "continue", "group", "group-full")
-INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file"}
+INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
 GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
 SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", *REPORTS, "traceback", "outline", "definition", "sections", "related", "resolve",
@@ -370,6 +370,30 @@ def action_reports(root: Path) -> list[str]:
     return rows
 
 
+def pr_snapshot() -> str:
+    """One synthetic gh pr view response, with two different jobs named package."""
+    base = "f742901a" + "63a0" * 8
+    head = "4c38bd71" + "bea0" * 8
+    checks = []
+    for job, name in enumerate(("lint", "docs", "unit", "package", "web", "build", "mac", "package", "windows"), 311):
+        checks.append({
+            "__typename": "CheckRun", "name": name, "status": "COMPLETED", "workflowName": "CI",
+            "conclusion": "FAILURE" if job == 318 else "SUCCESS",
+            "detailsUrl": f"https://github.com/example/queue/actions/runs/752/job/{job}",
+            "startedAt": "2026-08-10T12:45:10Z", "completedAt": "2026-08-10T12:46:31Z",
+        })
+    checks.append({"__typename": "StatusContext", "context": "attestation", "state": "PENDING"})
+    return json.dumps({
+        "number": 84, "state": "OPEN", "isDraft": False, "mergeStateStatus": "BLOCKED",
+        "reviewDecision": "CHANGES_REQUESTED", "baseRefName": "main", "baseRefOid": base,
+        "headRefName": "queue", "headRefOid": head, "mergeCommit": None, "statusCheckRollup": checks,
+        "commits": [{"oid": "e" * 40, "messageHeadline": "Repair earlier lint failure"},
+                    {"oid": head, "messageHeadline": "Document the queue contract"}],
+        "changedFiles": 3, "files": [{"path": name, "additions": 8, "deletions": 4, "changeType": "MODIFIED"}
+                                      for name in ("src/queue.py", "docs/queue.md", "README.md")],
+    }, separators=(",", ":"), sort_keys=True)
+
+
 def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     """Compare two presentations of one completed local log, with no network or rerun."""
     log = root / "results.log"
@@ -386,6 +410,14 @@ def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, 
                     "and numeric job ID in ascending ID order, separated by spaces.")
         expected = "unit 103 typecheck 107"
         markers = (b"fail unit", b"/103", b"fail typecheck", b"/107")
+    elif case == "pr":
+        rows = [pr_snapshot()]
+        question = ("Give the first eight hex digits of the base then head commit, the review decision, "
+                    "failed check name and numeric job ID, pending external check name, number of changed files "
+                    "and the changed Python path. Reply with only these eight values separated by spaces.")
+        expected = "f742901a 4c38bd71 CHANGES_REQUESTED package 318 attestation 3 src/queue.py"
+        markers = (b'base "main" f742901a', b'head "queue" 4c38bd71', b"review=CHANGES_REQUESTED",
+                   b'FAILURE "package"', b'/job/318"', b'PENDING "attestation"', b"Paths returned: 3/3", b"src/queue.py")
     elif case == "actions-report":
         rows = action_reports(root)
         view = "actions"
@@ -515,14 +547,17 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
     if case == "sections":
         git(root, "init", "-q", "-b", "main")
         return section_inputs(root)
-    if case in ("ci", "matches", "actions", "actions-report"):
+    if case in ("ci", "matches", "actions", "actions-report", "pr"):
         return log_inputs(case, root, shared)
     if case == "report":
         return report_inputs(root, shared)
-    if case == "mixed-file":
+    if case in ("mixed-file", "pr-file"):
         # Isolate delivery from filtering: the same compact evidence is
         # read once in the baseline and attached once in the candidate.
-        _, compact, question, answer = traceback_inputs(root, shared, case="mixed-report")
+        if case == "pr-file":
+            _, compact, question, answer = log_inputs("pr", root, shared)
+        else:
+            _, compact, question, answer = traceback_inputs(root, shared, case="mixed-report")
         return compact, compact, question, answer
     if case in ("traceback", "compact-report", "mixed-report"):
         return traceback_inputs(root, shared, case=case)
