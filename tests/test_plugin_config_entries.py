@@ -18,6 +18,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 import gateway_plugin_bridge
 import install_wizard
 import plugin_command
+from selftest_gateway import gateway_pressure_path
 
 
 class PluginConfigEntriesTest(unittest.TestCase):
@@ -115,7 +116,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
             env = os.environ.copy()
             env.update({
                 "HOME": str(home), "OPENCODE_CONFIG_PATH": str(config_path),
-                "PATH": f"{binary_dir}{os.pathsep}{env['PATH']}",
+                "PATH": gateway_pressure_path(root, f"{binary_dir}{os.pathsep}{env['PATH']}"),
             })
             for version, expected in (
                 ("opencode v2.2.5", "incompatible with OpenCode V2"),
@@ -134,6 +135,14 @@ class PluginConfigEntriesTest(unittest.TestCase):
                     self.assertTrue(any(expected in problem for problem in report["problems"]))
                     self.assertFalse(any("--force" in item for item in report["quick_fixes"]))
                     self.assertEqual(original, config_path.read_text(encoding="utf-8"))
+                    if os.name == "posix":
+                        pressure = report["process_pressure"]
+                        self.assertEqual(pressure["opencode_process_count"], 2)
+                        self.assertEqual(pressure["continue_process_count"], 1)
+                        self.assertEqual(pressure["opencode_rss_total_mb"], 768)
+                        self.assertEqual(pressure["opencode_footprint_total_mb"], 1792)
+                        self.assertEqual(pressure["max_pressure_mb"], 1536)
+                        self.assertEqual(pressure["swap"]["used_mb"], 512)
 
     def test_gateway_tuple_detection_and_mutation_preserve_options(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -866,6 +875,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
                     "OPENCODE_CONFIG_PATH": str(config_path),
                     "CI": "true",
                     "GIT_TERMINAL_PROMPT": "0",
+                    "PATH": gateway_pressure_path(Path(tmp), env["PATH"]),
                 }
             )
             result = subprocess.run(
@@ -875,6 +885,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
                 text=True,
                 capture_output=True,
                 check=False,
+                timeout=30,
             )
             self.assertEqual(1, result.returncode)
             self.assertEqual(original, config_path.read_text(encoding="utf-8"))

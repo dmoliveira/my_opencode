@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
@@ -375,6 +376,7 @@ process.stdout.write(JSON.stringify({
 
     def test_gateway_status_reports_malformed_state_without_crashing(self) -> None:
         from gateway_command import status_payload
+        from selftest_gateway import gateway_pressure_path
 
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp)
@@ -383,7 +385,13 @@ process.stdout.write(JSON.stringify({
             path = directory / STATE_FILE_NAME
             path.write_text("{not-json}\n", encoding="utf-8")
             path.chmod(PRIVATE_FILE_MODE)
-            payload = status_payload({}, root, root, cleanup_orphans=True)
+            with patch.dict(os.environ, PATH=gateway_pressure_path(root, os.environ["PATH"])):
+                payload = status_payload({}, root, root, cleanup_orphans=True)
+            if os.name == "posix":
+                session = payload["process_pressure"]["self_session"]
+                self.assertEqual(session["cwd"], "/fixture/project")
+                self.assertEqual(session["elapsed_seconds"], 3723)
+                self.assertEqual(session["rss_mb"], 512)
             self.assertEqual("PASS", payload["result"])
             self.assertEqual(
                 "gateway_state_malformed_json",
