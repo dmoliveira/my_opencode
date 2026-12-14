@@ -35,9 +35,9 @@ compares those views when one run saves a turn. `--case turn-cache`
 asks which changes occurred [after a tool and on resumption](#cache-reads-across-user-messages).
 `handoff` and `inline-cache` compare [supplying small records in the first
 request](#one-request-handoffs) with a separate file read.
-`--case ci`
-and `--case matches` replay an entire saved log versus a job summary or
-file index. These tasks measure model consumption of
+`--case ci`, `--case actions` and `--case matches` replay an entire saved
+log versus a job summary, [failed step excerpts](#failed-actions-steps)
+or a file index. These tasks measure model consumption of
 one evidence file; local preparation is outside the model timer.
 The [guide cases](#whole-sections-or-a-full-attachment) include the time
 to select sections, either before attachment or in a shell call. The
@@ -803,6 +803,52 @@ reads, leaving a 4.8% uncached saving. Both cases **failed strict latency
 checks**. A generic `checks` view also found both failures in this fixture
 in 118 bytes; use `ci` when the status of each job matters. The old
 1,200-byte search preview missed both requested files.
+
+### Failed Actions steps
+
+After `gh pr checks` identifies a failed run, use the run ID to get the
+failing steps. For an earlier attempt, add `--attempt N` to `gh run view`.
+The first command keeps the original log locally. Use the printed path to
+expand the preview without another network request.
+
+```sh
+python3 "$shared/scripts/agent_bash.py" --view auto --max-bytes 1200 -- gh run view "$run_id" --log-failed
+python3 "$shared/scripts/agent_bash.py" --from-log "$log" --view actions --max-bytes 2400
+```
+
+The `actions` view looks for timestamped `##[error]` annotations. For an
+adjacent Python traceback, it shows the preceding `>` command when present,
+the exception and the last two frames. An arrow links locations in the
+same file. `ci` is for watching check status; `actions` is for reading the
+failure. The annotation count is not a test count.
+
+On two actual failures, neither 1,200-byte `checks` preview included the
+failing invocation or the calling function. `actions` kept both, the
+exception, the caller and helper line numbers and the exit code in 381
+and 302 bytes. The first log came from `gh run view --log-failed` and
+included the job and step. The second was a raw single-job log. Replaying
+the first from its saved 35,412 bytes returned the same excerpt.
+
+Across 216 generated logs with 432 errors, the same 1,200-byte limit
+preserved all those details (plus job and step where supplied) for 24
+errors with raw head/tail previews, 12 with `checks` and 432 with
+`actions`. Total preview bytes fell from 257,894 with `checks` to 117,720.
+At 512 bytes, all 432 exit markers fit but only 252 complete excerpts did.
+Replay with more space when `...` hides the cause.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case actions --both-orders --model 'openai/gpt-6.3-astra#low' > actions.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input actions.json
+```
+
+The model comparison uses one **synthetic two-job log**. Both arms got
+all 12 values right in both orders with one read per run. The complete
+log was 8,146 bytes and the preview 531. Across the two pairs, uncached
+input fell 8,638 → 3,132 (63.7%), total tokens 11,036 → 5,530 and elapsed
+time 9.915 → 9.119 s. Strict evaluation passed. The initial requests
+matched, and both arms read 2,304 cached tokens. The saving came from
+2,753 fewer prompt tokens on each follow-up. The timer excludes log
+retrieval and local formatting.
 
 ### Profile refresh
 
