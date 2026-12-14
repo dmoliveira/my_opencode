@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import io
+import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -16,6 +18,73 @@ import check_changed
 
 
 class ChangedChecksTest(unittest.TestCase):
+    def test_receipt_runs_the_previewed_checks_and_keeps_the_failing_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            scripts = repo / "scripts"
+            scripts.mkdir()
+            for name in ("check_changed.py", "isolated_unittest.py"):
+                shutil.copy(ROOT / "scripts" / name, scripts)
+            tests = repo / "tests"
+            tests.mkdir()
+            (tests / "__init__.py").touch()
+            first = tests / "test_first.py"
+            first.write_text("import unittest\n")
+            git = ["git", "--no-pager", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                   "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+            for args in (["init", "-q"], ["add", "--", "tests", "scripts"], ["commit", "-qm", "base"]):
+                subprocess.run([*git, *args], cwd=repo, capture_output=True, check=True, timeout=8)
+            first.write_text("import unittest\n\nclass Tests(unittest.TestCase):\n    def test_one(self): pass\n")
+            subprocess.run([*git, "add", "--", "tests"], cwd=repo, check=True, timeout=8)
+            first.write_text(first.read_text().replace("pass", "self.assertTrue(True)"))
+            other = tests / "test_other.py"
+            other.write_text("import unittest\n")
+
+            def check(*args, verbose="0", status=0):
+                result = subprocess.run(
+                    [sys.executable, "-B", "scripts/check_changed.py", *args], cwd=repo,
+                    env=dict(os.environ, CHECK_BASE="HEAD", CHECK_VERBOSE=verbose, PYTHONDONTWRITEBYTECODE="1"),
+                    timeout=12, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                return result.stdout
+
+            plan = check("--plan")
+            self.assertEqual(plan.count("\n+ "), 3)
+            self.assertIn("tests/test_first.py tests/test_other.py", plan)
+            verbose = check("--verbose")
+            self.assertEqual(verbose, plan + "check-changed: PASS\n")
+            self.assertEqual(check(verbose="1"), verbose)
+            receipt = check()
+            self.assertIn("Local only (HEAD): 2 changed files", receipt)
+            self.assertIn("Running 3 commands: staged whitespace; unstaged whitespace; unittest 2 files", receipt)
+            self.assertNotIn("test_other.py", receipt)
+            self.assertTrue(receipt.endswith("check-changed: PASS\n"))
+            other.write_text("import unittest\nclass Tests(unittest.TestCase):\n"
+                             "    def test_bad(self): self.fail('expected diagnostic')\n")
+            failed = check(status=1)
+            self.assertIn("expected diagnostic", failed)
+            self.assertNotIn("check-changed: PASS", failed)
+            self.assertEqual([line for line in failed.splitlines() if line.startswith("+ ")], [plan.splitlines()[-1]])
+            self.assertEqual(check(verbose="1", status=1).count(plan.splitlines()[-1]), 1)
+
+    def test_compact_summary_keeps_package_and_full_validation_checks_distinct(self):
+        plan = check_changed.checks({"plugin/gateway-core/package.json", "plugin/persistent-v2/src/foo.ts",
+                                     "profiles/lean-v2.json"})
+        text = check_changed.summary(plan)
+        self.assertIn("gateway-core lint; gateway-core test", text)
+        self.assertIn("persistent-v2 typecheck; persistent-v2 test", text)
+        self.assertIn("make validate; make selftest", text)
+        self.assertNotIn(sys.executable, text)
+
+    def test_compact_run_reports_a_command_that_could_not_start(self):
+        command = ["missing-program", "quoted path"]
+        output = io.StringIO()
+        with (patch.object(subprocess, "run", side_effect=FileNotFoundError), redirect_stdout(output),
+              self.assertRaises(FileNotFoundError)):
+            check_changed.run(command, echo_failure=True)
+        self.assertIn("+ " + shlex.join(command), output.getvalue())
+
     def test_benchmark_edit_runs_its_offline_tests_and_transitive_cli_consumers(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory).resolve()

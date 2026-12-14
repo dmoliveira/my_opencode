@@ -270,6 +270,34 @@ class FlowBenchmarkTests(unittest.TestCase):
         self.assertFalse(report["baseline"][0]["passed"])
         self.assertTrue(report["candidate"][0]["passed"])
 
+    def test_receipt_preserves_scope_and_grades_file_counts_from_real_checks(self):
+        reports = []
+
+        def simulate(task, project, home, model, prompt):
+            command, = prompt.splitlines()[1:-1]
+            output = flow.run(project, sys.executable, *shlex.split(command)[1:], CHECK_VERBOSE="0").decode()
+            reports.append(output)
+            state = {"status": "completed", "input": {"command": command}, "output": output}
+            if len(reports) == 3:
+                state["output"] = "check-changed: PASS"
+            # Nine selected files run ten individual tests.
+            answer = "PASS 4 3 2 10" if len(reports) == 1 else "PASS 4 3 2 9"
+            return {"task_id": task}, answer, [{"tool": "shell", "state": state}]
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["receipt"], "fixture", Path.cwd(), both_orders=True)
+        verbose, compact, other_compact, other_verbose = reports
+        self.assertEqual(verbose, other_verbose)
+        self.assertEqual(compact, other_compact)
+        self.assertEqual(verbose.splitlines()[0], compact.splitlines()[0])
+        self.assertIn("4 changed files since", compact)
+        self.assertEqual(verbose.count(" --check "), 3)
+        self.assertEqual(verbose.count("tests/test_"), 9)
+        self.assertIn("compile 2 files; unittest 9 files", compact)
+        self.assertLess(len(compact), len(verbose))
+        self.assertEqual([r["passed"] for r in report["baseline"]], [False, True])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [True, False])
+
     def test_gap_triage_distinguishes_peak_from_shrink_last_gap_and_total(self):
         snapshots = []
         visits = []

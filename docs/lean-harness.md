@@ -53,6 +53,8 @@ a [cache breakdown](#shrinking-requests-and-resumed-sessions).
 against the same [checkpoint counters](#one-snapshot-for-pressure-and-cache).
 `gap` checks whether the [largest individual gap](#locating-a-large-gap)
 can be distinguished from a larger shrink and a smaller, later gap.
+`receipt` runs [the same local validation](#concise-check-results) with
+and without the command trace.
 Runs alternate which side goes first;
 `--candidate-first` reverses that order.
 
@@ -745,6 +747,46 @@ In-process `checks({path})` time rose from 14.9 to 31.5 ms median and
 order, Python 3.12 on macOS). The larger cost can be test execution:
 `scripts/bounded_subprocess.py` selected 28 test files instead of four.
 All 405 tests in that plan passed in 47.5 seconds with `isolated_unittest.py`.
+
+### Concise check results
+
+`make check-changed` prints the scope, a short list of selected commands
+and a final status. It shows individual whitespace boundaries, plugin and
+documentation checks, compile and unittest **file** counts, and any full
+validation or self-test. A clean scope reports zero changed files and
+runs nothing. A failed run stops at the first error and prints the exact
+command before its diagnostics. Use `CHECK_VERBOSE=1` to see each command
+as it starts or `--plan` on the Python CLI to inspect the selection only.
+
+Replaying the changed paths from the last 32 first-parent merges through
+`b962e405` against one checkout produced 144 identical command argument
+lists. The verbose traces and plans were byte-identical to the previous
+checker. Simulating success reduced output from 16,188 to 4,904 bytes
+(69.7%). This measured selection and formatting, not 32 test runs.
+
+On two real unstaged Python edits, both modes ran a whitespace check,
+compiled one file and ran one unittest file with 14 tests. Output fell
+from 317 to 126 bytes. Four alternating pairs after warm-up took 1,526.3
+→ 1,499.5 ms median on macOS with Python 3.12.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case receipt --both-orders --model 'openai/gpt-6.3-astra#low' > receipt.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input receipt.json
+```
+
+The model runs the actual checker in a disposable Git repository.
+Committed, staged, unstaged and untracked changes cover four paths.
+All four OpenCode 2.5.1 runs correctly reported `PASS`, four paths, three
+whitespace checks, two files compiled and nine unittest files (ten tests).
+Each used one shell call and two model requests. Tool output fell from
+688 to 169 bytes per run, and total tokens fell from 6,266 to 5,934.
+
+Strict evaluation **flagged latency and uncached input**. Both pairs
+saved 164 prompt tokens. The baseline-first pair took 3.376 s longer with
+identical reads. The candidate-first pair was 0.603 s faster but read
+1,280 fewer cached tokens. Overall time rose from 10.660 to 13.433 s and
+uncached input from 3,618 to 4,570. The measured benefit was less command
+output in context.
 
 ### Full-suite timing
 
