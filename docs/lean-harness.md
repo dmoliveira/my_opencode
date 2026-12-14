@@ -22,8 +22,10 @@ Review compares a sequential staged preview with the new helper on two
 seeded boundary errors. Checks, outline and definition compare raw versus selected
 evidence. `report` compares [mixed diagnostics and a unittest-only summary](#isolating-unittest-reports)
 from one failed run. `compact-report` compares [two complete views](#keeping-middle-failures-visible)
-of seven subtest failures. `traceback` compares the full log with just
-the fourth failure replayed from it. `callers` compares two reference lists
+of seven subtest failures. `mixed-report` and `mixed-file` measure
+[filtering and delivery](#recovering-a-mixed-check) separately.
+`traceback` compares the full log with just the fourth failure replayed
+from it. `callers` compares two reference lists
 and a file outline with a batch of caller lookups. Substitute `--case together`
 for `--case callers` to use `--together` on the same question. These are two
 presentations of one task, not independent accuracy samples. Skills uses seven
@@ -603,6 +605,62 @@ total tokens from 6,554 to 5,802. Strict evaluation **flagged latency**:
 times exclude local rendering. Ten alternating pairs after warm-up took
 42.81 ms median for full replay and 38.87 ms for compact replay on
 macOS with Python 3.12.
+
+### Recovering a mixed check
+
+`--view checks` puts complete nested log references first, using up to
+half the preview budget. It does not open the paths it finds. For example,
+`make check-changed` may have its own `Partial failure; full log:` inside
+the shared runner's output. Read that inner log for the original report.
+Failure numbers belong to the file being viewed.
+
+When a report overflows, `checks` reserves room for independent errors,
+skips verbose progress lines that repeat actual failure titles and can
+abbreviate locations to `.../file:line`. Use `--failure N` for detail or
+follow a `--failure-start N` hint on the same log.
+
+In 180 generated mixed logs at 1,200 bytes, compared with `0f47e6f`:
+
+| Visible on the first page | Before | After |
+| --- | ---: | ---: |
+| Nested log path | 8 | 180 |
+| Both setup and cleanup errors | 19 | 180 |
+| Numbered failures (2,285 total) | 752 | 2,282 |
+
+One extra page recovered the other three failures. At 480 bytes, visible
+numbers increased from 400 to 1,164, but fewer exception details fit.
+At 256 bytes, 53 logs lost first-page numbers. Prefer 1,200 bytes or
+more for mixed failures.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case mixed-report --both-orders --model 'openai/gpt-6.3-astra#low' > mixed-report.json
+python3 tests/benchmark_lean_flow.py --case mixed-file --both-orders --model 'openai/gpt-6.3-astra#low' > mixed-file.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input mixed-report.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input mixed-file.json
+```
+
+Each case runs the real checker once in a disposable repository. Seven
+subtest failures follow noisy setup. Two synthetic errors surround the
+checker transcript. The benchmark verifies both complete previews before
+inference. All eight OpenCode 2.5.1 trials returned the exact log basename,
+two outside error codes, failure count, fourth profile and both set items.
+
+| Two orders per comparison | Requests | Total tokens | Uncached input | Elapsed |
+| --- | ---: | ---: | ---: | ---: |
+| `mixed-report`: read 2,216 vs 1,132 bytes | 4 → 4 | 6,794 → 6,030 | 4,398 → 4,786 | 11.456 → 12.651 s |
+| `mixed-file`: read vs attach the same 1,132 bytes | 4 → 2 | 6,026 → 3,256 | 3,632 → 3,204 | 13.607 → 6.436 s |
+
+Strict evaluation **flagged latency and uncached input** for `mixed-report`.
+Both follow-up prompts shrank by 382 tokens. One compact follow-up read
+zero cached tokens instead of 1,152, increasing uncached input by 770 in
+that pair. Rendering was timed separately: 37.67 vs 37.83 ms median over
+12 alternating pairs after warm-up on macOS with Python 3.12.
+
+`mixed-file` **passed** strict evaluation. Attaching the reviewed
+preview increased initial input by 698 tokens across both orders and
+eliminated two reads and their follow-ups (1,126 uncached tokens).
+Elapsed time fell 52.7%. These are separate matched comparisons with
+separate temporary paths; the timings exclude preparation and review.
 
 ### Search and CI replay
 

@@ -157,7 +157,10 @@ python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --failure 2 --max-by
 ```
 
 - `checks` includes setup, compiler and test diagnostics. Add `--since-log PATH`
-  to compare against a previous run.
+  to compare against a previous run. If the command printed a
+  [nested log path](lean-harness.md#recovering-a-mixed-check), the preview
+  puts it first. For a clipped inner report, set `log` to that file and
+  list its failures before using its numbers.
 - [`unittest`](lean-harness.md#isolating-unittest-reports) shows the Python
   reports alone. Use it when passing tests print expected errors. It keeps
   subtest labels and run totals. An `OK` here covers only that suite.
@@ -169,6 +172,9 @@ python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --failure 2 --max-by
 
 Replay reads the saved log without rerunning the command. Its exit status
 describes rendering only. The focused views require logs up to 4 MiB.
+For an explicitly requested OpenCode run about a short, reviewed preview,
+[attach that preview with `--file`](lean-harness.md#one-request-handoffs)
+to avoid a separate read.
 See the shared execution contract for JSON and Git views.
 
 For a crowded search, `matches` switches from samples to a numbered file
