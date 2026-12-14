@@ -13,6 +13,28 @@ import benchmark_lean_flow as flow
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def test_reports_require_ordered_answers_from_the_supplied_evidence(self):
+        visits = []
+
+        def simulate(task, project, home, model, prompt):
+            path = project / "evidence.txt"
+            visits.append(path.read_bytes())
+            answer = "east new old west add remove"
+            if len(visits) == 2:
+                answer = "east old new west add remove"
+            read = "suite.log" if len(visits) == 4 else str(path)
+            state = {"input": {"path": read}, "status": "completed"}
+            return {"task_id": task}, answer, [{"tool": "read", "state": state}]
+
+        data = b"full report", b"compact", "Which differences?", ("east new old", "west add remove")
+        with patch.object(flow, "inputs", return_value=data), patch.object(flow, "measure", simulate):
+            report = flow.compare(["compact-report"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual(visits, [data[0], data[1], data[1], data[0]])
+        self.assertEqual([r["passed"] for r in report["baseline"]], [True, False])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [False, True])
+        for arm, evidence in zip(("baseline", "candidate"), data[:2]):
+            self.assertEqual([r["evidence_bytes"] for r in report[arm]], [len(evidence)] * 2)
+
     def test_guide_sizes_keep_the_same_live_facts_and_grade_the_delivery(self):
         guides = {}
         selections = set()
