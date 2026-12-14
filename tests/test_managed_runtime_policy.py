@@ -33,6 +33,11 @@ class ManagedRuntimePolicyTest(unittest.TestCase):
         self.assertEqual(set(profile["commands"]), {"review", "handoff", "check", "pickup"})
         self.assertTrue(all("!`" not in c["template"] for c in profile["commands"].values()))
         self.assertEqual([k for k, v in profile["commands"].items() if v["subagent"]], ["review"])
+        reader = profile["agents"]["handoff-reader"]
+        self.assertEqual(reader["mode"], "primary")
+        self.assertTrue(reader["hidden"])
+        self.assertNotEqual(profile["default_agent"], "handoff-reader")
+        self.assertEqual(reader["permissions"], [{"action": "*", "resource": "*", "effect": "deny"}])
         self.assertTrue(profile["agents"]["reviewer"]["hidden"])
         for rule in profile["agents"]["reviewer"]["permissions"]:
             if rule["effect"] == "allow":

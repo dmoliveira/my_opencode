@@ -31,11 +31,12 @@ REPORTS = ("report", "compact-report", "mixed-report", "actions", "actions-repor
 TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
+READERS = {"reader": "handoff", "reader-pr": "pr-file"}
 GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
 SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", *REPORTS, "traceback", "outline", "definition", "sections", "related", "resolve",
          "callers", "together", "cache", "reuse", "turn-cache", *TRIAGE, "shrink", "ci", "matches",
-         "symbols", *FOCUS, "receipt", *FRESH, *INLINE, *GUIDES, "skills", "parallel")
+         "symbols", *FOCUS, "receipt", *FRESH, *INLINE, *READERS, *GUIDES, "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
                  *REPORTS, *FRESH, *INLINE}
 SOURCE = {
@@ -542,6 +543,8 @@ def section_inputs(root: Path, *, jobs: int | None = None) -> tuple[bytes, bytes
 
 
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    if case in READERS:
+        return inputs(READERS[case], root, shared)
     if case == "handoff":
         record = (
             "task: demo/task_123\n"
@@ -672,9 +675,48 @@ def skill_fixtures(project: Path) -> list[str]:
     return names
 
 
+def reader_profile() -> dict:
+    """Use the lean workflow settings without importing provider or MCP configuration."""
+    profile = render()
+    settings = {k: profile[k] for k in ("permissions", "commands", "instructions", "tool_output", "default_agent")}
+    settings["agents"] = {name: profile["agents"][name] for name in ("reviewer", "handoff-reader")}
+    return settings
+
+
+def reader_pair(case: str, model: str, root: Path, record: bytes, question: str, answer: str, order: list[str]) -> dict:
+    """Keep delivery, profile and paths fixed; change only the selected primary agent."""
+    project = root / "record"
+    project.mkdir()
+    evidence = project / "evidence.txt"
+    evidence.write_bytes(record)
+    settings = json.dumps(reader_profile())
+    instructions = (ROOT / "instructions/shell_strategy.md").read_bytes()
+    prompt = "Use the supplied data only. No tools. " + question + " Be brief."
+    directory = root / "home"
+    result = {}
+    for arm in order:
+        agent = "build" if arm == "baseline" else "handoff-reader"
+        config = directory / ".config/opencode"
+        config.mkdir(parents=True)
+        (config / "opencode.json").write_text(settings)
+        (config / "lean-shell.md").write_bytes(instructions)
+        row, text, calls = measure(case, project, directory, model, prompt, evidence_via="file", agent=agent)
+        shutil.rmtree(directory)
+        if evidence.is_symlink() or evidence.read_bytes() != record or list(project.iterdir()) != [evidence]:
+            raise RuntimeError("reader modified its fixture; no comparison")
+        correct = text.split() == answer.split() and not calls and row["turns"] == 1
+        row.update(passed=correct, agent=agent, evidence_via="file", evidence_bytes=len(record))
+        result[arm] = row
+    return result
+
+
 def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str, tuple[str, ...]],
             order: list[str]) -> dict:
     old, new, question, required = evidence
+    if case in READERS:
+        if old != new or len(required) != 1:
+            raise ValueError("reader comparison requires one identical record and answer")
+        return reader_pair(case, model, root, new, question, required[0], order)
     project = root / "observation"
     project.mkdir()
     actions = ["read"]

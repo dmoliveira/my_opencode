@@ -241,6 +241,28 @@ class FlowBenchmarkTests(unittest.TestCase):
             self.assertEqual(row["evidence_bytes"], len(selection))
             self.assertAlmostEqual(row["elapsed_seconds"], 1 + row["preparation_seconds"])
 
+    def test_reader_comparison_changes_only_the_selected_agent_and_rejects_extra_work(self):
+        visits = []
+        agents = []
+
+        def simulate(task, project, home, model, prompt, *, evidence_via, agent):
+            config = home / ".config/opencode"
+            settings = (config / "opencode.json").read_bytes()
+            self.assertTrue({"providers", "mcp", "plugins"}.isdisjoint(json.loads(settings)))
+            self.assertEqual(evidence_via, "file")
+            visits.append((project, home, prompt, (project / "evidence.txt").read_bytes(),
+                           settings, (config / "lean-shell.md").read_bytes()))
+            agents.append(agent)
+            answer = "demo/task_123 302d4ec src/parse.py 17 fixtures/blank.txt"
+            return {"task_id": task, "turns": 2 if len(visits) == 2 else 1}, answer, [{}] if len(visits) == 3 else []
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["reader"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual(agents, ["build", "handoff-reader", "handoff-reader", "build"])
+        self.assertEqual(len(set(visits)), 1)
+        self.assertEqual([r["passed"] for r in report["baseline"]], [True, True])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [False, False])
+
     def test_inline_pairs_have_the_same_evidence_and_permissions_and_reject_redundant_reads(self):
         visits = []
 

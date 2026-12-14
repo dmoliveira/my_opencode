@@ -363,19 +363,23 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
     expected = render()
     default_agent = expected["default_agent"]
     commands, agents, instructions = {}, set(), set()
-    reviewer = None
+    managed = {}
+    workflow_agents = ("reviewer", "handoff-reader")
     for layer in config:
         info = layer.get("info", {})
         default_agent = info.get("default_agent", default_agent)
         commands.update(info.get("commands", {}))
         overrides = info.get("agents", {})
         agents.update(overrides)
-        if "reviewer" in overrides:
+        for name in workflow_agents:
+            if name not in overrides:
+                continue
             # V2 layers can override just one field and append permission rules.
-            current = overrides["reviewer"]
-            if reviewer is not None and "permissions" in current:
-                current = {**current, "permissions": [*reviewer.get("permissions", []), *current["permissions"]]}
-            reviewer = {**(reviewer or {}), **current}
+            previous = managed.get(name, {})
+            current = overrides[name]
+            if "permissions" in current:
+                current = {**current, "permissions": [*previous.get("permissions", []), *current["permissions"]]}
+            managed[name] = {**previous, **current}
         for ref in info.get("instructions", []):
             if not Path(ref).is_absolute() or any(c in ref for c in "*?["):
                 continue
@@ -387,8 +391,9 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
     for name, command in expected["commands"].items():
         if changed := profile_difference(commands.get(name), command):
             warnings.append(f"/{name}: {changed}")
-    if changed := profile_difference(reviewer, expected["agents"]["reviewer"]):
-        warnings.append(f"reviewer: {changed}")
+    for name in workflow_agents:
+        if changed := profile_difference(managed.get(name), expected["agents"][name]):
+            warnings.append(f"{name}: {changed}")
     helper = Path.home() / ".local/bin/opencode-review"
     expected_helper = ROOT / "scripts/lean_review.py"
     if helper.is_symlink():

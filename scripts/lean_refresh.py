@@ -100,6 +100,15 @@ def plan(base: dict[Path, bytes], local: dict[Path, bytes],
     for name in ("review", "handoff", "pickup", "check"):
         fields("/" + name, old["commands"][name], current["commands"].get(name), new["commands"][name])
     fields("reviewer", old["agents"]["reviewer"], current["agents"].get("reviewer"), new["agents"]["reviewer"])
+    # A reader introduced after the installed revision may collide with a personal agent.
+    name = "handoff-reader"
+    if name in old["agents"]:
+        fields(name, old["agents"][name], current["agents"].get(name), new["agents"][name])
+    elif name not in current["agents"]:
+        current["agents"][name] = new["agents"][name]
+        updates.append(name)
+    elif current["agents"][name] != new["agents"][name]:
+        conflicts.append(name)
 
     # V2 uses the last matching rule. Only insert new skill denies into an
     # intact managed prefix. Preserve the order and priority of local exceptions.

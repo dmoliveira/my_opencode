@@ -33,6 +33,7 @@ class RefreshTest(unittest.TestCase):
         old = json.loads(json.dumps(self.desired))
         old["commands"]["check"]["template"] = "old check"
         old["agents"]["reviewer"]["system"] = "old reviewer"
+        del old["agents"]["handoff-reader"]
         old["permissions"] = [r for r in old["permissions"] if r["resource"] != "google-agents-cli-*"]
         for target, data in ((PROFILE, json.dumps(old)), (SHELL, "guidance"), (HELPER, "old helper")):
             for path in (self.home / target, self.repo / refresh.SOURCES[target]):
@@ -72,7 +73,7 @@ class RefreshTest(unittest.TestCase):
         self.profile.write_text(json.dumps(self.local))
         (self.home / SHELL).write_text("PRIVATE guidance")
         original = {path: (self.home / path).read_bytes() for path in refresh.SOURCES}
-        self.assertIn("/check, reviewer, permissions, review helper", self.run_cli())
+        self.assertIn("/check, reviewer, handoff-reader, permissions, review helper", self.run_cli())
         self.assertFalse(list(self.root.glob("opencode-lean-stage-*")))
         self.run_cli("--stage")
         staged, = self.root.glob("opencode-lean-stage-*")
@@ -93,8 +94,16 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(candidate["commands"]["check"]["template"], self.desired["commands"]["check"]["template"])
         self.assertEqual(candidate["agents"]["reviewer"]["steps"], 3)
         self.assertEqual(candidate["agents"]["reviewer"]["system"], self.desired["agents"]["reviewer"]["system"])
+        self.assertEqual(candidate["agents"]["handoff-reader"], self.desired["agents"]["handoff-reader"])
         with patch.dict(os.environ, HOME=str(staged)):
             self.assertIn("Workflow updates: none", self.run_cli())
+
+    def test_existing_personal_reader_blocks_automatic_addition(self):
+        self.local["agents"]["handoff-reader"] = {"system": "PRIVATE"}
+        self.profile.write_text(json.dumps(self.local))
+        self.assertIn("Manual merge required: handoff-reader", self.run_cli("--stage", status=1))
+        self.assertFalse(list(self.root.glob("opencode-lean-stage-*")))
+        self.assertEqual(json.loads(self.profile.read_text()), self.local)
 
     def test_overlapping_edits_block_the_entire_stage(self):
         self.local["commands"]["check"]["template"] = "PRIVATE"

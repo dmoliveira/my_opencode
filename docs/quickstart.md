@@ -92,8 +92,10 @@ The profile uses the built-in agents, one short instruction file and a
 - `/handoff` summarizes the conversation without tools. `/handoff task_123`
   adds one [bounded pickup](codememory-workflow.md) using the configured
   scope. `/handoff oc dmoliveira/my_opencode task_123` overrides that scope.
-  For a question answered by the record, include the short handoff with
-  the question or [attach a reviewed text file](lean-harness.md#one-request-handoffs).
+  Answer questions from the record when possible. For an explicitly
+  requested run, [attach a reviewed text file](lean-harness.md#tool-free-handoff-reader)
+  with `opencode run --standalone --archived --agent handoff-reader --title Handoff --file handoff.txt "What remains?"`.
+  The reader has no tools and cannot verify live state.
   For a long guide, [select complete sections](#complete-blocks-for-a-handoff) first.
   Verify live Git state before editing.
 - `/pickup` shows the current worktree binding, just like `/pickup current`.
@@ -346,8 +348,9 @@ and both helper files. For redirected config, JSONC overlays or a different
 link layout, use the manual merge instructions above.
 
 The comparison reads the original workflow, installed files and this
-checkout. It updates changed command and reviewer fields, unmodified
-helper files and new skill denies in an intact permission prefix. Local
+checkout. It updates changed command, reviewer and `handoff-reader` fields,
+unmodified helper files and new skill denies in an intact permission prefix.
+An existing personal agent with the same name blocks adding the reader. Local
 exceptions stay last; provider settings, MCP choices, models and personal
 commands carry over. Overlapping edits block staging and name the components
 to merge. Exit codes: `0` ready, `1` conflicts, `2` unavailable.
