@@ -55,8 +55,9 @@ def report_gaps(shared: Path) -> list[str]:
     for name, options in (
         ("evaluate_efficiency.py", ("--input", "--zero-cost-unknown", "--compact", "--brief", "--strict-tasks")),
         ("slash_command_audit.py", ("--profile", "--json")),
-        ("agent_bash.py", ("--view ci", "--view actions", "--view matches", "--view checks", "--view unittest", "--from-log",
-                           "--since-log", "--failure", "--failure-start", "--match-file", "--match-start")),
+        ("agent_bash.py", ("--view ci", "--view actions", "--view pr", "--view matches", "--view checks",
+                           "--view unittest", "--from-log", "--since-log", "--failure", "--failure-start",
+                           "--match-file", "--match-start")),
         ("check_lanes.py", ("--lane", "--verify")),
     ):
         declared = declared_options(shared / "scripts" / name)
