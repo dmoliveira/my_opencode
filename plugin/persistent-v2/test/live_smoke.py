@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN.parents[1] / "scripts"))
-from gateway_v2_dependency_contract_probe import child_env, preflight
+from gateway_v2_dependency_contract_probe import child_env, native_input, preflight, schema_summary
 from gateway_v2_dependency_profile_probe import PrivateRuntime, ProfileProvider, ProfileState
 
 
@@ -84,6 +84,33 @@ class WorktreeModel(Model):
         else:
             reply = "Need a decision.\n[persistent:blocked]"
         return {"role": "assistant", "content": reply}, "stop"
+
+
+class PermissionModel(Model):
+    """Use the real shell and a fixed witness under the disposable home."""
+
+    phase = ""
+    exposed = set()
+
+    def answer(self, payload):
+        self.requests += 1
+        phase = self.phase
+        if not phase:
+            raise ValueError("Permission control invoked the model")
+        tools = {t["function"]["name"]: t["function"] for t in payload.get("tools", [])}
+        if phase == "inspect":
+            self.exposed = set(tools)
+        elif not any(m.get("tool_call_id") == "probe_" + phase for m in payload["messages"]):
+            schema = schema_summary(tools["shell"]["parameters"])
+            directory = self.root / ("tmp" if phase in ("external", "outside") else "project")
+            args = native_input(schema, f"printf {phase} > {phase}.txt", directory)
+            if phase == "late":
+                self.model.hold(self.deadline, self.stopped)
+            return {"role": "assistant", "tool_calls": [{
+                "index": 0, "id": "probe_" + phase, "type": "function",
+                "function": {"name": "shell", "arguments": json.dumps(args)},
+            }]}, "tool_calls"
+        return {"role": "assistant", "content": f"Checked {phase}."}, "stop"
 
 
 def make_worktree(root):
@@ -167,9 +194,9 @@ def terminal(runtime, session):
             time.sleep(0.1)
         raise RuntimeError(f"TUI did not {'show' if present else 'hide'} {needle}")
 
-    def slash(arguments=""):
-        tmux("send-keys", "-l", "/persistent")
-        screen("Persistent goal ·")
+    def slash(arguments="", *, name="persistent"):
+        tmux("send-keys", "-l", "/" + name)
+        screen("Session permissions · default" if name == "permissions" else "Persistent goal ·")
         tmux("send-keys", "Enter")
         if arguments:
             tmux("send-keys", "-l", " " + arguments)
@@ -225,6 +252,86 @@ def clock_status(runtime, session, folder="project"):
     return runtime.request("POST", rpc, {"input": {"sessionID": session}})["output"]
 
 
+def check_permissions(runtime, state, session, other):
+    route = f"/api/session/{session}"
+
+    def prompt(phase):
+        state.phase = phase
+        runtime.mutate("POST", route + "/prompt", {"text": "Exercise " + phase})
+
+    with terminal(runtime, session) as (screen, tmux, slash):
+        slash(name="permissions")
+        menu = screen("Permissions · this session")
+        if not all(option in menu for option in ("Default", "Read-only", "Auto", "Full access")):
+            raise RuntimeError("Missing permission option")
+        tmux("send-keys", "Down", "Enter")
+        screen("Permissions · Read-only · /permissions")
+        prompt("inspect")
+        screen("Checked inspect.")
+        if not {"read", "glob", "grep"} <= state.exposed or {"shell", "edit", "write", "execute", "subagent"} & state.exposed:
+            raise RuntimeError("Read-only tool set is incorrect")
+
+        slash("auto", name="permissions")
+        screen("Permissions · Auto · /permissions")
+        prompt("routine")
+        screen("Checked routine.")
+        if (runtime.root / "project/routine.txt").read_text() != "routine":
+            raise RuntimeError("Auto did not approve the shell request")
+
+        state.phase = "external"
+        tmux("send-keys", "-l", "Exercise external")
+        tmux("send-keys", "Enter")
+        screen("Allow once")
+        tmux("send-keys", "Enter")
+        screen("Checked external.")
+        if (runtime.root / "tmp/external.txt").read_text() != "external":
+            raise RuntimeError("Auto did not preserve an external-directory prompt")
+
+        tmux("send-keys", "C-p")
+        tmux("send-keys", "-l", "Change session permissions")
+        screen("Change session permissions")
+        tmux("send-keys", "Enter")
+        screen("Permissions · this session")
+        tmux("send-keys", "-l", "Full access")
+        tmux("send-keys", "Enter")
+        screen("Permissions · Full access · /permissions")
+        if clock_status(runtime, other) != {"state": "off"}:
+            raise RuntimeError("Permission grant reached another session")
+        prompt("outside")
+        screen("Checked outside.")
+        if (runtime.root / "tmp/outside.txt").read_text() != "outside":
+            raise RuntimeError("Full access did not approve the external directory")
+        for denied in ("denied", "policy"):
+            prompt(denied)
+            screen(f"Checked {denied}.")
+            if (runtime.root / f"project/{denied}.txt").exists():
+                raise RuntimeError("Full access overrode a configured denial")
+
+        # The model has already seen a shell tool. Downgrade access before
+        # its response arrives and ensure the pending call is also blocked.
+        prompt("late")
+        try:
+            if not state.model.arrived.wait(4):
+                raise RuntimeError("The held model request did not start")
+            runtime.mutate("POST", route + "/command", {"name": "permissions", "text": "read-only"})
+            screen("Permissions · Read-only · /permissions")
+        finally:
+            state.model.release()
+        screen("Checked late.")
+        if (runtime.root / "project/late.txt").exists():
+            raise RuntimeError("Late tool bypassed Read-only")
+
+        slash("default", name="permissions")
+        screen("Session permissions · Default")
+        screen("Permissions · Read-only · /permissions", present=False)
+        prompt("restored")
+        screen("Allow once")
+        tmux("send-keys", "Enter")
+        screen("Checked restored.")
+        if (runtime.root / "project/restored.txt").read_text() != "restored" or state.failure or state.requests != 15:
+            raise RuntimeError("Default did not restore the original approval prompt")
+
+
 def exercise(runtime, state, tui):
     runtime.start()
     runtime.ready()
@@ -247,7 +354,11 @@ def exercise(runtime, state, tui):
     def settle(target=session):
         runtime.mutate("POST", f"/api/experimental/session/{target}/wait")
 
+    if isinstance(state, PermissionModel):
+        return check_permissions(runtime, state, session, create("Independent session"))
+
     if isinstance(state, WorktreeModel):
+        runtime.mutate("POST", route + "/command", {"name": "permissions", "text": "auto"})
         command("continuous 12h improve the fixture", wait=False)
         try:
             if not state.model.arrived.wait(5):
@@ -267,6 +378,7 @@ def exercise(runtime, state, tui):
             "action": {"type": "prompt", "prompt": "Native check", "to": {"session": session}},
         })["data"]
         with terminal(runtime, session) as (screen, _, slash):
+            screen("Permissions · Auto · /permissions")
             screen("Continuous · 12h · resting")
             screen("Iteration 2 · 1 milestone")
             moved = clock_status(runtime, session, "other")
@@ -301,6 +413,7 @@ def exercise(runtime, state, tui):
         if clock_status(runtime, session)["state"] != "off" or state.requests:
             raise RuntimeError("Stop left a pending goal or invoked the model")
 
+        runtime.mutate("POST", route + "/command", {"name": "permissions", "text": "read-only"})
         command("24h watch the fixture")
         before = clock_status(runtime, session)
         runtime.mutate("POST", route + "/prompt", {"text": "Change the interval to 30 minutes."})
@@ -418,13 +531,14 @@ def check_restart(runtime, state, session, deadline):
         return clock_status(runtime, session)
 
     def paused(status):
-        return status["state"] == "paused" and status["preset"] == "24h" and status["deadline"] == deadline
+        return (status["state"] == "paused" and status["preset"] == "24h"
+                and status["deadline"] == deadline and status.get("access") == "read-only")
 
     if not paused(command("status")) or state.requests != 2:
         raise RuntimeError("Server restart changed the deadline or resumed work automatically")
     if not paused(command("resume")) or state.requests != 3:
         raise RuntimeError("An incomplete response did not pause the goal")
-    if command("resume") != {"state": "off"} or state.requests != 4 or state.failure:
+    if command("resume") != {"state": "off", "access": "read-only"} or state.requests != 4 or state.failure:
         raise RuntimeError("Resumed goal did not finish cleanly")
     messages = runtime.request("GET", route + "/message?order=asc&limit=30")["data"]
     if [m["text"] for m in messages if m["type"] == "user"] != [
@@ -441,6 +555,7 @@ def main():
     group.add_argument("--parallel", action="store_true")
     group.add_argument("--recovery", action="store_true")
     group.add_argument("--worktree", action="store_true", help="move a live Continuous session (requires tmux)")
+    group.add_argument("--permissions", action="store_true", help="exercise session permissions (requires tmux)")
     args = parser.parse_args()
     if args.tui and (args.accelerated or args.recovery):
         parser.error("--tui supports the basic and --parallel cases")
@@ -460,6 +575,8 @@ def main():
         model = ParallelModel if args.parallel else RecoveryModel if args.recovery else Model
         if args.worktree:
             model = WorktreeModel
+        if args.permissions:
+            model = PermissionModel
         if args.accelerated:
             model = TimerModel
             (package / "src/clock.ts").write_text(FAST_CLOCK)
@@ -489,7 +606,15 @@ def main():
             if args.worktree:
                 config["automations"] = True
                 config["providers"]["probe"]["models"]["mock"]["capabilities"]["tools"] = True
-                config["permissions"] = [{"action": "shell", "resource": "*", "effect": "allow"}]
+                config["permissions"] = [{"action": "shell", "resource": "*", "effect": "ask"}]
+            if args.permissions:
+                config["providers"]["probe"]["models"]["mock"]["capabilities"]["tools"] = True
+                config["permissions"] = [
+                    {"action": "shell", "resource": "*", "effect": "ask"},
+                    {"action": "external_directory", "resource": "*", "effect": "ask"},
+                    {"action": "shell", "resource": "printf denied*", "effect": "deny"},
+                ]
+                config["policies"] = [{"action": "tool.use", "resource": "shell:printf policy*", "effect": "deny"}]
             (root / "project/opencode.json").write_text(json.dumps(config))
             if args.worktree:
                 make_worktree(root)
@@ -516,6 +641,8 @@ def main():
         print("PASS: cancelled admission, steering, process restart and explicit recovery (4 local model requests)")
     elif model is WorktreeModel:
         print("PASS: Continuous milestone, active worktree handoff, rest, wake and blocker (4 local model requests)")
+    elif model is PermissionModel:
+        print("PASS: four permission modes, isolation, denials, late tool call and restored prompt (15 local model requests)")
     else:
         print("PASS: continue, finish, rest, pause and resume in one session (4 local model requests)")
 

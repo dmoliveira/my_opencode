@@ -429,6 +429,10 @@ once the task is verified, or **Monitor** to rest between checks. Pick a
 4h, 12h, 24h, 48h or 7d limit. Use `/persistent list` to switch sessions
 and `/persistent wake` to check a resting goal early.
 
+The same plugin adds [session permissions](persistent-mode.md#session-permissions).
+Type `/permissions` to choose **Default**, **Read-only**, **Auto** or **Full access**
+for just this session. You can use it before starting a goal or on its own.
+
 For long sessions, OpenCode normally prepares a summary in the background.
 This avoids a pause but retains work done while the summary was pending.
 If reducing repeated input takes priority over latency, V2 supports

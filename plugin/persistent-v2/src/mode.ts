@@ -1,3 +1,5 @@
+import type { Access } from "./permissions.ts"
+
 export const hours = { "4h": 4, "12h": 12, "24h": 24, "48h": 48, "7d": 168 } as const
 export type Preset = keyof typeof hours
 export const modes = {
@@ -28,7 +30,7 @@ type Timing = Plan & Progress & {
   wake?: number
   activity?: string
 }
-export type Status = { state: "off" } | Timing
+export type Status = ({ state: "off" } | Timing) & { access?: Access }
 export type Goal = { sessionID: string } & Timing
 
 export function plan(text: string): Plan | undefined {

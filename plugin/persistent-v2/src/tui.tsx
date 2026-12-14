@@ -3,6 +3,7 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { countdown, hours, modes, progressLine, statusLine, type Goal, type Mode, type Status } from "./mode.ts"
+import { accessModes, isAccess, type Access } from "./permissions.ts"
 import { Persistent } from "./rpc.ts"
 
 // Let the terminal's time zone (including DST on the target date) win even
@@ -61,7 +62,7 @@ function Indicator(props: { ctx: Plugin.Context; sessionID: string }) {
     if (value.state === "off") return
     const tick = () => {
       const current = Date.now()
-      if (current >= value.deadline) setStatus({ state: "off" })
+      if (current >= value.deadline) setStatus({ state: "off", access: value.access })
       else setNow(current)
     }
     const timer = setInterval(tick, 10_000)
@@ -75,12 +76,40 @@ function Indicator(props: { ctx: Plugin.Context; sessionID: string }) {
     return line && current.state !== "off" ? `${line} · ends ${localTime.format(current.deadline)}` : ""
   })
   const color = () => status().state === "paused" ? props.ctx.theme.text.feedback.warning.base : props.ctx.theme.text.muted
+  const access = createMemo(() => status().access)
   return (
-    <Show when={label()}>
-      <text fg={color()}><b>∞ </b>{label()}</text>
-      <text fg={color()}>{progressLine(status(), now())}</text>
-    </Show>
+    <>
+      <Show when={access()}>{mode =>
+        <text fg={props.ctx.theme.text.muted}>Permissions · <b>{accessModes[mode()].title}</b> · /permissions</text>
+      }</Show>
+      <Show when={label()}>
+        <text fg={color()}><b>∞ </b>{label()}</text>
+        <text fg={color()}>{progressLine(status(), now())}</text>
+      </Show>
+    </>
   )
+}
+
+async function showPermissions(ctx: Plugin.Context, sessionID: string, directory: string, mode: Access) {
+  const selected = await ctx.ui.dialog.select<Access>({
+    title: "Permissions · this session",
+    current: mode,
+    options: (Object.keys(accessModes) as Access[]).map(value => ({ value, ...accessModes[value] })),
+  })
+  if (!selected || selected === mode) return
+  const here = () => {
+    const route = ctx.ui.router.current()
+    return route.type === "session" && route.sessionID === sessionID &&
+      ctx.data.session.get(sessionID)?.location.directory === directory
+  }
+  if (!here()) return
+  const status = await ctx.client.rpc(Persistent).status({ sessionID }, { location: { directory } }) as Status
+  if (!here()) return
+  if ((status.access ?? "default") !== mode) {
+    ctx.ui.toast.show({ sessionID, message: "Permissions changed. Reopen /permissions." })
+    return
+  }
+  await ctx.client.session.command({ sessionID, name: "permissions", text: selected })
 }
 
 async function showGoals(ctx: Plugin.Context) {
@@ -135,6 +164,15 @@ export default Plugin.define({
       commands: [{
         id: "my-opencode-persistent.list", title: "Show persistent goals", group: "Persistent mode",
         palette: true, bind: false, run: () => showGoals(ctx),
+      }, {
+        id: "my-opencode-persistent.permissions", title: "Change session permissions", group: "Session",
+        palette: true, bind: false,
+        enabled: () => ctx.ui.router.current().type === "session",
+        run: async () => {
+          const route = ctx.ui.router.current()
+          if (route.type !== "session") return
+          await ctx.client.session.command({ sessionID: route.sessionID, name: "permissions", text: "" })
+        },
       }],
     }))
     const remove = ctx.ui.slot({
@@ -146,6 +184,18 @@ export default Plugin.define({
       return route.type === "session" && route.sessionID === id
     }
     const api = ctx.client.rpc(Persistent)
+    const unsubscribePermissions = api.events.on("permissions", ({ data, location }) => {
+      const { sessionID, mode, open } = data
+      if (typeof sessionID !== "string" || !current(sessionID) || !isAccess(mode)) return
+      if (!open) {
+        const { title, description } = accessModes[mode]
+        ctx.ui.toast.show({ sessionID, title: `Session permissions · ${title}`, message: description })
+        return
+      }
+      void showPermissions(ctx, sessionID, location.directory, mode).catch(() => {
+        if (current(sessionID)) ctx.ui.toast.show({ sessionID, variant: "error", message: "Check /permissions status." })
+      })
+    })
     async function manage(sessionID: string, message: string, menu: string, directory: string,
                           deadline: unknown, wake: unknown) {
       if (menu === "list") return showGoals(ctx)
@@ -206,6 +256,7 @@ export default Plugin.define({
       })
     })
     return () => {
+      unsubscribePermissions()
       unsubscribe()
       remove()
     }

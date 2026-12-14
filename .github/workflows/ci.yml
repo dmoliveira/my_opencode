@@ -138,7 +138,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Check persistent mode and the terminal duration picker
+      - name: Check persistent goals and session permissions in the terminal
         run: |
           npm ci --prefix plugin/persistent-v2 --ignore-scripts --no-audit --no-fund
           npm --prefix plugin/persistent-v2 run typecheck
@@ -149,6 +149,7 @@ jobs:
           npm --prefix plugin/persistent-v2 run test:live -- --tui
           npm --prefix plugin/persistent-v2 run test:live -- --parallel --tui
           npm --prefix plugin/persistent-v2 run test:live -- --worktree
+          npm --prefix plugin/persistent-v2 run test:live -- --permissions
           npm --prefix plugin/persistent-v2 run test:live -- --recovery
           npm --prefix plugin/persistent-v2 run test:live -- --accelerated
 

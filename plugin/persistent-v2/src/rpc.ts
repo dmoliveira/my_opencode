@@ -7,6 +7,8 @@ const session = {
   additionalProperties: false,
 } as const
 
+const access = { type: "string", enum: ["default", "read-only", "auto", "full"] } as const
+
 const timing = {
   mode: { type: "string", enum: ["goal", "continuous", "monitor"] },
   interval: { type: "number" },
@@ -19,7 +21,7 @@ const timing = {
   activity: { type: "string" },
 } as const
 
-// Only timing and progress metadata cross the display API. Commands own all actions.
+// Commands own all actions. The display API exposes no prompts or permission rules.
 export const Persistent = Rpc.define({
   id: "my-opencode-persistent",
   methods: {
@@ -29,6 +31,7 @@ export const Persistent = Rpc.define({
         type: "object",
         properties: {
           state: { type: "string", enum: ["off", "active", "paused", "resting"] },
+          access,
           ...timing,
         },
         required: ["state"],
@@ -54,6 +57,14 @@ export const Persistent = Rpc.define({
   },
   events: {
     changed: { schema: session },
+    permissions: {
+      schema: {
+        type: "object",
+        properties: { ...session.properties, mode: access, open: { type: "boolean" } },
+        required: ["sessionID", "mode", "open"],
+        additionalProperties: false,
+      },
+    },
     notice: {
       schema: {
         type: "object",

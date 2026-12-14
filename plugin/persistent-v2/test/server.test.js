@@ -15,6 +15,7 @@ async function fixture(storage = new Map(), now = start, directory = "/work", pr
   const events = new EventEmitter()
   const hooks = {}
   const notices = []
+  const permissions = []
   const calls = []
   const automation = { list: async () => [] }
   const items = new Map()
@@ -22,7 +23,7 @@ async function fixture(storage = new Map(), now = start, directory = "/work", pr
   const commands = new Map()
   let rpc
   const session = {
-    hook: async (name, hook) => { hooks[name] = hook },
+    hook: async (name, hook) => { (hooks[name] ??= []).push(hook) },
     get: async () => info,
     prompt: async input => calls.push(["prompt", input]),
     synthetic: async input => calls.push(["synthetic", input]),
@@ -43,9 +44,14 @@ async function fixture(storage = new Map(), now = start, directory = "/work", pr
   const unload = await setup({
     location: { ...info.location, project: { id: projectID ?? "global" } },
     experimental: { automation },
+    permission: { hook: session.hook },
+    tool: { hook: session.hook },
     rpc: { register: async (_, handlers) => {
       rpc = handlers
-      return { events: { emit: async (name, data) => { if (name === "notice") notices.push(data) } } }
+      return { events: { emit: async (name, data) => {
+        if (name === "notice") notices.push(data)
+        if (name === "permissions") permissions.push(data)
+      } } }
     } },
     session,
     storage: store,
@@ -66,20 +72,33 @@ async function fixture(storage = new Map(), now = start, directory = "/work", pr
     },
   })
   return {
-    unload, storage, store, timers, notices, calls, info, session, automation,
+    unload, storage, store, timers, notices, calls, info, session, automation, permissions,
+    access: (text = "", sessionID = "a") =>
+      commands.get("permissions")({ sessionID, prompt: { text }, delivery: "steer" }),
+    async evaluate(action, resource = "*", effect = "ask", sessionID = "a") {
+      const event = { sessionID, action, resources: [resource], effect }
+      for (const hook of hooks.evaluate) await hook(event)
+      return event.effect
+    },
+    beforeTool: (tool, sessionID = "a") => hooks["execute.before"][0]({ sessionID, tool }),
+    async tools(names, sessionID = "a") {
+      const tools = Object.fromEntries(names.map(name => [name, {}]))
+      for (const hook of hooks.context) await hook({ sessionID, system: [], tools })
+      return Object.keys(tools)
+    },
     status: (sessionID = "a") => rpc.status({ sessionID }),
     list: () => rpc.list({}, { signal: new AbortController().signal }),
     command: (text, sessionID = "a") =>
       commands.get("persistent")({ sessionID, prompt: { text }, delivery: "steer" }),
     context(sessionID = "a", name = "context") {
       const system = []
-      hooks[name]({ sessionID, system })
+      for (const hook of hooks[name]) hook({ sessionID, system, tools: {} })
       return system
     },
     reply(text, sessionID = "a", background = [], finish = "stop", id = `msg_${++replies}`) {
       const content = [text].flat().map(part => typeof part === "string" ? { type: "text", text: part } : part)
       items.set(sessionID, { id, type: "assistant", finish, content })
-      return hooks["experimental.idle"]({ sessionID, background })
+      return hooks["experimental.idle"][0]({ sessionID, background })
     },
     async event(type, data = {}) {
       events.emit("event", { type, location: info.location, data: { sessionID: "a", ...data } })
@@ -96,6 +115,90 @@ async function fixture(storage = new Map(), now = start, directory = "/work", pr
     },
   }
 }
+
+test("the permissions picker and status are session scoped and don't call the model", async () => {
+  const f = await fixture()
+  await f.access()
+  expect(f.permissions.at(-1)).toEqual({ sessionID: "a", mode: "default", open: true })
+  await f.access("auto")
+  await f.access("full extra")
+  await f.access("constructor")
+  await f.access("status")
+  expect(f.permissions.at(-1)).toEqual({ sessionID: "a", mode: "auto", open: false })
+  expect(await f.evaluate("shell")).toBe("allow")
+  expect(await f.evaluate("edit")).toBe("allow")
+  expect(await f.evaluate("read", ".env.local")).toBe("ask")
+  expect(await f.evaluate("external_directory")).toBe("ask")
+  expect(await f.evaluate("custom_tool")).toBe("ask")
+  expect(await f.evaluate("shell", "*", "ask", "b")).toBe("ask")
+  expect(await f.status("b")).toEqual({ state: "off" })
+  expect(await f.list()).toEqual([])
+  expect(f.calls).toHaveLength(0)
+  await f.unload()
+})
+
+test("Full access keeps denies, survives reload and restores existing rules on Default", async () => {
+  const f = await fixture()
+  f.info.permissions = [{ action: "shell", resource: "custom", effect: "deny" }]
+  await f.access("full")
+  expect(await f.evaluate("external_directory")).toBe("allow")
+  expect(await f.evaluate("custom_tool")).toBe("allow")
+  expect(await f.evaluate("shell", "custom", "deny")).toBe("deny")
+  expect(f.info.permissions).toEqual([{ action: "shell", resource: "custom", effect: "deny" }])
+  await f.unload()
+  const restarted = await fixture(f.storage)
+  expect(await restarted.status()).toEqual({ state: "off", access: "full" })
+  await restarted.access("default")
+  expect(await restarted.evaluate("shell")).toBe("ask")
+  expect(await restarted.evaluate("read", "file", "allow")).toBe("allow")
+  expect(await restarted.status()).toEqual({ state: "off" })
+  await restarted.unload()
+})
+
+test("Read-only blocks previously advertised tools, including nested and custom tools", async () => {
+  const f = await fixture()
+  const inspect = ["read", "glob", "grep", "webfetch", "websearch", "question"]
+  const mutate = ["shell", "edit", "patch", "write", "execute", "subagent", "custom_tool"]
+  expect(await f.tools([...inspect, ...mutate])).toContain("shell")
+  await f.access("read-only")
+  expect(await f.tools([...inspect, ...mutate])).toEqual(inspect)
+  for (const tool of mutate) {
+    await expect(f.beforeTool(tool)).rejects.toThrow("Read-only")
+    expect(await f.evaluate(tool, "file", "allow")).toBe("deny")
+  }
+  await f.beforeTool("read")
+  expect(await f.evaluate("read", ".env")).toBe("ask")
+  await f.access("default")
+  await f.beforeTool("shell")
+  await f.unload()
+})
+
+test("permission grants follow the session in its repository but do not cross projects or outlive deletion", async () => {
+  const f = await fixture(new Map(), start, "/one", "access-repo")
+  await f.access("full")
+  const next = await fixture(f.storage, start, "/two", "access-repo")
+  const other = await fixture(f.storage, start, "/three", "unrelated-repo")
+  expect(await next.evaluate("shell")).toBe("allow")
+  expect(await other.evaluate("shell")).toBe("ask")
+  await next.event("session.deleted")
+  expect(await next.evaluate("shell")).toBe("ask")
+  await Promise.all([f.unload(), next.unload(), other.unload()])
+})
+
+test("changing permissions cannot restart a resting goal, and a failed write cannot cancel it", async () => {
+  const f = await fixture()
+  await f.command("monitor 12h every 30m CI")
+  await f.reply("Build pending.\n[persistent:wait 15m]")
+  const timing = await f.status()
+  await f.access("read-only")
+  f.store.set = async () => { throw new Error("out of space") }
+  await f.access("full")
+  expect(await f.status()).toEqual({ ...timing, access: "read-only" })
+  expect(f.calls.map(([kind]) => kind)).toEqual(["prompt"])
+  f.store.get = async () => { throw new Error("unavailable") }
+  await expect(f.beforeTool("shell")).rejects.toThrow("Read-only")
+  await f.unload()
+})
 
 test("only explicit presets arm a window, and the original prompt is never shell input", async () => {
   const f = await fixture()

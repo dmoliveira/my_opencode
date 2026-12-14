@@ -38,8 +38,37 @@ merge this entry using the path of a checkout you intend to keep:
 ```
 
 OpenCode loads the server and terminal parts together. No npm install or
-build is needed to use the plugin. Use `/reload` if needed. The lean profile
-leaves it off by default. Remove the entry to uninstall after stopping goals.
+build is needed to use the plugin. The lean profile leaves it off by default.
+Update or remove the plugin when goals are idle: a reload pauses goals and
+can interrupt active work.
+
+## Session permissions
+
+Type `/permissions` or use **Ctrl+P → Change session permissions** in a
+session. Pick a level with the arrow keys and Enter. The current selection
+is marked in the picker. A non-default selection also appears above the
+prompt. `/permissions status` shows the selection without changing it.
+These controls work with or without a persistent goal and make no model calls.
+
+| Command | Effect on new tool calls in this session |
+| --- | --- |
+| `/permissions default` | Use the existing OpenCode rules and client approval settings. |
+| `/permissions read-only` | Allow inspection with read, glob, grep, web fetch, web search and questions, subject to the usual rules. Block edits, shell, code execution, subagents and other tools. |
+| `/permissions auto` | Approve read, glob, grep, edit and shell requests. Leave external-directory, `.env` file read/edit and integration prompts to OpenCode. |
+| `/permissions full` | Approve all permission requests, including external directories and integrations. Explicit denials and enforced policies still apply. |
+
+For example, choose `/permissions auto` in a coding session, then start
+`/persistent goal 12h Fix the flaky tests and verify the suite`. A separate
+session can use `/permissions read-only` for research. Auto approves **all**
+shell requests that reach it; the file prompt exceptions don't restrict what a
+shell command can do. To handle remaining prompts manually, keep OpenCode's
+[terminal setting](https://opencode.ai/docs/cli/config/) on **prompt**.
+
+The choice is saved by session ID. It survives reloads and same-project
+worktree moves, including after a goal stops or expires. New sessions start
+at Default. Use `/permissions default` to remove the override. The plugin
+doesn't rewrite agent rules, grant access to child sessions, answer requests
+already on screen or interrupt tools already running.
 
 ## Steer and track progress
 
@@ -103,8 +132,8 @@ wake. The original deadline still applies.
 | `/persistent resume` | Continue a paused goal immediately, within the original window. |
 | `/persistent stop` | Clear the window and request interruption of active work. |
 
-Starting, waking and resuming send a model prompt. OpenCode's normal model,
-agent and permission rules apply.
+Starting, waking and resuming send a model prompt using the session's model,
+agent and selected permissions.
 
 ## Interruptions and recovery
 
@@ -177,6 +206,7 @@ npm --prefix plugin/persistent-v2 test
 npm --prefix plugin/persistent-v2 run test:live -- --tui
 npm --prefix plugin/persistent-v2 run test:live -- --parallel --tui
 npm --prefix plugin/persistent-v2 run test:live -- --worktree
+npm --prefix plugin/persistent-v2 run test:live -- --permissions
 npm --prefix plugin/persistent-v2 run test:live -- --recovery
 npm --prefix plugin/persistent-v2 run test:live -- --accelerated
 ```
@@ -192,6 +222,9 @@ indicator, preserved deadlines and interruption of only the in-flight session.
 The worktree run executes a local shell fixture, checks that Continuous
 advances after `done`, moves the session mid-request, then verifies a single
 wake, a visible blocker and an independent native schedule.
+The permissions run checks the picker and palette, shell and external-directory
+approvals, explicit denials, a switch to Read-only mid-request and restoration
+of the original prompt. The worktree and restart runs also check saved access.
 The recovery run holds an incoming prompt while Stop cancels it, steers a
 resting goal, restarts the private server, and verifies the original deadline
 and explicit resume after an incomplete reply.

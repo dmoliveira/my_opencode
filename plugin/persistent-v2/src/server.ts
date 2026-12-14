@@ -3,6 +3,7 @@ import {
   checkpoint, deadline, guidance, modes, pauses, plan, progressLine, savedWindow, statusLine,
   type Goal, type Pause, type Status, type Window,
 } from "./mode.ts"
+import { installPermissions, isAccess } from "./permissions.ts"
 import { Persistent } from "./rpc.ts"
 
 const clock = {
@@ -102,13 +103,19 @@ export async function setup(ctx: Plugin.Context, time = clock) {
     return { ...timing, state: run ? "active" : "paused" }
   }
 
+  const permissions = await installPermissions(ctx)
   const rpc = await ctx.rpc.register(Persistent, {
     status: async input => {
       const { sessionID } = input as { sessionID: string }
       if (!validID(sessionID)) return { state: "off" }
       const run = runs.get(sessionID)
       if (run && run.window.directory !== directory) return { state: "off" }
-      return status(run?.window ?? savedWindow(await ctx.storage.get(key(sessionID)), directory, time.now()), run)
+      const [access, window] = await Promise.all([
+        permissions.get(sessionID),
+        run?.window ?? ctx.storage.get(key(sessionID)),
+      ])
+      const current = status(savedWindow(window, directory, time.now()), run)
+      return access === "default" ? current : { ...current, access }
     },
     list: async (_, { signal }) => {
       // Scan only this plugin's windows, including paused sessions after a reload.
@@ -414,6 +421,27 @@ export async function setup(ctx: Plugin.Context, time = clock) {
 
   await ctx.command.transform(editor => {
     editor.add({
+      name: "permissions",
+      description: "Session permissions · default | read-only | auto | full | status",
+      execute: ({ sessionID, prompt }) => change(sessionID, async () => {
+        // A permission error must never cancel the session's persistent goal.
+        try {
+          const mode = prompt.text.trim().toLowerCase()
+          if (mode && mode !== "status" && !isAccess(mode)) {
+            return notice(sessionID, "Use /permissions default | read-only | auto | full | status.")
+          }
+          const selected = isAccess(mode) ? mode : await permissions.get(sessionID)
+          if (isAccess(mode)) {
+            await permissions.set(sessionID, mode)
+            changed(sessionID)
+          }
+          void rpc.events.emit("permissions", { sessionID, mode: selected, open: !mode }).catch(() => {})
+        } catch {
+          notice(sessionID, "Could not access session permissions. Check /permissions status.")
+        }
+      }),
+    })
+    editor.add({
       name: "persistent",
       description: "Persistent goal · continuous | goal | monitor · 4h | 12h | 24h | 48h | 7d · list | status | wake | pause | resume | stop",
       execute: ({ sessionID, prompt, delivery }) =>
@@ -539,6 +567,9 @@ export async function setup(ctx: Plugin.Context, time = clock) {
         continue
       }
       const id = event.type === "form.created" ? event.data.form.sessionID : event.data.sessionID
+      if (event.type === "session.deleted" && (!event.location || event.location.directory === directory)) {
+        void permissions.set(id, "default").catch(() => {})
+      }
       const run = runs.get(id)
       if (run && run.owner !== owner) continue
       if (event.type === "session.moved") {
