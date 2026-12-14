@@ -432,6 +432,20 @@ Use `--context 1` when you need adjacent code such as the next line's
 default value. An explicit `--context` (0–8) fixes the requested radius;
 `--context 0` shows only hits and their owners.
 
+If you just need to know **which tests, functions or sections** mention a
+literal, use `--owners`:
+
+```sh
+python3 scripts/code_context.py focus scripts/lean_context.py tests/test_lean_context.py -e cacheRead --owners
+```
+
+`50: x1 @ 49 cache_share` means the first matching line is 50, one line
+matched, and `cache_share` starts at 49. A line matching several literals
+counts once. Nested definitions keep their own hits. Markdown uses the
+nearest heading, distinguishing repeated titles by line. Owners appear in
+first-hit order. To see the actual lines, drop `--owners` and use
+`--line 50` on that file. `--owners` and `--context` are mutually exclusive.
+
 Repeat a single file's search with its suggested `--line N` to resume at
 the next hit. Adjacent context can overlap pages. If an excerpt is clipped,
 increase `--max-bytes` or use `--context 0` to prioritize matching lines.
@@ -452,6 +466,9 @@ sources change; matching line numbers don't guarantee a stable snapshot.
 The remaining files share the page limits. For two dense tails,
 `--limit 50 --max-bytes 6400` gives the batch the combined capacity of two
 default pages. See [the measured tradeoff](lean-harness.md#resuming-several-files).
+With `--owners`, `--limit` counts owners and each continuation points to
+the first hit of the next owner. Owners already shown stay off later pages,
+even when their bodies contain more hits after a nested definition.
 
 When you know Python names but not their files, use `resolve NAME [NAME ...]`
 to find and print up to eight functions, methods or classes in one scan.

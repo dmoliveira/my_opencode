@@ -59,6 +59,8 @@ with one declaration-only scan, also timing the actual tool calls.
 with fixed one-line context and the requested continuations.
 `focus-resume` measures [three remaining reads](#resuming-several-files)
 separately and in one call, with identical evidence.
+`focus-owners` compares [owner counts](#finding-owners-without-excerpts)
+with matching lines alone when the task needs names and counts.
 `continue` splits that question over two messages in the same archived
 session. `group` and `group-full` [vary the message boundary](#grouping-known-questions)
 while keeping the evidence fixed. `shrink` compares a step table with
@@ -552,6 +554,47 @@ six to two, with four model requests per arm. Elapsed time fell from
 20.213 to 17.738 s and total tokens from 7,182 to 6,838. Strict evaluation
 **flagged uncached input**: 4,096 → 4,124. Each pair saved 114 prompt
 tokens but read 128 fewer cached tokens, a net increase of 14 uncached.
+
+### Finding owners without excerpts
+
+`focus --owners` returns one row per enclosing definition or heading,
+including the first hit and count of matching lines. Use ordinary `focus`
+to inspect values or control flow. Both views use the same owner boundaries
+and recognize decorators, nested definitions and fenced Markdown examples.
+
+On `2138990c` ten single-file lookups compared `--context 0` with `--owners`,
+following every continuation at 25 results and 3,200 bytes per page. Both
+Python 3.12 and 3.14 returned the same 88 owners in first-hit order with
+the same first lines and counts for 310 matching lines. All ten results
+shrank. The ordinary excerpts stayed byte-identical to the old CLI.
+
+| Scope and literal | Matching lines | Owners | Pages | Output bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `scripts/lean_context.py` · `cache` | 55 | 11 | 3 → 1 | 4,135 → 343 |
+| `scripts/gateway_command.py` · `usage()` | 51 | 4 | 3 → 1 | 1,939 → 166 |
+| `tests/test_lean_context.py` · `cacheRead` | 71 | 16 | 3 → 1 | 7,045 → 1,639 |
+| All ten lookups | 310 | 88 | 18 → 10 | 28,419 → 7,590 |
+
+The remaining literals were `install_wizard`, `keeper.`, `_run_lease_job`,
+`unittest`, `check_changed.`, `--view` and `--context` in their respective
+test, implementation or guide files. In six alternating pairs per lookup
+on macOS with Python 3.12, the sum of median CLI times fell from 1,860.7
+to 1,023.7 ms. Nine got faster. The one-page `keeper.` lookup took
+118.7 → 123.3 ms.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case focus-owners --both-orders --model 'openai/gpt-6.3-astra#low' > owners.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input owners.json
+```
+
+The fixture asks which test and guide section have the most `retry_limit`
+matches and how many each contains. Both commands fit on one page.
+OpenCode 2.5.1 returned four exact answers, each with one shell call and
+two turns. The tool result fell from 2,018 to 246 bytes. Across the two
+orders, uncached input fell from 4,158 to 3,170 tokens (23.8%), including
+1,264 → 280 on the follow-ups. Both follow-ups in each arm had cache
+reads. Total tokens fell from 7,147 to 6,150 and elapsed time from 12.148
+to 10.193 s (−1.639 and −0.316 s by order). Strict evaluation passed.
 
 ### Batched symbol lookup
 

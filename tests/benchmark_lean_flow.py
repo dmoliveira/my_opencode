@@ -29,7 +29,7 @@ NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
 REPORTS = ("report", "compact-report", "mixed-report", "actions", "actions-report", "pr", "order")
 TRIAGE = ("triage", "gap", "totals")
-FOCUS = ("focus", "focus-fit", "focus-resume", "continue", "group", "group-full")
+FOCUS = ("focus", "focus-fit", "focus-resume", "focus-owners", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
 READERS = {"reader": "handoff", "reader-pr": "pr-file"}
 BATCH_RECORDS = {
@@ -956,6 +956,25 @@ def symbol_commands(project: Path) -> tuple[dict, str, str]:
 
 def focus_commands(project: Path, case: str = "focus") -> tuple[dict, str, str]:
     """Resolve a configuration discrepancy across implementation, tests and guide."""
+    if case == "focus-owners":
+        tests = ["class TestRetry:\n"]
+        guide = ["# Queue policy\n"]
+        for name, title, checks, notes in (
+            ("reload", "Reload", 3, 6), ("reconfigure", "Update", 6, 2), ("reconnect", "Reconnect", 2, 4),
+        ):
+            tests.append(f"\n    def test_{name}(self):\n")
+            guide.append(f"\n## {title}\n")
+            for index in range(checks):
+                tests.append(f"        self.assertEqual({index}, self.{name}_case({index}).settings['retry_limit'])\n")
+            for index in range(notes):
+                guide.append(f"- Case {index}: `{name}` sets `retry_limit` to {index} for the next delivery attempt.\n")
+        (project / "test_retry.py").write_text("".join(tests))
+        (project / "policy.md").write_text("".join(guide))
+        command = "python3 -B scripts/code_context.py focus test_retry.py policy.md -e retry_limit"
+        commands = {"baseline": (command + " --context 0",), "candidate": (command + " --owners",)}
+        question = ("In each file, which owner has the most retry_limit matching lines? Reply with just "
+                    "the unqualified test method, its line count, the guide heading and its line count, in order.")
+        return commands, question, "test_reconfigure 6 Reload 6"
     policy = ["class QueuePolicy:\n"]
     tests = ["from queue_policy import QueuePolicy\n\n\nclass TestQueue:\n"]
     guide = ["# Delivery settings\n"]
@@ -1257,6 +1276,14 @@ def lookups(case: str, root: Path, model: str, order: list[str], fixture: Path, 
             row["passed"] &= ("check-changed: PASS" in output and
                               ("+ git --no-pager diff" if arm == "baseline" else "Running 5 commands:") in output)
             row["evidence_bytes"] = len(output.encode())
+        if case == "focus-owners":
+            output = states[0].get("output", "") if len(states) == 1 else ""
+            row["evidence_bytes"] = len(output.encode())
+            counts = re.findall(r"^\d+: x(\d+) @ ", output, re.MULTILINE)
+            row["passed"] &= (output.count("matching lines") == 2 and "[more:" not in output
+                              and "clipped" not in output and "TestRetry.test_reconfigure" in output
+                              and "Reload" in output and (counts == ["3", "6", "2", "6", "2", "4"]
+                              if arm == "candidate" else output.count("retry_limit") == 23))
         if case in ("totals", "focus-fit", "focus-resume"):
             output = "".join(s.get("output", "") for s in states)
             row["evidence_bytes"] = len(output.encode())

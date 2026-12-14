@@ -512,6 +512,31 @@ class FlowBenchmarkTests(unittest.TestCase):
                         b"Deferred delivery", b"default is 18"):
                 self.assertIn(key, data)
 
+    def test_focus_owners_compares_the_same_files_and_rejects_a_missing_group(self):
+        pages = []
+
+        def simulate(task, project, home, model, prompt):
+            command, = prompt.splitlines()[1:-1]
+            output = flow.probe_outputs(project, [command])[0].decode()
+            pages.append(output)
+            if len(pages) == 3:
+                output = "\n".join(output.splitlines()[:-1])
+            call = {"tool": "shell", "state": {"status": "completed", "input": {"command": command},
+                                              "output": output}}
+            return {"task_id": task}, "test_reconfigure 6 Reload 6", [call]
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["focus-owners"], "fixture", Path.cwd(), both_orders=True)
+        baseline, candidate, reverse, again = pages
+        self.assertEqual((baseline, candidate), (again, reverse))
+        self.assertEqual([True, True], [row["passed"] for row in report["baseline"]])
+        self.assertEqual([True, False], [row["passed"] for row in report["candidate"]])
+        self.assertEqual(23, baseline.count("retry_limit"))
+        self.assertNotIn("retry_limit", candidate)
+        self.assertIn("x6 @ 8 TestRetry.test_reconfigure", candidate)
+        self.assertIn("x6 @ 3 Reload", candidate)
+        self.assertEqual(len(candidate.encode()), report["candidate"][0]["evidence_bytes"])
+
     def test_focus_fit_replaces_both_continuations_and_rejects_incomplete_evidence(self):
         reports = []
 
