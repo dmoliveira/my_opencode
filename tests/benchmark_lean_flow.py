@@ -27,14 +27,15 @@ from lean_context import cache_breakdown
 
 NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
+REPORTS = ("report", "compact-report")
 INLINE = {"handoff": "file", "inline-cache": "stdin"}
 GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
 SECTIONS = ("Mailbox backfill", "Index repair")
-CASES = ("review", "checks", "report", "traceback", "outline", "definition", "sections", "related", "resolve", "callers",
-         "together", "cache", "reuse", "turn-cache", "triage", "gap", "shrink", "ci", "matches", "symbols", "focus", "continue",
-         "group", "group-full", "receipt", *FRESH, *INLINE, *GUIDES, "skills", "parallel")
-EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections", "report",
-                 *FRESH, *INLINE}
+CASES = ("review", "checks", *REPORTS, "traceback", "outline", "definition", "sections", "related", "resolve",
+         "callers", "together", "cache", "reuse", "turn-cache", "triage", "gap", "shrink", "ci", "matches",
+         "symbols", "focus", "continue", "group", "group-full", "receipt", *FRESH, *INLINE, *GUIDES, "skills", "parallel")
+EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
+                 *REPORTS, *FRESH, *INLINE}
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -114,7 +115,7 @@ def report_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[st
     ), ("test_resume invalid_cursor test_publish stale_revision 4 1",)
 
 
-def traceback_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+def traceback_inputs(root: Path, shared: Path, *, compact: bool = False) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     """One real unittest run supplies both arms, including the subtest ordering."""
     cases = [
         ("dashboard", "summary", "overview"), ("docs", "guide", "manual"),
@@ -133,8 +134,26 @@ def traceback_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple
         raise RuntimeError("unexpected unittest failure fixture")
     log = root / "suite.log"
     log.write_bytes(full)
-    detail = run(root, sys.executable, "-B", str(shared / "scripts/agent_bash.py"),
-                 "--from-log", str(log), "--failure", "4", "--max-bytes", "1200")
+    replay = (sys.executable, "-B", str(shared / "scripts/agent_bash.py"), "--from-log", str(log))
+    if compact:
+        # Compare two complete presentations. A clipped baseline would be
+        # missing the very facts the model is asked to retrieve.
+        views = [run(root, *replay, "--view", "unittest", "--max-bytes", str(n)) for n in (len(full), 1200)]
+        if not len(views[1]) <= 1200 < len(views[0]) or log.read_bytes() != full:
+            raise RuntimeError("unexpected unittest report sizes or log change")
+        for view in views:
+            blocks = view.decode().split("\n#")[1:]
+            if len(blocks) != len(cases) or b"FAILED (failures=7)" not in view:
+                raise RuntimeError("incomplete unittest report; check the shared runner")
+            for i, (block, (profile, first, second)) in enumerate(zip(blocks, cases, strict=True), 1):
+                if (not block.startswith(f"{i} FAIL: test_inventory (profile='{profile}')\n")
+                        or re.findall(r"^'([^']+)'$", block, re.MULTILINE) != [first, second]):
+                    raise RuntimeError("unittest report lost a subtest or set difference")
+        return *views, (
+            "For failures #2, #4 and #6 in that order, give each profile, the item only in the first set, "
+            "then the item only in the second set. Reply with just the nine values separated by spaces."
+        ), tuple(" ".join(cases[i - 1]) for i in (2, 4, 6))
+    detail = run(root, *replay, "--failure", "4", "--max-bytes", "1200")
     if (log.read_bytes() != full or detail.count(b"FAIL: ") != 1
             or not all(f"'{value}'".encode() in detail for value in cases[3])):
         raise RuntimeError("selected failure disagrees with the fixture")
@@ -394,8 +413,8 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         return log_inputs(case, root, shared)
     if case == "report":
         return report_inputs(root, shared)
-    if case == "traceback":
-        return traceback_inputs(root, shared)
+    if case in ("traceback", "compact-report"):
+        return traceback_inputs(root, shared, compact=case == "compact-report")
     if case in ("callers", "together"):
         return caller_inputs(root, together=case == "together")
     if case == "cache":
@@ -505,13 +524,13 @@ def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str
         correct = (answer.split() == " ".join(required).split() if case in EXACT_ANSWERS
                    else all(key in answer.lower() for key in required))
         used_read = len(calls) == 1 and calls[0]["tool"] == "read" and calls[0]["state"]["status"] == "completed"
-        if case == "report":
+        if case in REPORTS:
             row["evidence_bytes"] = len(new if candidate else old)
         if case in INLINE:
             row["evidence_via"] = via or "read"
-            if used_read:
-                path = calls[0]["state"].get("input", {}).get("path", "")
-                used_read = project / path == project / "evidence.txt"
+        if used_read and (case in INLINE or case in REPORTS):
+            path = calls[0]["state"].get("input", {}).get("path", "")
+            used_read = project / path == project / "evidence.txt"
         row["passed"] = correct and (not calls if via else used_read)
         if case in FRESH:
             row["cache_key_policy"] = "omit" if omit else "default"

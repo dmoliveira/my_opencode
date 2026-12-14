@@ -21,8 +21,9 @@ python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unkn
 Review compares a sequential staged preview with the new helper on two
 seeded boundary errors. Checks, outline and definition compare raw versus selected
 evidence. `report` compares [mixed diagnostics and a unittest-only summary](#isolating-unittest-reports)
-from one failed run. `traceback` compares a seven-failure unittest log with the fourth
-block replayed from that same log. `callers` compares two reference lists
+from one failed run. `compact-report` compares [two complete views](#keeping-middle-failures-visible)
+of seven subtest failures. `traceback` compares the full log with just
+the fourth failure replayed from it. `callers` compares two reference lists
 and a file outline with a batch of caller lookups. Substitute `--case together`
 for `--case callers` to use `--together` on the same question. These are two
 presentations of one task, not independent accuracy samples. Skills uses seven
@@ -567,6 +568,41 @@ uncached input fell from 3,808 to 3,100 (18.6%) and total tokens from
 6,182 to 5,474. Strict evaluation **flagged latency**: 10.725 → 10.893 s
 (+170 ms baseline-first, −2 ms candidate-first). These times measure model
 consumption of precomputed evidence.
+
+### Keeping middle failures visible
+
+When a `unittest` preview overflows, it can show a shared location once
+and shorten set-difference labels to `first only` and `second only`.
+If space is still tight, numbered titles and totals take priority over
+tracebacks. Use `--from-log "$log" --failure-start 1` for the title index.
+Follow `--failure-start N` to continue or use `--failure N` for details.
+
+At 1,200 bytes the earlier view (`c105bf2`) showed failures 1, 2, 3 and 7
+of a seven-subtest run. The new preview fit all seven profiles and both
+set differences for each in 928 bytes. At 480 bytes it showed all seven
+titles and totals in 371 bytes. At 190 bytes, four pages recovered the
+titles in order. Across 160 generated logs a 1,200-byte first page showed
+2,164 of 2,164 failure numbers, up from 884. Coverage improved on 137 logs
+and declined on none.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case compact-report --both-orders --model 'openai/gpt-6.3-astra#low' > compact-report.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input compact-report.json
+```
+
+The model comparison uses a **complete** 1,976-byte baseline and the
+928-byte compact view of the same log. All four OpenCode 2.5.1 trials
+returned the nine values for failures 2, 4 and 6 in order, with one file
+read and two model requests each. Initial requests used 1,243 tokens and
+had no cache reads. Each follow-up read 1,152 cached tokens and used
+376 fewer prompt tokens with the compact view.
+
+Across both orders, uncached input fell from 4,180 to 3,428 (18.0%) and
+total tokens from 6,554 to 5,802. Strict evaluation **flagged latency**:
+9.793 → 9.843 s (+81 ms baseline-first, −31 ms candidate-first). These
+times exclude local rendering. Ten alternating pairs after warm-up took
+42.81 ms median for full replay and 38.87 ms for compact replay on
+macOS with Python 3.12.
 
 ### Search and CI replay
 
