@@ -210,6 +210,7 @@ class FlowBenchmarkTests(unittest.TestCase):
                     calls.append({"tool": "read"})
             else:
                 self.assertIn(command, prompt)
+                self.assertFalse((project / "evidence.txt").exists())
                 data = flow.run(project, sys.executable, *shlex.split(command)[1:])
                 selections.add(data)
                 state = {"status": "completed", "input": {"command": command}, "output": data.decode()}
@@ -482,7 +483,7 @@ class FlowBenchmarkTests(unittest.TestCase):
 
         def simulate(task, project, home, model, prompt):
             commands = prompt.splitlines()[1:-1]
-            outputs = [flow.run(project, sys.executable, *shlex.split(cmd)[1:]).decode() for cmd in commands]
+            outputs = [data.decode() for data in flow.probe_outputs(project, commands)]
             reports.append(outputs)
             states = [{"tool": "shell", "state": {"status": "completed", "input": {"command": cmd}, "output": out}}
                       for cmd, out in zip(commands, outputs, strict=True)]
@@ -521,7 +522,7 @@ class FlowBenchmarkTests(unittest.TestCase):
 
         def simulate(task, project, home, model, prompt):
             commands = prompt.splitlines()[1:-1]
-            outputs = [flow.run(project, sys.executable, *shlex.split(cmd)[1:]).decode() for cmd in commands]
+            outputs = [data.decode() for data in flow.probe_outputs(project, commands)]
             visits.append((commands, "".join(outputs)))
             calls = [{"tool": "shell", "state": {"status": "completed", "input": {"command": cmd}, "output": out}}
                      for cmd, out in zip(commands, outputs, strict=True)]
@@ -550,7 +551,7 @@ class FlowBenchmarkTests(unittest.TestCase):
 
         def simulate(task, project, home, model, prompt):
             commands = prompt.splitlines()[1:-1]
-            outputs = [flow.run(project, sys.executable, *cmd.split()[1:]) for cmd in commands]
+            outputs = flow.probe_outputs(project, commands)
             counts.append(len(outputs))
             evidence = b"".join(outputs)
             self.assertIn(b"135,840 tokens to trigger", evidence)
@@ -581,7 +582,7 @@ class FlowBenchmarkTests(unittest.TestCase):
             costs = [s["prompt"] - s["cacheRead"] for s in steps]
             reads, writes = tokens["cache"]["read"], tokens["cache"]["write"]
             facts = [tokens["input"] + writes, sum(costs), reads, writes, costs[0]]
-            outputs = [flow.run(project, sys.executable, *cmd.split()[1:]).decode() for cmd in commands]
+            outputs = [data.decode() for data in flow.probe_outputs(project, commands)]
             reports.append("".join(outputs))
             self.assertNotIn("PRIVATE", reports[-1])
             for n in facts:
@@ -646,7 +647,7 @@ class FlowBenchmarkTests(unittest.TestCase):
             self.assertGreater(peak, gaps[-1][0])
             commands = prompt.splitlines()[1:-1]
             visits.append(len(commands))
-            evidence = b"".join(flow.run(project, sys.executable, *cmd.split()[1:]) for cmd in commands)
+            evidence = b"".join(flow.probe_outputs(project, commands))
             self.assertIn(b"92,762 prior-size gap", evidence)
             self.assertIn(b"shrink 81,142", evidence)
             self.assertIn(b"66,161 at step 6 (chat), prompt 71,025", evidence)
@@ -695,8 +696,12 @@ class FlowBenchmarkTests(unittest.TestCase):
 
     def test_symbol_grading_requires_every_permitted_command_once_even_with_the_right_answer(self):
         attempts = []
+        sources = []
 
         def simulate(task, project, home, model, prompt):
+            path = project / "display.ts"
+            sources.append((path, path.read_bytes()))
+            path.write_text("leftover from a previous call")
             commands = prompt.splitlines()[1:-1]
             attempts.append(len(commands))
             if len(attempts) == 1:
@@ -709,6 +714,8 @@ class FlowBenchmarkTests(unittest.TestCase):
 
         with patch.object(flow, "measure", simulate):
             report = flow.compare(["symbols"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual(len(set(sources)), 1)
+        self.assertIn(b"formatDelay", sources[0][1])
         self.assertEqual(attempts, [3, 1, 1, 3])
         self.assertEqual([r["passed"] for r in report["baseline"]], [False, True])
         self.assertEqual([r["passed"] for r in report["candidate"]], [True, False])

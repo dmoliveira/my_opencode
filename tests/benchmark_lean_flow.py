@@ -54,6 +54,7 @@ BATCH_QUESTION = (
     "for each record. Separate values with spaces. Use ? for missing or unknown values."
 )
 GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
+LOOKUPS = {"related", "symbols", "resolve", *FOCUS, *TRIAGE, "receipt", *GUIDES}
 SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", *REPORTS, "traceback", "outline", "definition", "sections", "related", "resolve",
          "callers", "together", "cache", "reuse", "turn-cache", *TRIAGE, "shrink", "ci", "matches",
@@ -76,6 +77,17 @@ def run(root: Path, *cmd: str, **overrides: str) -> bytes:
 def git(root: Path, *args: str, **overrides: str) -> bytes:
     return run(root, "git", "--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
                "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args, **overrides)
+
+
+def probe_outputs(project: Path, commands: tuple[str, ...] | list[str]) -> list[bytes]:
+    """Run independent, read-only fixture probes. Preserve command order, including errors."""
+    def probe(command: str) -> bytes:
+        return run(project, sys.executable, *shlex.split(command)[1:])
+
+    if len(commands) == 1:
+        return [probe(commands[0])]
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        return list(workers.map(probe, commands))
 
 
 def home(root: Path, name: str, actions: list[str], *, lean: bool = False, commands: tuple[str, ...] = (),
@@ -827,8 +839,7 @@ def related_commands(project: Path, *, discover: bool = False) -> tuple[dict, st
             "baseline": (show + "policy.py retryable", show + "policy.py delay", show + "caller.py next_wait"),
             "candidate": (batch,),
         }
-    baseline = [run(project, sys.executable, *cmd.split()[1:]) for cmd in commands["baseline"]]
-    candidate = run(project, sys.executable, *commands["candidate"][0].split()[1:])
+    *baseline, candidate = probe_outputs(project, commands["baseline"] + commands["candidate"])
     if discover:
         rows = baseline.pop(0).splitlines()
         if [line.split()[0] for line in rows[:-1]] != [b"policy.py:1", b"policy.py:4", b"caller.py:3"]:
@@ -872,9 +883,9 @@ def symbol_commands(project: Path) -> tuple[dict, str, str]:
         "candidate": (cli + " ".join(names) + " --definitions",),
     }
     expected = "display.ts:4 event.go:3 schedule.py:3"
-    for arm, group in commands.items():
-        rows = [line for cmd in group for line in run(project, sys.executable, *cmd.split()[1:]).splitlines()
-                if b" results; " not in line]
+    *baseline, candidate = probe_outputs(project, commands["baseline"] + commands["candidate"])
+    for arm, outputs in (("baseline", baseline), ("candidate", [candidate])):
+        rows = [line for data in outputs for line in data.splitlines() if b" results; " not in line]
         if (arm == "candidate" and len(rows) != 3) or any(
             not any(line.startswith(location + b" ") and name.encode() in line for line in rows)
             for name, location in zip(names, expected.encode().split(), strict=True)
@@ -1081,14 +1092,16 @@ def shell_home(root: Path, commands: tuple[str, ...]) -> Path:
     return directory
 
 
-def guide_lookups(case: str, project: Path, model: str, order: list[str]) -> dict:
+def guide_lookups(case: str, root: Path, model: str, order: list[str], fixture: Path,
+                  evidence: tuple[bytes, bytes, str, tuple[str, ...]]) -> dict:
     """Compare a full attachment with one live section lookup or a preselected attachment."""
-    full, selected, question, expected = section_inputs(project, jobs=GUIDES[case])
+    full, selected, question, expected = evidence
     args = ("-B", "scripts/code_context.py", "show", "operations.md", *SECTIONS, "--whole")
     command = shlex.join(("python3", *args))
     result = {}
     for arm in order:
-        directory = shell_home(project.parent, (command,))
+        project = shutil.copytree(fixture, root / "project", symlinks=True)
+        directory = shell_home(root, (command,))
         lookup = arm == "candidate" and case != "guide-excerpt"
         preparation = 0.0
         if lookup:
@@ -1112,6 +1125,7 @@ def guide_lookups(case: str, project: Path, model: str, order: list[str]) -> dic
             correct = not calls
             via = "file" if arm == "baseline" else "excerpt"
         shutil.rmtree(directory)
+        shutil.rmtree(project)
         row.update(evidence_via=via, evidence_bytes=len(full if arm == "baseline" else selected),
                    preparation_seconds=round(preparation, 3), elapsed_seconds=round(row["elapsed_seconds"] + preparation, 3),
                    passed=correct and answer.split() == " ".join(expected).split())
@@ -1119,36 +1133,42 @@ def guide_lookups(case: str, project: Path, model: str, order: list[str]) -> dic
     return result
 
 
-def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
-    """Measure actual tool calls with fixture-specific command allowlists and exact answers."""
-    project = root / "project"
+def lookup_fixture(case: str, project: Path) -> tuple:
+    """Prepare and validate one pristine repository per case, outside all measured calls."""
     scripts = project / "scripts"
     scripts.mkdir(parents=True)
-    git(project, "init", "-q", "-b", "main")
+    git(project, "init", "-q", "-b", "main", "--template=")
     if case in TRIAGE:
-        commands, question, expected = triage_commands(project, case)
-    else:
-        for name in ("code_context.py", "lean_review.py", "symbol_patterns.py"):
-            shutil.copyfile(ROOT / "scripts" / name, scripts / name)
-        if case in GUIDES:
-            return guide_lookups(case, project, model, order)
-        if case == "receipt":
-            commands, question, expected = receipt_commands(project)
-        elif case == "symbols":
-            commands, question, expected = symbol_commands(project)
-        elif case in FOCUS:
-            commands, question, expected = focus_commands(project, case)
-            if case in ("continue", "group", "group-full"):
-                question = ("For quiet_period, give just the implementation method, test method and guide section "
-                            "title in order. Use unqualified names and the exact title without markup or punctuation.")
-            if case in ("group", "group-full"):
-                # Hold the evidence, permissions and grading fixed. Only the message boundary changes.
-                fixed = commands["candidate" if case == "group" else "baseline"]
-                commands = {"baseline": fixed, "candidate": fixed}
-        else:
-            commands, question, expected = related_commands(project, discover=case == "resolve")
+        return triage_commands(project, case)
+    for name in ("code_context.py", "lean_review.py", "symbol_patterns.py"):
+        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    if case in GUIDES:
+        return section_inputs(project, jobs=GUIDES[case])
+    if case == "receipt":
+        return receipt_commands(project)
+    if case == "symbols":
+        return symbol_commands(project)
+    if case in FOCUS:
+        commands, question, expected = focus_commands(project, case)
+        if case in ("continue", "group", "group-full"):
+            question = ("For quiet_period, give just the implementation method, test method and guide section "
+                        "title in order. Use unqualified names and the exact title without markup or punctuation.")
+        if case in ("group", "group-full"):
+            # Hold the evidence, permissions and grading fixed. Only the message boundary changes.
+            fixed = commands["candidate" if case == "group" else "baseline"]
+            commands = {"baseline": fixed, "candidate": fixed}
+        return commands, question, expected
+    return related_commands(project, discover=case == "resolve")
+
+
+def lookups(case: str, root: Path, model: str, order: list[str], fixture: Path, prepared: tuple) -> dict:
+    """Use the same paths but a fresh project and home for every measured arm."""
+    if case in GUIDES:
+        return guide_lookups(case, root, model, order, fixture, prepared)
+    commands, question, expected = prepared
     result = {}
     for arm in order:
+        project = shutil.copytree(fixture, root / "project", symlinks=True)
         group = commands[arm]
         directory = shell_home(root, group)
         discover = case == "resolve" and arm == "baseline"
@@ -1168,6 +1188,7 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
             row, answer, calls = measure(case, project, directory, model, prompt)
             correct = answer.split() == expected.split()
         shutil.rmtree(directory)
+        shutil.rmtree(project)
         states = [call["state"] for call in calls]
         used = [s["input"].get("command", "") for s in states]
         row["passed"] = (correct and all(call["tool"] == "shell" for call in calls)
@@ -1262,24 +1283,24 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             root = Path(tmp).resolve()
             # Reuse the same evidence in both directions. Even a local test
             # log can differ between runs (timings, temp paths, Git IDs).
-            evidence = None
-            if case not in {"parallel", "reader-batch", "related", "symbols", "resolve", *FOCUS, *TRIAGE,
-                            "receipt", *GUIDES}:
-                fixture = root / "fixture"
+            fixture = root / "fixture"
+            if case in LOOKUPS:
+                prepared = lookup_fixture(case, fixture)
+            elif case not in {"parallel", "reader-batch"}:
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)
             for order in orders(index, candidate_first, both_orders):
                 work = root / "run" if both_orders else root
                 if both_orders:
                     work.mkdir(mode=0o700)
-                if evidence is not None:
-                    pair = observe(case, model, work, evidence, order)
+                if case in LOOKUPS:
+                    pair = lookups(case, work, model, order, fixture, prepared)
                 elif case == "reader-batch":
                     pair = reader_pair(case, model, work, BATCH_RECORDS, BATCH_QUESTION, order)
                 elif case == "parallel":
                     pair = {arm: delivery(work / arm, shared, model, arm == "candidate") for arm in order}
                 else:
-                    pair = lookups(case, work, model, order)
+                    pair = observe(case, model, work, evidence, order)
                 record_pair(results, pair, order, both_orders)
                 if both_orders:
                     shutil.rmtree(work)

@@ -91,6 +91,26 @@ four evidence fixtures instead of eight. Five alternating local trials
 after warm-up took 922 → 479 ms median for preparation and grading with
 model calls stubbed out. The number of model calls stays the same.
 
+Lookup cases also prepare one repository per case. Each arm gets a
+fresh copy at the same path, so an earlier attachment, generated file
+or index change cannot reach the next trial. Independent read-only
+preflight commands run up to four at once. Their results and failures
+are consumed in command order. The measured model requests still run
+in sequence, and `guide-excerpt` still times the actual extraction.
+
+On macOS with Python 3.12, four alternating comparisons against `b9f10794`
+covered `symbols`, `resolve`, `related`, `focus-resume`, the four `guide-*`
+cases and `receipt` in both orders. With the model stubbed out, median
+preparation and grading time fell from 7.337 to 3.271 s. Fixture commands
+fell from 62 to 32. All 36 prompts, configuration files, source contents
+and attachments matched.
+
+The same 39 offline flow, V2 and prompt tests took 16.709 → 12.774 s
+median across four alternating pairs. The lookup fixtures launched
+108 → 77 commands, with identical output for all 28 distinct Python
+probes. The `receipt` test alone was slower (3.033 → 3.495 s median);
+it runs the checker four times in fresh copies of a committed repository.
+
 `parallel` explicitly launches two restricted
 writer CLIs in different worktrees, verifies their paths and uses a
 separate parent CLI for integration review. It sums all three sessions'
@@ -1183,6 +1203,12 @@ identical reads. The candidate-first pair was 0.603 s faster but read
 1,280 fewer cached tokens. Overall time rose from 10.660 to 13.433 s and
 uncached input from 3,618 to 4,570. The measured benefit was less command
 output in context.
+
+After isolating the lookup fixtures, another balanced run reproduced
+the same 688/169-byte outputs, correct answers and request counts.
+Strict evaluation passed this time: verbose versus compact took
+15.521 → 14.123 s and used 3,354 → 3,016 uncached tokens. This compares
+the two output formats, not the time spent preparing the fixture.
 
 ### Full-suite timing
 
