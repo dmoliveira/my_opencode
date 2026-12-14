@@ -150,6 +150,7 @@ jobs:
           npm --prefix plugin/persistent-v2 run test:live -- --parallel --tui
           npm --prefix plugin/persistent-v2 run test:live -- --worktree
           npm --prefix plugin/persistent-v2 run test:live -- --permissions
+          npm --prefix plugin/persistent-v2 run test:live -- --ultra
           npm --prefix plugin/persistent-v2 run test:live -- --recovery
           npm --prefix plugin/persistent-v2 run test:live -- --accelerated
 

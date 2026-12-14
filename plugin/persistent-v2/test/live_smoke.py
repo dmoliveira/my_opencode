@@ -562,6 +562,50 @@ def check_restart(runtime, state, session, deadline):
         raise RuntimeError("A cancelled prompt leaked into the session or steering was lost")
 
 
+def check_ultra(binary, root, package):
+    """Exercise native variant resolution, including a project override applied after transforms."""
+    sys.path.insert(0, str(PLUGIN.parents[1] / "tests"))
+    from benchmark_lean_prompt import capture
+
+    observed = []
+
+    def respond(request):
+        instructions = str(request.get("instructions")) + str(request.get("input"))
+        observed.append((request["model"], request["reasoning"]["effort"], "Ultra:" in instructions))
+        response = {"id": "resp_fixture", "object": "response", "model": request["model"],
+                    "status": "completed", "output": []}
+        event = {"type": "response.completed", "response": response}
+        return f"event: response.completed\ndata: {json.dumps(event)}\n\n".encode()
+
+    with capture("/v1/responses", respond) as port:
+        config = {
+            "update": "disable", "snapshots": False, "plugins": [str(package)],
+            "providers": {"openai": {
+                "package": "@opencode/ai/providers/openai/responses",
+                "settings": {"apiKey": "fixture", "transport": "http", "baseURL": f"http://127.0.0.1:{port}/v1"},
+                "models": {"gpt-6.1-sol": {"variants": [{"id": "ultra", "settings": {"reasoningEffort": "low"}}]}},
+            }},
+        }
+        (root / "project/opencode.json").write_text(json.dumps(config))
+        for model, variant, effort, guidance in [
+            ("gpt-6.2-sol", "ultra", "xhigh", True),
+            ("gpt-6-sol", "ultra", "max", True),
+            ("gpt-6.2-sol", "max", "max", False),
+            ("gpt-6.1-sol", "ultra", "low", False),
+        ]:
+            observed.clear()
+            result = subprocess.run(
+                [binary, "run", "--standalone", "--archived", "--format", "json", "--agent", "build",
+                 "--model", f"openai/{model}#{variant}", "--title", "Fixture", "Reply OK."],
+                cwd=root / "project", env=child_env(root), stdin=subprocess.DEVNULL,
+                capture_output=True, timeout=20, check=True,
+            )
+            events = [json.loads(line)["type"] for line in result.stdout.splitlines()]
+            if observed != [(model, effort, guidance)] or events.count("step_finish") != 1 or "error" in events:
+                raise RuntimeError(f"Unexpected {model}#{variant} request: {observed}")
+    print("PASS: Ultra, Max and project override (4 local Responses requests)")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tui", action="store_true")
@@ -571,8 +615,9 @@ def main():
     group.add_argument("--recovery", action="store_true")
     group.add_argument("--worktree", action="store_true", help="move a live Continuous session (requires tmux)")
     group.add_argument("--permissions", action="store_true", help="exercise session permissions (requires tmux)")
+    group.add_argument("--ultra", action="store_true", help="verify GPT variants against a local Responses endpoint")
     args = parser.parse_args()
-    if args.tui and (args.accelerated or args.recovery):
+    if args.tui and (args.accelerated or args.recovery or args.ultra):
         parser.error("--tui supports the basic and --parallel cases")
     parent = Path(tempfile.gettempdir()).resolve()
     preflight(parent)
@@ -587,6 +632,8 @@ def main():
         package = root / "persistent"
         shutil.copytree(PLUGIN / "src", package / "src")
         shutil.copy(PLUGIN / "package.json", package)
+        if args.ultra:
+            return check_ultra(binary, root, package)
         model = ParallelModel if args.parallel else RecoveryModel if args.recovery else Model
         if args.worktree:
             model = WorktreeModel
