@@ -37,7 +37,9 @@ asks which changes occurred [after a tool and on resumption](#cache-reads-across
 request](#one-request-handoffs) with a separate file read.
 `--case ci`, `--case actions`, `--case actions-report` and `--case matches`
 replay an entire saved log versus a job summary, [failed step excerpts](#failed-actions-steps)
-or a file index. These tasks measure model consumption of
+or a file index. `--case pr` and `--case pr-file` measure
+[pull request snapshots](#pull-request-snapshots) and their delivery.
+These tasks measure model consumption of
 one evidence file; local preparation is outside the model timer.
 The [guide cases](#whole-sections-or-a-full-attachment) include the time
 to select sections, either before attachment or in a shell call. The
@@ -803,6 +805,40 @@ reads, leaving a 4.8% uncached saving. Both cases **failed strict latency
 checks**. A generic `checks` view also found both failures in this fixture
 in 118 bytes; use `ci` when the status of each job matters. The old
 1,200-byte search preview missed both requested files.
+
+### Pull request snapshots
+
+Use `--view pr` for a single `gh pr view --json` response when a handoff
+needs the revisions, review state and checks together. At 1,200 bytes per
+PR, the preview kept all returned base, head and merge SHAs, commit IDs,
+paths and check names in 14 of 14 snapshots across three repositories.
+Raw previews kept them all in two. Full JSON occupied 44,175 bytes in
+total, the new previews 8,763. In 96 generated queues of 8, 24 or 64
+checks, showing failures before pending jobs kept the failed job link in
+96 previews instead of 36 in source order.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case pr --both-orders --model 'openai/gpt-6.3-astra#low' > pr.json
+python3 tests/benchmark_lean_flow.py --case pr-file --both-orders --model 'openai/gpt-6.3-astra#low' > pr-file.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input pr.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input pr-file.json
+```
+
+Both cases use a synthetic PR with a passing and a failing job of the
+same name, plus a pending external check. Both orders gave all eight
+requested values exactly in every run.
+
+- **Filtering (`pr`):** one read of full JSON versus one read of the
+  preview, 3,092 → 565 bytes. Total tokens fell from 7,104 to 5,612 and
+  uncached input from 4,704 to 3,212. Both arms read 2,304 cached tokens;
+  each follow-up used 746 fewer prompt tokens. Strict evaluation flagged
+  **higher latency**, 10.450 → 12.110 s across the two orders.
+- **Delivery (`pr-file`):** one read versus attaching the same reviewed
+  565-byte record with `--file`. Strict evaluation passed. Requests fell
+  from four to two, reads from two to zero, time from 10.397 to 6.183 s,
+  total tokens from 5,620 to 2,986 and uncached input from 5,524 to 2,928.
+  Initial prompts grew by 432 tokens in total; eliminating the follow-ups
+  saved 3,028. Neither arm reported cache reads in this separate comparison.
 
 ### Failed Actions steps
 
