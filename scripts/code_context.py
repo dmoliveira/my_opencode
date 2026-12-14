@@ -22,6 +22,7 @@ SCAN_LIMIT = 16 * FILE_LIMIT
 FILE_COUNT = 1200
 MARKDOWN = {".md", ".markdown"}
 DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+STATEMENT_BLOCKS = {"body", "handlers", "orelse", "finalbody", "cases"}
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 SCOPES = frozenset((*DEFINITIONS, ast.Lambda, *COMPREHENSIONS))
 BINDINGS = SCOPES | {ast.Name, ast.Import, ast.ImportFrom}
@@ -62,8 +63,12 @@ def statement_scopes(tree: ast.Module):
             name = f"{name}.{node.name}" if name else node.name
             owner = node
         yield node, name, owner
-        stack.extend((child, name, owner) for child in ast.iter_child_nodes(node)
-                     if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)))
+        # Keep AST field order, but skip arguments, decorators and expressions.
+        # Both exception handlers and match cases have statement bodies.
+        for field in node._fields:
+            if field in STATEMENT_BLOCKS:
+                for child in getattr(node, field):
+                    stack.append((child, name, owner))
 
 
 def statements(tree: ast.Module):

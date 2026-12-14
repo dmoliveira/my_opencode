@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import io
 import os
 import shlex
@@ -172,6 +173,34 @@ class ChangedChecksTest(unittest.TestCase):
                 middle.unlink()
                 middle.symlink_to("module.py")
                 self.assertIsNone(check_changed.importing_tests({"scripts/module.py"}))
+
+    def test_nested_consumers_and_parse_fallback_preserve_collection_state(self):
+        files = {
+            Path("scripts/value.py"): b"LIMIT = 1\n",
+            Path("scripts/reader.py"): (
+                b"def read(key):\n"
+                b"    match key:\n"
+                b"        case 'limit':\n"
+                b"            from .value import LIMIT\n"
+                b"            return LIMIT\n"
+            ),
+            Path("tests/test_except.py"): b"try: pass\nexcept* ValueError: from scripts.reader import read\n",
+            Path("tests/test_else.py"): b"for x in []: pass\nelse: from scripts.reader import read\n",
+            Path("tests/test_finally.py"): b"try: pass\nfinally: from scripts.reader import read\n",
+        }
+        expected = {"tests/test_except.py", "tests/test_else.py", "tests/test_finally.py"}
+        original = gc.isenabled()
+        try:
+            for enabled in (True, False):
+                (gc.enable if enabled else gc.disable)()
+                with patch.object(check_changed, "import_sources", return_value=files):
+                    self.assertEqual(check_changed.importing_tests({"scripts/value.py"}), (set(), expected))
+                    self.assertEqual(gc.isenabled(), enabled)
+                    with patch.dict(files, {Path("scripts/reader.py"): b"from .value import (\n"}):
+                        self.assertIsNone(check_changed.importing_tests({"scripts/value.py"}))
+                    self.assertEqual(gc.isenabled(), enabled)
+        finally:
+            (gc.enable if original else gc.disable)()
 
     def test_direct_test_consumers_catch_a_failure_the_named_test_misses(self):
         with tempfile.TemporaryDirectory() as directory:
