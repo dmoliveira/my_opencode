@@ -1480,6 +1480,21 @@ without changing source files. Six healthy checkpointed previews per
 revision returned identical reports (106.5 → 105.4 ms median). Active
 WAL previews still pin the snapshot and validate headers and frames.
 
+### Navigation test startup
+
+`python3 scripts/isolated_unittest.py discover -s tests -p 'test_code_context.py' -v`
+exercises the real parser, filesystem and Git scans. Repeated cases call
+`code_context.main()` in the test process. Each of the seven modes still
+has a fresh-process success, and two `--whole` failures check actual exit
+codes and empty stdout.
+
+Against `d9c3a8b8`, all 42 tests made the same 190 invocations (107 successes,
+83 expected errors). Arguments, status, stdout and stderr matched, with
+190 → 9 Python child processes. In four alternating pairs per interpreter
+on macOS, median module time fell from 8.557 to 2.022 s on Python 3.12
+and 10.032 to 2.017 s on 3.14. On 3.12 both revisions caught injected defects
+in owner counts, Unicode clipping, budget errors and failed-search exit codes.
+
 ### Gateway process fixtures
 
 On POSIX, three gateway regression tests use synthetic `ps`, `top`,
