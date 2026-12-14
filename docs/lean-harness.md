@@ -37,6 +37,7 @@ asks which changes occurred [after a tool and on resumption](#cache-reads-across
 request](#one-request-handoffs) with a separate file read.
 `reader` and `reader-pr` hold the attachment fixed and compare
 [`build` with `handoff-reader`](#tool-free-handoff-reader).
+`reader-batch` holds the reader fixed and [groups three records](#grouping-handoffs).
 `--case ci`, `--case actions`, `--case actions-report` and `--case matches`
 replay an entire saved log versus a job summary, [failed step excerpts](#failed-actions-steps)
 or a file index. `--case pr` and `--case pr-file` measure
@@ -1734,6 +1735,36 @@ exact, each in one request with no tool calls. Strict evaluation passed:
 Every initial prompt was 4,296 tokens smaller. In an earlier isolated
 PR-only trial the same prompt reduction came with a strict latency
 regression (7.919 → 8.403 s across two orders).
+
+### Grouping handoffs
+
+When the same question applies to several short, reviewed records,
+attach each once to the requested reader run. Ask for task IDs and
+missing values so one task's checks don't stand in for another's.
+
+```sh
+opencode run --standalone --archived --agent handoff-reader --title Handoffs --file parser.txt --file cli.txt --file docs.txt "For each task give its ID, base, passed test count and remaining path. Use ? for missing values."
+```
+
+Only group records that can be shared together. Keep dependent questions
+separate. Before integrating edits, verify the actual worktrees and diffs.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case reader-batch --both-orders --model 'openai/gpt-6.3-astra#low' > batch.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input batch.json
+```
+
+The `--reader` loopback probe also checks that all three bodies arrive
+once, with the same system prompt and zero tools. On OpenCode 2.5.1
+the model comparison used the same 505 bytes, paths, question and agent
+in both arms. The baseline ran three independent sessions **in sequence**;
+the candidate ran one session with three `--file` flags.
+
+Both orders returned all twelve values correctly, including a missing
+test count and an unknown base. Strict evaluation passed. Requests fell
+from 6 to 2, total tokens from 3,368 to 1,416, and elapsed time from
+19.277 to 7.783 s. Uncached input fell from 3,266 to 1,326 (59.4%).
+Every request was an initial request with zero cache reads.
 
 ### One-request handoffs
 
