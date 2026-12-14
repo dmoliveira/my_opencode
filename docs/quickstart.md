@@ -245,6 +245,11 @@ uncached input on matched tasks; a growing thread can have a higher hit
 rate and still use more input. Warming makes extra provider calls and
 remains opt-in.
 
+For fresh OpenAI sessions, keep the default session key. Check what the
+client sends with `python3 tests/benchmark_lean_prompt.py --cache-key`
+using a loopback provider. The [matched comparison](lean-harness.md#fresh-openai-sessions)
+measures first-request and post-tool reads separately.
+
 If you already know which facts you need from the same files, ask for
 them together. For example: “For `quiet_period`, name the implementation
 method, test and guide section. Compare the code default, tested override
