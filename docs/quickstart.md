@@ -147,19 +147,26 @@ python3 "${shared_scripts}/agent_bash.py" --view ci --timeout 900 -- gh pr check
 ```
 
 Views keep the original local log and exit code. For longer runs a timeout
-returns a PID and log. To inspect a saved failure, set `log` to its path:
+returns a PID and log. To inspect a saved failure, set `log` to its path
+and choose the command that fits the question:
 
 ```sh
 python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --view checks --max-bytes 1200
+python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --view unittest --max-bytes 1200
 python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --failure 2 --max-bytes 1200
 ```
 
-The first command prioritizes exceptions, source locations and failed check
-details. It numbers `FAIL:` and `ERROR:` blocks in completed Python `unittest`
-reports. The second opens just block 2 from the same log, up to 4 MiB of
-input. The exit status describes rendering only. Use `--since-log PATH`
-with `--view checks` to compare saved results. See the shared execution
-contract for JSON and Git views.
+- `checks` includes setup, compiler and test diagnostics. Add `--since-log PATH`
+  to compare against a previous run.
+- [`unittest`](lean-harness.md#isolating-unittest-reports) shows the Python
+  reports alone. Use it when passing tests print expected errors. It keeps
+  subtest labels and run totals. An `OK` here covers only that suite.
+- `--failure 2` opens the second `FAIL:` or `ERROR:` block, including captured
+  output, using the same numbering in both views.
+
+Replay reads the saved log without rerunning the command. Its exit status
+describes rendering only. The focused views require logs up to 4 MiB.
+See the shared execution contract for JSON and Git views.
 
 For a crowded search, `matches` switches from samples to a numbered file
 index. Each entry shows the first matching line and hit count. Set `log`
