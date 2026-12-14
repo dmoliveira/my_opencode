@@ -4,15 +4,17 @@
 from __future__ import annotations
 
 import os
-import subprocess
+import runpy
 import sys
 
 
-def isolated_environment(environment: dict[str, str]) -> dict[str, str]:
-    result = {
-        key: value for key, value in environment.items() if not key.startswith("GIT_")
-    }
-    result.update(
+def main() -> None:
+    # This process is already dedicated to the test run. Scrub Git overrides
+    # before loading unittest or any test module, including for spawned children.
+    for key in tuple(os.environ):
+        if key.startswith("GIT_"):
+            del os.environ[key]
+    os.environ.update(
         {
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": os.devnull,
@@ -21,17 +23,12 @@ def isolated_environment(environment: dict[str, str]) -> dict[str, str]:
             "GIT_PAGER": "cat",
         }
     )
-    return result
-
-
-def main() -> int:
-    result = subprocess.run(
-        [sys.executable, "-m", "unittest", *sys.argv[1:]],
-        env=isolated_environment(dict(os.environ)),
-        check=False,
-    )
-    return result.returncode
+    # Match `python -m unittest` import resolution and CLI semantics without
+    # launching a second interpreter. Respect -P, -I and PYTHONSAFEPATH.
+    if not sys.flags.safe_path:
+        sys.path[0] = os.getcwd()
+    runpy.run_module("unittest", run_name="__main__", alter_sys=True)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
