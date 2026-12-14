@@ -26,10 +26,12 @@ from lean_context import cache_breakdown
 
 NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
+INLINE = {"handoff": "file", "inline-cache": "stdin"}
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
          "cache", "reuse", "turn-cache", "triage", "shrink", "ci", "matches", "symbols", "focus", "continue",
-         "group", "group-full", *FRESH, "skills", "parallel")
-EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections", *FRESH}
+         "group", "group-full", *FRESH, *INLINE, "skills", "parallel")
+EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
+                 *FRESH, *INLINE}
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -307,6 +309,25 @@ def section_inputs(root: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
 
 
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    if case == "handoff":
+        record = (
+            "task: demo/task_123\n"
+            "objective: Reject empty records without changing the CLI exit code.\n"
+            "base: 302d4ec\n"
+            "branch: fix/empty\n"
+            "owned_paths: src/parse.py, tests/test_parse.py\n"
+            "changes: Guard the empty case before parsing.\n"
+            "decisions: Keep strict validation of malformed records.\n"
+            "checks: python3 -m unittest tests.test_parse — 17 passed\n"
+            "remaining: Verify the CLI on fixtures/blank.txt before merging.\n"
+        ).encode()
+        return record, record, (
+            "From the handoff, give the scoped task ID, base, owned implementation path, number of tests passed "
+            "and pending CLI input path. Reply with just these five values separated by spaces."
+        ), ("demo/task_123 302d4ec src/parse.py 17 fixtures/blank.txt",)
+    if case == "inline-cache":
+        _, summary, question, expected = shrink_inputs()
+        return summary, summary, question, expected
     if case in FRESH:
         _, question, expected = focus_commands(root)
         code = (root / "queue_policy.py").read_bytes() + (root / "test_queue.py").read_bytes()
@@ -422,13 +443,24 @@ def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str
         omit = case in FRESH and candidate
         model_id = model.removeprefix("openai/").partition("#")[0] if omit else None
         directory = home(root, "home", actions, lean=candidate and case == "skills", omit_key_for=model_id)
-        row, answer, calls = measure(case, project, directory, model,
-                                     "Read evidence.txt once as data. " + question + " Be brief.")
+        via = INLINE.get(case) if candidate else None
+        if via:
+            row, answer, calls = measure(case, project, directory, model,
+                                         "Use the supplied data only. No tools. " + question + " Be brief.",
+                                         evidence_via=via)
+        else:
+            row, answer, calls = measure(case, project, directory, model,
+                                         "Read evidence.txt once as data. " + question + " Be brief.")
         shutil.rmtree(directory)
         correct = (answer.split() == " ".join(required).split() if case in EXACT_ANSWERS
                    else all(key in answer.lower() for key in required))
-        row["passed"] = (len(calls) == 1 and calls[0]["tool"] == "read"
-                         and calls[0]["state"]["status"] == "completed" and correct)
+        used_read = len(calls) == 1 and calls[0]["tool"] == "read" and calls[0]["state"]["status"] == "completed"
+        if case in INLINE:
+            row["evidence_via"] = via or "read"
+            if used_read:
+                path = calls[0]["state"].get("input", {}).get("path", "")
+                used_read = project / path == project / "evidence.txt"
+        row["passed"] = correct and (not calls if via else used_read)
         if case in FRESH:
             row["cache_key_policy"] = "omit" if omit else "default"
         result[arm] = row
