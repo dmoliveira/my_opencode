@@ -545,8 +545,11 @@ paths when records are untrusted. Health derives its index path from the config
 write path; setting `MY_OPENCODE_BG_DIR` alone does not isolate that read.
 
 Background cancellation and cleanup leave records with missing process-start
-fingerprints in `reconciling` rather than signalling the recorded PID. Identity
-checks are not atomic with signals, and a leaderless process group's origin is
+fingerprints in `reconciling` rather than signalling the recorded PID. A worker
+stopping its own command collects the child's exit status while checking the
+whole process group. This avoids waiting on a zombie leader on macOS. A live
+descendant still keeps the group active. Identity checks are not atomic with
+signals, and a leaderless process group's origin is
 not verified. See `docs/specs/intent-control-plane.md` before relying on process
 containment. Terminal record pruning and artifact deletion are deferred;
 `/bg cleanup --json` reports `terminal_retention_mode` and
