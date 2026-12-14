@@ -190,6 +190,27 @@ class ChangedChecksTest(unittest.TestCase):
                 middle.symlink_to("module.py")
                 self.assertIsNone(check_changed.importing_tests({"scripts/module.py"}))
 
+    def test_python_identifier_spellings_reach_direct_and_indirect_consumers(self):
+        files = {
+            Path("scripts/sample.py"): b"VALUE = 3\n",
+            Path("scripts/helper.py"): "from . import ｓample as api\n".encode(),
+            Path("tests/test_direct.py"): "import ſample\n".encode(),
+            Path("tests/test_sample.py"): b"import sample\n",
+            Path("tests/test_reuse.py"): "from tests import test_ｓample as suite\n".encode(),
+            Path("tests/test_client.py"): "from scripts import ｈelper\n".encode(),
+            Path("tests/test_quoted.py"): "note = 'import ſample'\n".encode(),
+            Path("tests/test_encoded.py"): b"#!/usr/bin/python\n# coding: unicode_escape\nimport \\x73ample\n",
+            Path("tests/test_cr.py"): b"\r# coding: unicode_escape\rimport \\x73ample\r",
+        }
+        with patch.object(check_changed, "import_sources", return_value=files):
+            self.assertEqual(check_changed.importing_tests({"scripts/sample.py"}), (
+                {"tests/test_direct.py", "tests/test_encoded.py", "tests/test_cr.py", "tests/test_sample.py"},
+                {"tests/test_client.py", "tests/test_reuse.py"},
+            ))
+            # Search hints must never replace the bytes passed to the parser.
+            files[Path("scripts/helper.py")] = "from . import ｓample，other\n".encode()
+            self.assertIsNone(check_changed.importing_tests({"scripts/sample.py"}))
+
     def test_snapshot_rejects_linked_parents_hardlinks_and_incomplete_reads(self):
         import code_context
 

@@ -751,11 +751,19 @@ def scan(mode: str, query: str, scope: Path, limit: int,
     keys = tuple(dict.fromkeys((key, *extra)))
     if target is None and (len(extra) >= 8 or not all(k.isidentifier() for k in keys)):
         raise ValueError("expected 1–8 identifiers")
-    if together and len(keys) < 2:
+    # Match Python's identifier normalization without rewriting the parsed
+    # source or changing literal lookups in other languages.
+    python_names = {}
+    for name in keys:
+        python_names.setdefault(unicodedata.normalize("NFKC", name), name)
+    python_keys = tuple(python_names)
+    if together and len(python_keys) < 2:
         raise ValueError("--together requires at least two distinct names")
     present = all if together else any
     lookup = "definitions" if definitions_only else mode
     word = re.compile(r"\b(?:" + "|".join(map(re.escape, keys)) + r")\b")
+    # Python identifiers can end in combining marks that \b does not recognize.
+    python_word = word if python_keys == keys and all(k.isascii() for k in keys) else None
     groups = {k: ([], [], []) for k in keys}  # definitions, tests, other references
     total = skipped = scanned = 0
     capped = False
@@ -771,16 +779,23 @@ def scan(mode: str, query: str, scope: Path, limit: int,
                 raise ValueError("unsupported file")
             text = data.decode("utf-8")
             nearby = mode == "impact" and path.stem in (f"test_{key}", f"{key}_test", f"{key}.test", f"{key}.spec")
-            if path != target and not nearby and (not present(k in text for k in keys) or not word.search(text)):
-                continue
+            python = path.suffix == ".py"
+            names = python_keys if python else keys
+            if path != target and not nearby:
+                probe = unicodedata.normalize("NFKC", text) if python else text
+                pattern = python_word if python else word
+                if not present(k in probe for k in names) or (pattern and not pattern.search(probe)):
+                    continue
             test = (nearby or "tests" in path.parts or "test" in path.parts or path.name.startswith("test_")
                     or path.stem.endswith(("_test", ".test", ".spec")))
             found = False
             with transient_ast(path):
-                hits = file_hits(path, text, lookup, target, keys, word, together)
+                hits = file_hits(path, text, lookup, target, names, word, together)
             for hit in hits:
                 found = True
                 name = key if target else hit.key
+                if python and not target:
+                    name = python_names[name]
                 group = groups[name][0 if hit.definition else 1 if test else 2]
                 if len(group) < limit:
                     label = hit.label

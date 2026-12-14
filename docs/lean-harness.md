@@ -1235,6 +1235,33 @@ scripts/code_context.py`):
 | `impact scripts/bounded_subprocess.py --scope scripts` | 193.32 ms | 165.71 ms |
 | `symbol importing_tests --scope scripts` | 62.88 ms | 57.00 ms |
 
+### Python identifier coverage
+
+Python normalizes identifiers before recording them in the AST. A search
+for the bytes `sample` used to skip `from scripts import ｓample`. The
+checker now uses normalized text to find candidates and parses the
+original bytes to confirm imports. A non-UTF-8 encoding declaration
+bypasses the text filter. When following `sample.py` to `test_sample.py`,
+the checker reuses files mentioning `sample` for that next hop only.
+`symbol`, `callers` and `impact` also recognize equivalent identifiers
+in UTF-8 Python sources without changing string literals or line numbers.
+
+In a disposable Git checkout, changing a numeric value kept the
+same-named test green but broke a client two imports away. The checker
+at `3e69da91` reported success. The updated checker ran both tests,
+caught the client failure and excluded an unrelated test. In 24 generated
+graphs, all 72 single- and multi-source queries matched the expected
+533 test memberships.
+
+On the same 285 Python files, an independent `ast.walk` over 2,947
+imports agreed with both selectors on all 114 script/test pairs for
+30 entry points. Five navigation queries produced identical results.
+In alternating in-process `checks({path})` comparisons after warm-up on
+macOS, the median of per-entry medians rose from 39.39 to 41.26 ms on
+Python 3.12 (six pairs per entry) and fell from 29.95 to 29.77 ms on
+3.14 (four pairs per entry). The median paired differences were +0.36
+and −0.07 ms, respectively.
+
 ### Concise check results
 
 `make check-changed` prints the scope, a short list of selected commands
