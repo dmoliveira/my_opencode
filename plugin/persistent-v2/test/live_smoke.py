@@ -196,8 +196,11 @@ def terminal(runtime, session):
 
     def slash(arguments="", *, name="persistent"):
         tmux("send-keys", "-l", "/" + name)
-        screen("Session permissions · default" if name == "permissions" else "Persistent goal ·")
+        suggestion = "Session permissions · default" if name == "permissions" else "Persistent goal ·"
+        screen(suggestion)
         tmux("send-keys", "Enter")
+        # Selecting the completion and submitting it are separate UI actions.
+        screen(suggestion, present=False)
         if arguments:
             tmux("send-keys", "-l", " " + arguments)
         tmux("send-keys", "Enter")
@@ -298,10 +301,13 @@ def check_permissions(runtime, state, session, other):
 
         tmux("send-keys", "C-p")
         tmux("send-keys", "-l", "Change session permissions")
-        screen("Change session permissions")
+        # The unfiltered list can already contain the option. Wait for
+        # both the typed query and the matching row before pressing Enter.
+        screen("Change session permissions", copies=2)
         tmux("send-keys", "Enter")
         screen("Permissions · this session")
         tmux("send-keys", "-l", "Full access")
+        screen("Full access", copies=2)
         tmux("send-keys", "Enter")
         screen("Permissions · Full access · /permissions")
         if clock_status(runtime, other) != {"state": "off"}:
