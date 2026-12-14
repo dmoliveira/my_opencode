@@ -174,6 +174,15 @@ For both questions at once, use `make context BRIEF=1 CACHE=1` or
 `python3 scripts/lean_context.py --brief --cache`. One text-free snapshot
 shows room until compaction, the cost of the first request, and how much
 uncached input came from prompt growth versus a prior-size gap.
+
+If a single follow-up has a prior-size gap of at least 2,048 tokens,
+`Peak gap` identifies the largest one. Both cache views show the previous
+and current prompt sizes and the reported read for that step. `next read`
+is the immediately following step's read, including zero. It is omitted
+at the end of the window or across a shrink, checkpoint, invalid boundary
+or missing count. Compare [the two reads](lean-harness.md#locating-a-large-gap)
+before treating one drop as a continuing problem.
+
 `Growth by primary` groups uncached growth across comparable follow-ups
 by the step's primary category. It shows the largest three known categories
 and groups the rest, including unknowns, under `other`. A step can mix
