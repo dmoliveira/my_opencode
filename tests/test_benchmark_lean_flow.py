@@ -91,6 +91,20 @@ class FlowBenchmarkTests(unittest.TestCase):
         self.assertEqual([r["passed"] for r in report["baseline"]], [True, True])
         self.assertEqual([r["passed"] for r in report["candidate"]], [False, False])
 
+    def test_order_needs_both_uncached_deltas_even_when_the_aggregate_flags_the_loss(self):
+        verdict = b"task_uncached_prompt_regression"
+        aggregate = verdict + b"\nprompt -417/-417; reads -1408/-128; uncached +702"
+        with (
+            patch.object(flow, "cache_views", return_value=(verdict, aggregate)) as evaluate,
+            self.assertRaisesRegex(RuntimeError, "lost trial evidence"),
+        ):
+            flow.inputs("order", Path.cwd(), Path.cwd())
+        self.assertTrue(evaluate.call_args.kwargs["by_order"])
+        trials = evaluate.call_args.args[2]
+        self.assertEqual([r["cached_prompt_tokens"] for r in trials["candidate"]], [0, 1280])
+        self.assertEqual([r["task_id"] for r in trials["baseline"]],
+                         ["lookup:baseline-first", "lookup:candidate-first"])
+
     def test_pr_rejects_a_snapshot_pointing_to_the_passing_job_of_the_same_name(self):
         def replay(root, *args):
             data = (root / "results.log").read_bytes()
