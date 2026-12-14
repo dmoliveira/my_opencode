@@ -53,6 +53,24 @@ def cache_share(counts: dict) -> str:
     return f"{fields[1] / sum(fields):.1%}"
 
 
+def session_totals(info: dict | None, session: str) -> str | None:
+    """Use only the requested session's cumulative prompt counters, never its title or metadata."""
+    if not isinstance(info, dict) or info.get("id") != session:
+        return None
+    tokens = info.get("tokens")
+    if not isinstance(tokens, dict) or not isinstance(tokens.get("cache"), dict):
+        return None
+    uncached, read, write = tokens.get("input"), tokens["cache"].get("read"), tokens["cache"].get("write")
+    if not all(type(n) is int and n >= 0 for n in (uncached, read, write)):
+        return None
+    uncached += write
+    prompt = uncached + read
+    if not prompt:
+        return "Session prompt: 0 (cache read share unavailable)"
+    return (f"Session prompt: {prompt:,} = {read:,} cache reads ({read / prompt:.1%})"
+            f" + {uncached:,} uncached (includes {write:,} writes)")
+
+
 def step_read(step: dict) -> int | None:
     """A reported zero is meaningful; an absent or contradictory counter is not."""
     if not isinstance(step, dict):
@@ -458,35 +476,60 @@ def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None
     return lines, warnings
 
 
+def session_view(session: str, usage_path: str, *, brief: bool, cache: bool, totals: bool) -> int:
+    info_path = f"session/{session}"
+    if totals and (brief or cache):
+        # These are independent snapshots. Report them separately; subtracting
+        # one from the other would assume an atomic cut across two endpoints.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            snapshot, info = pool.map(get, (usage_path, info_path))
+    else:
+        snapshot = get(usage_path) if brief or cache else None
+        info = get(info_path) if totals else None
+
+    status = 0
+    lines, warnings = [], []
+    if brief or cache:
+        try:
+            if not isinstance(snapshot, dict) or not snapshot or snapshot.get("sessionID", session) != session:
+                raise ValueError
+            if cache:
+                if brief:
+                    lines, warnings = pressure_report(snapshot)
+                lines.extend(cache_breakdown(snapshot["steps"], brief=brief))
+            else:
+                lines, warnings = usage_report(snapshot, brief=True)
+        except (TypeError, KeyError, AttributeError, ValueError):
+            lines = ["Context unavailable: check the current session and OpenCode V2 service."]
+            warnings = []
+            status = 1
+    if totals:
+        result = session_totals(info, session)
+        if result is None:
+            status = 1
+        lines.append(result or "Session totals unavailable: check the current session and OpenCode V2 service.")
+    print(*lines, sep="\n")
+    if warnings:
+        print("Warnings: " + "; ".join(warnings))
+    return status
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--brief", action="store_true", help="current session pressure; one service read")
     parser.add_argument("--cache", action="store_true",
                         help="split growth from gaps and locate large gaps; add --brief for pressure and growth by primary")
+    parser.add_argument("--totals", action="store_true",
+                        help="session prompt totals across compactions; one additional read with --brief or --cache")
     args = parser.parse_args(argv)
     session = os.getenv("OPENCODE_SESSION_ID", "")
     usage_path = (f"experimental/session/{quote(session, safe='')}/context/usage?topItems=1&includeText=false"
                   if re.fullmatch(r"ses_[A-Za-z0-9_-]+", session) else None)
-    if args.brief or args.cache:
+    if args.brief or args.cache or args.totals:
         if not usage_path:
             print("Context unavailable: session views require an active OPENCODE_SESSION_ID.")
             return 1
-        try:
-            snapshot = get(usage_path)
-            if not isinstance(snapshot, dict) or not snapshot:
-                raise ValueError
-            if args.cache:
-                lines, warnings = pressure_report(snapshot) if args.brief else ([], [])
-                lines.extend(cache_breakdown(snapshot["steps"], brief=args.brief))
-            else:
-                lines, warnings = usage_report(snapshot, brief=True)
-        except (TypeError, KeyError, AttributeError, ValueError):
-            print("Context unavailable: check the current session and OpenCode V2 service.")
-            return 1
-        print(*lines, sep="\n")
-        if warnings:
-            print("Warnings: " + "; ".join(warnings))
-        return 0
+        return session_view(session, usage_path, brief=args.brief, cache=args.cache, totals=args.totals)
     query = "?" + urlencode({"location[directory]": str(ROOT)})
     paths = [name + query for name in ("config", "skill", "plugin", "mcp", "agent")]
     if usage_path:

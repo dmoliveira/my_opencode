@@ -70,7 +70,8 @@ and documentation. `make validate` runs those checks before the test suite.
 
 `make context BRIEF=1 CACHE=1` checks compaction headroom, checkpoint cost
 and uncached growth in one V2 service read. Use `BRIEF=1` alone for pressure
-or `CACHE=1` alone for individual peaks. `make context` also checks configuration.
+or `CACHE=1` alone for individual peaks. `TOTALS=1` shows prompt use across
+compactions, by itself or alongside either view. `make context` also checks configuration.
 `make integration-check` checks shared links and `oc`. `make benchmark` compares
 workflows on a temporary database. All three run without a model request.
 
