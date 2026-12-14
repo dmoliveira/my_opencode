@@ -577,7 +577,8 @@ def focus_file(path: Path, terms: list[str], start: int, limit: int, context: in
     return Page(header, hits, blocks, (row, offset), matches)
 
 
-def focus(requests: list[tuple[Path, str]], line: int | None, limit: int, budget: int, context: int | None) -> bytes:
+def focus(requests: list[tuple[Path, str]], line: int | None, limit: int, budget: int, context: int | None,
+          *, resume: list[int] | None = None) -> bytes:
     if not 1 <= len(requests) <= 8 or (context is not None and not 0 <= context <= 8):
         raise ValueError("use 1–8 literals and 0–8 lines of context")
     grouped: dict[Path, list[str]] = {}
@@ -589,12 +590,25 @@ def focus(requests: list[tuple[Path, str]], line: int | None, limit: int, budget
         grouped.setdefault(path, []).append(term)
     if line is not None and len(grouped) != 1:
         raise ValueError("--line requires one file")
-    if limit < len(grouped) or budget < 128 * len(grouped):
-        raise ValueError("allow at least one match and 128 bytes per file")
+    if resume is not None:
+        if (line is not None or len(resume) != len(grouped)
+                or not any(resume) or any(n < 0 for n in resume)):
+            raise ValueError("use --resume with one next hit per distinct file, 0 for finished files")
+        starts = resume
+    else:
+        starts = [line or 1] * len(grouped)
+    active = sum(n > 0 for n in starts)
+    if limit < active or budget < 128 * active:
+        raise ValueError("allow at least one match and 128 bytes per active file")
     items = []
-    for path in sources(list(grouped)):
+    for path, start in zip(sources(list(grouped)), starts, strict=True):
+        if not start:
+            continue
         with transient_ast(path):
-            items.append(focus_file(path, grouped[path], line or 1, limit, context))
+            page = focus_file(path, grouped[path], start, limit, context)
+        if resume is not None and (not page.numbers or page.numbers[0] != start):
+            raise ValueError("resume line no longer matches; check file order or repeat the original search")
+        items.append(page)
     return render_pages(items, limit, budget)
 
 
@@ -803,6 +817,8 @@ def main() -> int:
     parser.add_argument("-e", "--literal", action="append", metavar="TEXT",
                         help="focus PATH [PATH ...] -e TEXT: shared literal across files (repeatable)")
     parser.add_argument("--line", type=int, help="show/resolve/focus: start at this absolute line")
+    parser.add_argument("--resume", type=int, nargs="+", action="extend", metavar="N",
+                        help="focus: next matching line per distinct file in request order; 0 skips a finished file")
     parser.add_argument("--context", type=int, help="focus: fix adjacent lines per side (0–8; default 1, 0 if crowded)")
     parser.add_argument("--scope", type=Path, default=Path("."), help="limit search to a relative directory or file")
     parser.add_argument("--limit", type=int, help="results (default 25), or source lines for show/resolve (default 100)")
@@ -816,6 +832,8 @@ def main() -> int:
         parser.error("--whole requires show or resolve")
     if args.context is not None and args.mode != "focus":
         parser.error("--context requires focus")
+    if args.resume is not None and args.mode != "focus":
+        parser.error("--resume requires focus")
     if args.literal is not None and (args.mode != "focus" or args.also):
         parser.error("-e requires focus and cannot be combined with --also")
     if args.mode in ("show", "focus"):
@@ -845,7 +863,7 @@ def main() -> int:
                 requests = [(Path(args.query), symbol) for symbol in args.definition]
                 requests.extend((Path(path), symbol) for path, symbol in args.also)
             if args.mode == "focus":
-                output = focus(requests, args.line, args.limit, args.max_bytes, args.context)
+                output = focus(requests, args.line, args.limit, args.max_bytes, args.context, resume=args.resume)
             else:
                 output = show(requests, args.line, args.limit, args.max_bytes, whole=args.whole)
             sys.stdout.buffer.write(output)
