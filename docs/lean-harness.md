@@ -20,7 +20,8 @@ python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unkn
 
 Review compares a sequential staged preview with the new helper on two
 seeded boundary errors. Checks, outline and definition compare raw versus selected
-evidence. `traceback` compares a seven-failure unittest log with the fourth
+evidence. `report` compares [mixed diagnostics and a unittest-only summary](#isolating-unittest-reports)
+from one failed run. `traceback` compares a seven-failure unittest log with the fourth
 block replayed from that same log. `callers` compares two reference lists
 and a file outline with a batch of caller lookups. Substitute `--case together`
 for `--case callers` to use `--together` on the same question. These are two
@@ -531,6 +532,41 @@ Uncached input fell 16.1% overall, but the second trial **failed the
 strict check** by 167 tokens. The archived usage counts showed identical
 initial inputs within each pair (1,263 and 1,261 respectively), all with
 zero reads. The entire difference came after reading the evidence.
+
+### Isolating unittest reports
+
+`--view unittest` is useful when tests print expected failures while
+exercising error paths. It shows completed Python reports with the same
+failure numbers as `--view checks`. Use `checks` for a mixed build where
+compiler or setup diagnostics also matter. Both support live commands and
+[saved log replay](quickstart.md#filter-large-command-results).
+
+In one 14,370-byte validation log, `checks` included five unrelated lines
+from setup and test fixtures. With the same 2,400-byte budget, `unittest`
+reduced the preview from 1,535 to 327 bytes. It kept the method, both
+compared values, file and line, test count, failure and skip totals, and
+added the failing subtest label (`hang`). `--failure 1` replayed the
+608-byte traceback. Twelve alternating pairs after warm-up took 34.30
+and 34.05 ms median (Python 3.12 on macOS).
+
+```sh
+python3 tests/benchmark_lean_flow.py --case report --both-orders --model 'openai/gpt-6.3-astra#low' > report.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input report.json
+```
+
+The benchmark runs four tests once. A passing test prints 16 errors and
+16 warnings; the others produce one actual error, a failure and a skip.
+Both views contain all six requested facts. All four OpenCode 2.5.1 runs
+identified the two methods, their messages and both counts exactly, with
+one read and two model requests each.
+
+Evidence fell from 1,975 to 459 bytes per run. Initial prompts were
+1,241 tokens with no reads. Each follow-up read 1,152 cached tokens
+and the focused prompt was 354 tokens shorter. Across both orders,
+uncached input fell from 3,808 to 3,100 (18.6%) and total tokens from
+6,182 to 5,474. Strict evaluation **flagged latency**: 10.725 → 10.893 s
+(+170 ms baseline-first, −2 ms candidate-first). These times measure model
+consumption of precomputed evidence.
 
 ### Search and CI replay
 

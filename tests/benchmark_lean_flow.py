@@ -30,10 +30,10 @@ FRESH = ("fresh", "fresh-code")
 INLINE = {"handoff": "file", "inline-cache": "stdin"}
 GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
 SECTIONS = ("Mailbox backfill", "Index repair")
-CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
-         "cache", "reuse", "turn-cache", "triage", "gap", "shrink", "ci", "matches", "symbols", "focus", "continue",
+CASES = ("review", "checks", "report", "traceback", "outline", "definition", "sections", "related", "resolve", "callers",
+         "together", "cache", "reuse", "turn-cache", "triage", "gap", "shrink", "ci", "matches", "symbols", "focus", "continue",
          "group", "group-full", "receipt", *FRESH, *INLINE, *GUIDES, "skills", "parallel")
-EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
+EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections", "report",
                  *FRESH, *INLINE}
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
@@ -70,6 +70,50 @@ def home(root: Path, name: str, actions: list[str], *, lean: bool = False, comma
     return directory
 
 
+def failing_suite(root: Path) -> bytes:
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-m", "unittest", "discover"], cwd=root,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10, check=False,
+    )
+    if result.returncode != 1:
+        raise RuntimeError("expected a failing unittest fixture")
+    return result.stdout
+
+
+def report_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """A passing test exercises negative probes alongside a real error, failure and skip."""
+    (root / "test_queue.py").write_text(
+        "import unittest\n"
+        "class Queue(unittest.TestCase):\n"
+        "    def test_probes(self):\n"
+        "        for name in ('read', 'write', 'merge', 'export'):\n"
+        "            for fault in ('empty_header', 'stale_key', 'missing_record', 'duplicate_tag'):\n"
+        "                print(f'error: {name} rejected sample: {fault}', flush=True)\n"
+        "                print(f'warning: {name} fixture rollback after {fault}', flush=True)\n"
+        "    def test_resume(self): raise ValueError('invalid_cursor')\n"
+        "    def test_publish(self): self.fail('stale_revision')\n"
+        "    @unittest.skip('offline')\n"
+        "    def test_remote(self): pass\n"
+    )
+    full = failing_suite(root)
+    if b"FAILED (failures=1, errors=1, skipped=1)" not in full:
+        raise RuntimeError("unexpected mixed unittest fixture")
+    log = root / "suite.log"
+    log.write_bytes(full)
+    views = [run(root, sys.executable, "-B", str(shared / "scripts/agent_bash.py"), "--from-log", str(log),
+                 "--view", view, "--max-bytes", "2400") for view in ("checks", "unittest")]
+    markers = (b"ERROR: test_resume", b"invalid_cursor", b"FAIL: test_publish", b"stale_revision",
+               b"Ran 4 tests", b"skipped=1")
+    if (log.read_bytes() != full or any(marker not in data for data in views for marker in markers)
+            or b"empty_header" not in views[0] or b"empty_header" in views[1]):
+        raise RuntimeError("unexpected unittest projections; check the shared runner")
+    return *views, (
+        "From the unittest report, give the ERROR method and its one-word exception message, "
+        "the FAIL method and its one-word assertion message, then the test count run and count skipped. "
+        "Reply with just those six values separated by spaces."
+    ), ("test_resume invalid_cursor test_publish stale_revision 4 1",)
+
+
 def traceback_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     """One real unittest run supplies both arms, including the subtest ordering."""
     cases = [
@@ -84,12 +128,8 @@ def traceback_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple
         "            with self.subTest(profile=profile):\n"
         "                self.assertSetEqual({actual}, {expected})\n"
     )
-    result = subprocess.run(
-        [sys.executable, "-I", "-B", "-m", "unittest", "discover"], cwd=root,
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10, check=False,
-    )
-    full = result.stdout
-    if result.returncode != 1 or full.count(b"\nFAIL: ") != len(cases):
+    full = failing_suite(root)
+    if full.count(b"\nFAIL: ") != len(cases):
         raise RuntimeError("unexpected unittest failure fixture")
     log = root / "suite.log"
     log.write_bytes(full)
@@ -352,6 +392,8 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         return section_inputs(root)
     if case in ("ci", "matches"):
         return log_inputs(case, root, shared)
+    if case == "report":
+        return report_inputs(root, shared)
     if case == "traceback":
         return traceback_inputs(root, shared)
     if case in ("callers", "together"):
@@ -463,6 +505,8 @@ def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str
         correct = (answer.split() == " ".join(required).split() if case in EXACT_ANSWERS
                    else all(key in answer.lower() for key in required))
         used_read = len(calls) == 1 and calls[0]["tool"] == "read" and calls[0]["state"]["status"] == "completed"
+        if case == "report":
+            row["evidence_bytes"] = len(new if candidate else old)
         if case in INLINE:
             row["evidence_via"] = via or "read"
             if used_read:
