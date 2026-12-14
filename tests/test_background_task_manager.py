@@ -988,13 +988,21 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                 ttl_seconds=1,
                 state_path=self.root / "leases.json",
             )
-            with patch.object(bg, "heartbeat_lease", side_effect=fail_after_initial):
+            with (
+                patch.object(bg, "heartbeat_lease", side_effect=fail_after_initial),
+                patch.object(keeper._stop, "wait", wraps=keeper._stop.wait) as scheduled,
+            ):
                 keeper.start()
-                for _ in range(100):
-                    if keeper.lease_lost:
-                        break
-                    time.sleep(0.03)
-                keeper.stop()
+                try:
+                    self.assertTrue(keeper._lease_lost.wait(timeout=3))
+                finally:
+                    keeper.stop()
+            # Check the real renewal schedule independently of the controlled
+            # lease clock used to exercise slow settlement.
+            scheduled.assert_called_once()
+            (delay,) = scheduled.call_args.args
+            self.assertGreater(delay, 0)
+            self.assertLess(delay, keeper.ttl_seconds)
             self.assertGreaterEqual(calls, 2)
             self.assertTrue(keeper.lease_lost)
             self.assertFalse(keeper.superseded)
@@ -1059,20 +1067,45 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                 leases.lease_status(state_path=self.root / "leases.json")["count"],
             )
 
-    def test_settlement_heartbeats_until_terminal_projection(self) -> None:
-        receipt_entered = threading.Event()
-        release_receipt = threading.Event()
-        real_write_receipt = bg._write_terminal_receipt
+    def assert_renews_during_settlement(self, phase: str) -> None:
+        progress = threading.Condition()
+        record = bg._record_attempt_heartbeat
+        settle = getattr(bg, phase)
+        status = partial(leases.lease_status, state_path=self.root / "leases.json")
 
-        def delayed_receipt(*args, **kwargs):
-            receipt_entered.set()
-            self.assertTrue(release_receipt.wait(timeout=5))
-            return real_write_receipt(*args, **kwargs)
+        def notify_after_commit(*args, **kwargs):
+            record(*args, **kwargs)
+            with progress:
+                progress.notify_all()
+
+        def projected() -> bool:
+            current = bg._snapshot_job(job["id"])
+            assert current is not None
+            attempt = bg.current_attempt(current)
+            assert attempt is not None
+            return attempt["heartbeat_at"] == leases._iso_from_ms(leases._now_ms())
+
+        def delayed_settlement(*args, **kwargs):
+            (original,) = status()["leases"]
+            # Advance only the lease store clock. The real periodic thread must
+            # renew and project twice, crossing the original one-second expiry.
+            with progress:
+                for _ in range(2):
+                    lease_time.time_ns.return_value += 600_000_000
+                    self.assertTrue(progress.wait_for(projected, timeout=5), phase)
+            (renewed,) = status()["leases"]
+            self.assertEqual(original["lease_id"], renewed["lease_id"])
+            self.assertEqual(original["fencing_token"], renewed["fencing_token"])
+            self.assertGreater(renewed["heartbeat_at"], original["expires_at"])
+            self.assertFalse(renewed["expired"])
+            return settle(*args, **kwargs)
 
         with (
             self.patched_store(),
             patch.object(bg, "LEASE_EXECUTION_ENABLED", True),
+            patch.object(leases, "time", wraps=time) as lease_time,
         ):
+            lease_time.time_ns.return_value = time.time_ns()
             job, config_path = self.enqueue_lease(
                 [sys.executable, "-c", "pass"],
                 ttl_seconds=1,
@@ -1083,79 +1116,21 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                     "make_oc_runner",
                     return_value=self.source_runner(config_path),
                 ),
-                patch.object(
-                    bg,
-                    "_write_terminal_receipt",
-                    side_effect=delayed_receipt,
-                ),
+                patch.object(bg, "_record_attempt_heartbeat", notify_after_commit),
+                patch.object(bg, phase, side_effect=delayed_settlement) as observed,
             ):
                 _, leased, _ = bg._reserve_jobs(
                     job_id=job["id"], max_jobs=1, lease_max_concurrency=1
                 )
-                with ThreadPoolExecutor(max_workers=1) as executor:
-                    future = executor.submit(bg._run_lease_job, leased[0])
-                    self.assertTrue(receipt_entered.wait(timeout=5))
-                    time.sleep(1.2)
-                    lease_report = leases.lease_status(
-                        state_path=self.root / "leases.json"
-                    )
-                    self.assertEqual(1, lease_report["count"])
-                    self.assertFalse(lease_report["leases"][0]["expired"])
-                    release_receipt.set()
-                    self.assertEqual(("completed", 0), future.result(timeout=10))
-            self.assertEqual(
-                0,
-                leases.lease_status(state_path=self.root / "leases.json")["count"],
-            )
+                self.assertEqual(("completed", 0), bg._run_lease_job(leased[0]))
+                observed.assert_called_once()
+            self.assertEqual(0, status()["count"])
+
+    def test_settlement_heartbeats_until_terminal_projection(self) -> None:
+        self.assert_renews_during_settlement("_write_terminal_receipt")
 
     def test_settlement_heartbeats_through_terminal_receipt_validation(self) -> None:
-        validation_entered = threading.Event()
-        release_validation = threading.Event()
-        real_validate_receipt = bg._validate_terminal_receipt
-
-        def delayed_validation(*args, **kwargs):
-            validation_entered.set()
-            self.assertTrue(release_validation.wait(timeout=5))
-            return real_validate_receipt(*args, **kwargs)
-
-        with (
-            self.patched_store(),
-            patch.object(bg, "LEASE_EXECUTION_ENABLED", True),
-        ):
-            job, config_path = self.enqueue_lease(
-                [sys.executable, "-c", "pass"],
-                ttl_seconds=1,
-            )
-            with (
-                patch.object(
-                    bg,
-                    "make_oc_runner",
-                    return_value=self.source_runner(config_path),
-                ),
-                patch.object(
-                    bg,
-                    "_validate_terminal_receipt",
-                    side_effect=delayed_validation,
-                ),
-            ):
-                _, leased, _ = bg._reserve_jobs(
-                    job_id=job["id"], max_jobs=1, lease_max_concurrency=1
-                )
-                with ThreadPoolExecutor(max_workers=1) as executor:
-                    future = executor.submit(bg._run_lease_job, leased[0])
-                    self.assertTrue(validation_entered.wait(timeout=5))
-                    time.sleep(1.2)
-                    lease_report = leases.lease_status(
-                        state_path=self.root / "leases.json"
-                    )
-                    self.assertEqual(1, lease_report["count"])
-                    self.assertFalse(lease_report["leases"][0]["expired"])
-                    release_validation.set()
-                    self.assertEqual(("completed", 0), future.result(timeout=10))
-            self.assertEqual(
-                0,
-                leases.lease_status(state_path=self.root / "leases.json")["count"],
-            )
+        self.assert_renews_during_settlement("_validate_terminal_receipt")
 
     def test_heartbeat_loss_during_receipt_validation_blocks_projection(self) -> None:
         validation_entered = threading.Event()
@@ -1904,7 +1879,9 @@ raise SystemExit(0 if release.exists() else 3)
         with (
             self.patched_store(),
             patch.object(bg, "LEASE_EXECUTION_ENABLED", True),
+            patch.object(leases, "time", wraps=time) as lease_time,
         ):
+            lease_time.time_ns.return_value = time.time_ns()
             job, config_path = self.enqueue_lease(
                 [sys.executable, "-c", "import time; time.sleep(30)"],
                 ttl_seconds=1,
@@ -1931,7 +1908,6 @@ raise SystemExit(0 if release.exists() else 3)
                             "status": "running",
                             "worker_pid": os.getpid(),
                             "worker_start_fingerprint": worker_start,
-                            "heartbeat_at": "2000-01-01T00:00:00Z",
                             "pid": child.pid,
                             "pgid": child.pid,
                             "process_start_fingerprint": process_start,
@@ -1947,14 +1923,29 @@ raise SystemExit(0 if release.exists() else 3)
                     pid=child.pid,
                     process_start_fingerprint=process_start,
                 )
-                time.sleep(1.1)
-                report = bg.reconcile_lease_jobs()
-                self.assertEqual(1, report["reconciling"])
-                child.wait(timeout=5)
+                # Hold the worker timestamp fresh so the lease check itself
+                # distinguishes one millisecond before expiry from expiry.
+                heartbeat = bg.parse_iso(attempt["heartbeat_at"])
+                assert heartbeat is not None
+                with patch.object(bg, "now_utc", return_value=heartbeat):
+                    lease_time.time_ns.return_value += 999_000_000
+                    self.assertEqual(1, bg.reconcile_lease_jobs()["active"])
+                    self.assertIsNone(child.poll())
+                    lease_time.time_ns.return_value += 1_000_000
+                    # Reconciliation has only a recorded PID. Reap the test's
+                    # child concurrently, as its spawning worker would.
+                    with ThreadPoolExecutor(max_workers=1) as executor:
+                        exit_code = executor.submit(child.wait, timeout=5)
+                        report = bg.reconcile_lease_jobs()
+                        self.assertEqual(1, report["reconciling"])
+                        self.assertEqual(-signal.SIGTERM, exit_code.result(timeout=5))
                 self.assertFalse(bg.is_process_group_alive(child.pid))
                 reconciled = bg._snapshot_job(job["id"])
                 assert reconciled is not None
                 self.assertEqual("reconciling", reconciled["status"])
+                self.assertEqual(
+                    "worker_lost_after_start", reconciled["attempts"][0]["failure_class"]
+                )
             finally:
                 if child.poll() is None:
                     bg.terminate_process(child.pid, child.pid)
