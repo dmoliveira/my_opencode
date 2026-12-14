@@ -58,6 +58,7 @@ class IntegrationChecks(unittest.TestCase):
         self.assertIn("agent_bash.py --match-start", output)
         self.assertIn("check_lanes.py --verify", output)
         self.assertIn("check_lanes.py --tips", output)
+        self.assertIn("checkout_summary.py roots", output)
         self.assertEqual(self.preflight(self.root)[0], 1)
 
     def test_task_only_pickup_is_flagged_before_config_access(self):
@@ -107,6 +108,8 @@ class IntegrationChecks(unittest.TestCase):
         runner.write_text(runner.read_text().replace('["matches"', '["ci", "actions", "pr", "unittest", "matches"')
                           + 'p.add_argument("--failure-start")\n')
         lanes.write_text(lanes.read_text() + 'p.add_argument("--tips", action="store_true")\n')
+        self.assertIn("checkout_summary.py roots", self.preflight(tools)[1])
+        (scripts / "checkout_summary.py").write_text('p.add_argument("roots", nargs="+")\n')
         self.assertEqual(self.preflight(tools)[0], 0)
         self.assertFalse(marker.exists())
         (self.root / "AGENTS.md").unlink()

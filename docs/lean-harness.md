@@ -39,6 +39,8 @@ request](#one-request-handoffs) with a separate file read.
 [`build` with `handoff-reader`](#tool-free-handoff-reader).
 `reader-batch` holds the reader fixed and [groups three records](#grouping-handoffs).
 `lane-tips` compares [two reports about the same four writers](#verified-writer-tips).
+`checkout-summary` compares [three local checkout reports](#local-checkout-handoffs)
+with Git's file-by-file status for the same roots.
 `--case ci`, `--case actions`, `--case actions-report` and `--case matches`
 replay an entire saved log versus a job summary, [failed step excerpts](#failed-actions-steps)
 or a file index. `--case pr` and `--case pr-file` measure
@@ -191,6 +193,46 @@ the same comparison used two vs four reviewer requests and 6,049 vs
 11,180 serialized message bytes. This measures request size, not billed
 tokens or review accuracy. On 41 files per layer, page two reached all
 four last files, and `file 164` isolated the last untracked file.
+
+### Local checkout handoffs
+
+Use `python3 "$shared/scripts/checkout_summary.py" . ../client ../docs`
+for local revisions and pending work across repositories or linked worktrees.
+The command reads up to eight roots in argument order, with at most four
+concurrent Git calls. `clean` refers to the index and worktree, independent
+of divergence. `vs origin/main +0 -0` refers to the local tracking ref.
+`?` means the distance is unknown; `no-upstream` means Git reported none.
+An unborn HEAD appears as `(initial)`. Zero change counts are omitted.
+Conflicts have a separate count. Renames count as deletion and addition.
+Use [lane verification](#verified-writer-tips) for writer ownership and ancestry.
+
+The comparison used `git status --porcelain=v2 --branch --ahead-behind -z`
+with renames disabled, all untracked files and submodule changes included.
+Each row agreed with independent branch, revision, ahead/behind, diff and
+untracked-file queries on Python 3.12 and 3.14.
+
+| Checkouts | Git bytes | Summary bytes | Parallel Git ms | Summary CLI ms |
+| --- | ---: | ---: | ---: | ---: |
+| Five local roots | 1,485 | 431 | 28.10 | 77.46 |
+| Eight disposable worktrees | 7,071 | 739 | 28.39 | 84.23 |
+
+These are medians from 12 alternating pairs on macOS with Python 3.12.
+The CLI includes interpreter startup; the parallel Git probes used an
+existing process. The smaller handoff cost about 50 ms extra per batch.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case checkout-summary --both-orders --model 'openai/gpt-6.3-astra#low' > checkouts.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input checkouts.json
+```
+
+The reader fixture uses three checkouts of two disposable repositories.
+One branch diverged and a staged change was reversed in the worktree.
+The attachment used numbered, newline-delimited status reports or the
+corresponding summary (841 → 241 bytes). OpenCode 2.5.1 returned four
+exact answers, one turn each, with no tools or cache reads. Uncached input
+fell from 1,774 to 1,332 tokens (24.9%), and total tokens from 1,816 to
+1,374. Elapsed time fell from 5.417 to 5.022 seconds. **Strict evaluation
+failed** on per-task latency: −0.456 s baseline-first, +0.061 s candidate-first.
 
 ### Verified writer tips
 
