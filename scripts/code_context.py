@@ -336,6 +336,7 @@ class Page(NamedTuple):
     numbers: range | list[int]
     rows: list[bytes]
     anchor: tuple[str, int] | None = None
+    matches: list[bytes] | None = None
 
     def more(self, count: int) -> bytes:
         return f"[more: --line {self.numbers[count]}]\n".encode() if count < len(self.numbers) else b""
@@ -343,10 +344,30 @@ class Page(NamedTuple):
     def size(self, count: int) -> int:
         return len(self.header.encode()) + 1 + sum(map(len, self.rows[:count])) + len(self.more(count))
 
+    def fitting(self, rows: list[bytes], count: int, budget: int) -> int:
+        """Count complete results, reserving the actual continuation when needed."""
+        used = 0
+        best = 0
+        for i, row in enumerate(rows[:count], 1):
+            used += len(row)
+            if used > budget:
+                break
+            # The last line can cost fewer bytes than the footer it replaces.
+            if used + len(self.more(i)) <= budget:
+                best = i
+        return best
+
     def render(self, count: int, budget: int) -> bytes:
         if self.size(count) <= budget:
             return self.header.encode() + b"\n" + b"".join(self.rows[:count]) + self.more(count)
         output = bytearray(bounded(self.header, budget // 3) + b"\n")
+        if self.matches and count > 1:
+            # Only default focus can trade neighbors for more literal hits.
+            room = budget - len(output)
+            kept = self.fitting(self.matches, count, room)
+            if kept > max(1, self.fitting(self.rows, count, room)):
+                body = b"".join(self.matches[:kept]) + self.more(kept)
+                return bounded(self.header, budget - len(body) - 1) + b"\n" + body
         for i, row in enumerate(self.rows[:count]):
             if len(output) + len(row) + len(self.more(i + 1)) <= budget:
                 output.extend(row)
@@ -511,7 +532,10 @@ def focus_owners(rows: list[str], tree: ast.Module | None, numbers: list[int]) -
     return owners
 
 
-def focus_file(path: Path, terms: list[str], start: int, limit: int, context: int) -> Page:
+def focus_file(path: Path, terms: list[str], start: int, limit: int, context: int | None) -> Page:
+    matches = [] if context is None else None
+    if context is None:
+        context = 1
     rows, tree = parse_source(path)
     if rows[-1] == "":
         rows.pop()  # A terminal newline is not an extra context line.
@@ -545,14 +569,16 @@ def focus_file(path: Path, terms: list[str], start: int, limit: int, context: in
             last += 1
         body = "".join(f"{n}{':' if n == hit else '-'} {rows[n - 1]}\n" for n in range(first, last + 1))
         blocks.append((label + body).encode())
+        if matches is not None:
+            matches.append(blocks[-1] if first == last else f"{label}{hit}: {rows[hit - 1]}\n".encode())
         previous = last
     row = rows[hits[0] - 1]
     offset = min(row.index(term) for term in terms if term in row)
-    return Page(header, hits, blocks, (row, offset))
+    return Page(header, hits, blocks, (row, offset), matches)
 
 
-def focus(requests: list[tuple[Path, str]], line: int | None, limit: int, budget: int, context: int) -> bytes:
-    if not 1 <= len(requests) <= 8 or not 0 <= context <= 8:
+def focus(requests: list[tuple[Path, str]], line: int | None, limit: int, budget: int, context: int | None) -> bytes:
+    if not 1 <= len(requests) <= 8 or (context is not None and not 0 <= context <= 8):
         raise ValueError("use 1–8 literals and 0–8 lines of context")
     grouped: dict[Path, list[str]] = {}
     for path, term in requests:
@@ -608,6 +634,20 @@ def render_pages(results: list[Page], limit: int, budget: int, *, whole: bool = 
     counts = shares([len(item.rows) for item in items], limit)
     sizes = [item.size(count) for item, count in zip(items, counts, strict=True)]
     budgets = shares(sizes, budget)
+    if len(items) > 1 and sum(sizes) > budget and any(item.matches for item in items):
+        # A short file's optional neighbors can force a continuation in
+        # another file even when all requested matches fit together.
+        compact = [item._replace(rows=item.matches) if item.matches else item for item in items]
+        saved = [size - page.size(n) for size, page, n in zip(sizes, compact, counts, strict=True)]
+        needed = sum(sizes) - budget
+        if sum(saved) >= needed:
+            for i in sorted(range(len(items)), key=saved.__getitem__, reverse=True):
+                items[i] = compact[i]
+                sizes[i] -= saved[i]
+                needed -= saved[i]
+                if needed <= 0:
+                    break
+            budgets = sizes
     return b"".join(item.render(count, portion)
                     for item, count, portion in zip(items, counts, budgets, strict=True))
 
@@ -763,7 +803,7 @@ def main() -> int:
     parser.add_argument("-e", "--literal", action="append", metavar="TEXT",
                         help="focus PATH [PATH ...] -e TEXT: shared literal across files (repeatable)")
     parser.add_argument("--line", type=int, help="show/resolve/focus: start at this absolute line")
-    parser.add_argument("--context", type=int, help="focus: adjacent lines per side (default 1, max 8)")
+    parser.add_argument("--context", type=int, help="focus: fix adjacent lines per side (0–8; default 1, 0 if crowded)")
     parser.add_argument("--scope", type=Path, default=Path("."), help="limit search to a relative directory or file")
     parser.add_argument("--limit", type=int, help="results (default 25), or source lines for show/resolve (default 100)")
     parser.add_argument("--max-bytes", type=int, default=3200, help="total output budget (default 3200)")
@@ -805,8 +845,7 @@ def main() -> int:
                 requests = [(Path(args.query), symbol) for symbol in args.definition]
                 requests.extend((Path(path), symbol) for path, symbol in args.also)
             if args.mode == "focus":
-                output = focus(requests, args.line, args.limit, args.max_bytes,
-                               1 if args.context is None else args.context)
+                output = focus(requests, args.line, args.limit, args.max_bytes, args.context)
             else:
                 output = show(requests, args.line, args.limit, args.max_bytes, whole=args.whole)
             sys.stdout.buffer.write(output)
