@@ -30,6 +30,8 @@ checkout on `main` for inspection and sync. See the [worktree guide](docs/parall
 
 ## Optional tools
 
+- [Persistent mode](docs/persistent-mode.md) — use `/persistent` in OpenCode V2
+  for continuous improvement, a finite goal or monitoring. Pick 4h, 12h, 24h, 48h or 7d.
 - [Codememory](docs/codememory-workflow.md) — `/pickup task_123`, `/pickup next`
   or `/pickup current` selects one read. Plain `/handoff` uses only the conversation.
 - [Code navigation](docs/quickstart.md#on-demand-code-navigation) — `make code-context`

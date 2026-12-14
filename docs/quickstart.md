@@ -422,6 +422,13 @@ prompts. This serves the quick-question use of Codex `/side`. For follow-ups,
 `/fork` starts another conversation from a selected message. Use `/new` for a
 clean context. These are TUI actions, separate from the four prompt templates.
 
+For a task that needs multiple passes or time between checks, the optional
+[persistent mode plugin](persistent-mode.md) adds `/persistent`. Choose
+**Continuous** to improve across multiple milestones, **Goal** to finish
+once the task is verified, or **Monitor** to rest between checks. Pick a
+4h, 12h, 24h, 48h or 7d limit. Use `/persistent list` to switch sessions
+and `/persistent wake` to check a resting goal early.
+
 For long sessions, OpenCode normally prepares a summary in the background.
 This avoids a pause but retains work done while the summary was pending.
 If reducing repeated input takes priority over latency, V2 supports
