@@ -452,6 +452,62 @@ class CodeContextTest(unittest.TestCase):
             "notes.md:6-7 Setup", "6: ## Setup", "7: inner",
         ])
 
+    def test_focus_groups_literals_by_owner_without_repeating_or_crossing_neighbors(self):
+        (self.root / "worker.py").write_text(
+            "class Jobs:\n    secret = 'outside'\n    @label('ship.*')\n    async def send(self):\n"
+            "        check('ship.*', 'fast')\n        audit()\n        return 'fast'\n"
+            "    def unrelated(self): return 'outside'\n"
+        )
+        (self.root / "guide.md").write_bytes(
+            b"# Ship\r\n## Queue\r\n```md\r\n## Example\r\n```\r\nship.*\r\n## Else\r\noutside\r\n"
+        )
+        result = self.run_cli("focus", "worker.py", "fast", "ship.*", "--also", "guide.md", "ship.*",
+                              "--also", "worker.py", "fast", "--context", "3")
+        self.assertEqual(result.splitlines(), [
+            "worker.py: 3 matching lines", "@ 3 Jobs.send", "3:     @label('ship.*')",
+            "4-     async def send(self):", "5:         check('ship.*', 'fast')", "6-         audit()",
+            "7:         return 'fast'", "guide.md: 1 matching line", "@ 2 Queue", "3- ```md",
+            "4- ## Example", "5- ```", "6: ship.*",
+        ])
+        self.assertEqual(self.run_cli("focus", "worker.py", "SHIP.*"), "worker.py: 0 matching lines\n")
+
+    def test_focus_paginates_by_hit_with_context_and_gives_each_file_a_share(self):
+        (self.root / "queue.py").write_text(
+            "def run():\n    if ready():\n        send()\n    log()\n    send()\n    send()\n"
+        )
+        output = self.run_cli("focus", "queue.py", "send()", "--also", "parser.py", "return",
+                              "--limit", "2", "--max-bytes", "256")
+        self.assertLessEqual(len(output.encode()), 256)
+        self.assertIn("3:         send()\n4-     log()\n[more: --line 5]", output)
+        self.assertIn("3:         return value", output)
+        second = self.run_cli("focus", "queue.py", "send()", "--line", "5", "--context", "2")
+        self.assertIn("4-     log()\n5:     send()\n6:     send()\n", second)
+        self.assertNotIn("3: ", second)
+        self.assertNotIn("7-", second)
+        self.assertNotIn("more:", second)
+        self.assertNotIn("log()", self.run_cli("focus", "queue.py", "send()", "--context", "0"))
+
+    def test_focus_preserves_a_late_unicode_anchor_and_continues_past_a_clipped_result(self):
+        (self.root / "wide.md").write_text("# A\n" + "苗" * 400 + "目标\nnote\n目标 again\n")
+        result = self.run_cli("focus", "wide.md", "目标", "--max-bytes", "128")
+        self.assertLessEqual(len(result.encode()), 128)
+        self.assertIn("2: ...目标\n[excerpt clipped]\n[more: --line 4]", result)
+        (self.root / "wide.md").write_text("# B\n" + "苗" * 400 + "\nprice: 77\n")
+        result = self.run_cli("focus", "wide.md", "77", "--max-bytes", "128")
+        self.assertIn("3: price: 77\n[excerpt clipped]", result)
+        self.assertNotIn("more:", result)
+
+    def test_focus_rejects_an_ineligible_batch_before_printing_text(self):
+        (self.root / "secrets.md").write_text("# Private\nreturn\n")
+        (self.root / "broken.py").write_text("def return(")
+        (self.root / "alias.py").symlink_to("parser.py")
+        for args in (["--also", "secrets.md", "return"], ["--also", "broken.py", "return"],
+                     ["--also", "alias.py", "return"], ["--also", "../parser.py", "return"],
+                     ["--also", "client.ts", "return"], ["--also", "test_parser.py", "parse", "--line", "2"],
+                     ["--context", "9"], ["--context", "-1"], ["\n"], ["return"] * 8):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_cli("focus", "parser.py", "return", *args, success=False), "")
+
     def test_limits_and_repository_boundary(self):
         (self.root / "bad.py").write_text("def parse_item(")
         (self.root / "secrets.py").write_text("def parse_item(PRIVATE): pass")
