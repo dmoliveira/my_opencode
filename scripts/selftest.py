@@ -109,6 +109,7 @@ from gateway_live_relaunch_smoke import (  # type: ignore
     sync_dist_files,
 )
 from gateway_local_plugin_runtime_smoke import audit_has_reason_code  # type: ignore
+from selftest_gateway import gateway_pressure_path
 from harness_wave2_task4_smoke import (  # type: ignore
     MCP_REQUIRED_TOOLS,
     MCP_REQUIRED_TOOL_COUNT,
@@ -13177,6 +13178,13 @@ exit 0
 
         result = run_gateway("status", "--json")
         gateway_status = parse_json_output(result.stdout)
+        # Exercise the host sampler once. The remaining checks need stable
+        # process input, independent of other sessions running on this host.
+        expect(
+            isinstance(gateway_status.get("process_pressure", {}).get("sampled"), bool),
+            "gateway status should report process sampling availability",
+        )
+        gateway_env["PATH"] = gateway_pressure_path(tmp, gateway_env.get("PATH", os.defpath))
         gateway_major = gateway_status.get("opencode_cli_major")
         gateway_cli_unsupported = gateway_major != 1
         expect(
@@ -13452,6 +13460,14 @@ exit 0
             f"gateway doctor returned unexpected response: {result.stderr}",
         )
         gateway_doctor = parse_json_output(result.stdout)
+        if os.name == "posix":
+            pressure = gateway_doctor.get("status", {}).get("process_pressure", {})
+            expect(
+                pressure.get("max_pressure_mb") == 1536
+                and pressure.get("opencode_process_count") == 2
+                and any("high opencode memory pressure" in text for text in gateway_doctor.get("warnings", [])),
+                "gateway doctor should warn about the fixture footprint and exclude unrelated processes",
+            )
         expect(
             gateway_doctor.get("result") in {"PASS", "FAIL"},
             "gateway doctor should return structured result payload",
