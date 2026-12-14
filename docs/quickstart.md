@@ -253,9 +253,10 @@ reviewer. If the next question depends on the answer, wait for it.
 [See the matched timing comparison](lean-harness.md#grouping-known-questions).
 
 When a benchmark saves turns, fewer cache reads can mean fewer requests.
-In the shared evaluator's `--brief` verdict, check `paired` follow-ups
-separately from `extra` turns. See the
-[matched request example](lean-harness.md#matched-request-positions).
+In the shared evaluator's `--brief` verdict, compare `paired` steps within
+a message and `resumed` requests at the start of later messages. `extra`
+and `extra_resume` count requests present on only one side. See the
+[two-message example](lean-harness.md#cache-reads-across-user-messages).
 
 ### Preview a workflow refresh
 
