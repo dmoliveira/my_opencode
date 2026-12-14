@@ -261,18 +261,48 @@ def failure_offset(data: bytes) -> int:
     return check.start() if check else 0
 
 
-def run(command: list[str]) -> int:
+def summary(commands: list[list[str]]) -> str:
+    """Describe the actual plan without repeating executables, hashes or file lists."""
+    def count(n: int, unit: str) -> str:
+        return f"{n} {unit}{'' if n == 1 else 's'}"
+
+    labels = []
+    for command in commands:
+        if command[:3] == ["git", "--no-pager", "diff"] and "--check" in command:
+            boundary = "committed" if "HEAD" in command else "staged" if "--cached" in command else "unstaged"
+            labels.append(f"{boundary} whitespace")
+        elif command[:2] == ["npm", "--prefix"]:
+            labels.append(f"{Path(command[2]).name} {command[-1]}")
+        elif command[:1] == ["make"]:
+            labels.append("make " + command[1])
+        elif command[:3] == [PYTHON, "-m", "py_compile"]:
+            labels.append("compile " + count(len(command) - 3, "file"))
+        elif command[:2] == [PYTHON, "scripts/isolated_unittest.py"]:
+            labels.append("unittest " + count(len(command) - 2, "file"))
+        elif len(command) == 2 and command[0] == PYTHON and command[1].endswith("_check.py"):
+            labels.append(Path(command[1]).stem.removesuffix("_check"))
+        else:
+            labels.append(shlex.join(command))
+    return "Running " + count(len(commands), "command") + ": " + "; ".join(labels)
+
+
+def run(command: list[str], *, echo_failure: bool = False) -> int:
     import tempfile
 
     # Keep successes quiet. Retain the first diagnostic and failure summary of large logs.
     with tempfile.NamedTemporaryFile(prefix="opencode-check-", suffix=".log", delete=False) as log:
         keep = False
         try:
-            status = subprocess.run(
-                command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                check=False,
-                env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
-            ).returncode
+            status = None
+            try:
+                status = subprocess.run(
+                    command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                    check=False,
+                    env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1"),
+                ).returncode
+            finally:
+                if echo_failure and status != 0:
+                    print("+", shlex.join(command), flush=True)
             if not status:
                 return status
             size = log.tell()
@@ -300,6 +330,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default=os.environ.get("CHECK_BASE"))
     parser.add_argument("--plan", action="store_true", help="show checks without running them")
+    parser.add_argument("--verbose", action="store_true", default=os.environ.get("CHECK_VERBOSE") == "1",
+                        help="print each command before running it (CHECK_VERBOSE=1)")
     args = parser.parse_args()
     try:
         base, paths, whitespace_checks = changed_files(args.base)
@@ -307,9 +339,14 @@ def main() -> int:
         print(f"{scope}{len(paths)} changed files since {base[:10]}")
         if not paths:
             return 0
-        for command in [*whitespace_checks, *checks(paths, explain=args.plan)]:
-            print("+", shlex.join(command), flush=True)
-            if not args.plan and run(command):
+        commands = [*whitespace_checks, *checks(paths, explain=args.plan)]
+        echo = args.plan or args.verbose
+        if not echo:
+            print(summary(commands), flush=True)
+        for command in commands:
+            if echo:
+                print("+", shlex.join(command), flush=True)
+            if not args.plan and run(command, echo_failure=not echo):
                 return 1
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"check-changed: {exc}", file=sys.stderr)
