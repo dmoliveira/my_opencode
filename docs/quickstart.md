@@ -411,6 +411,23 @@ Repeat a single file's search with its suggested `--line N` to resume at
 the next hit. Adjacent context can overlap pages. If an excerpt is clipped,
 increase `--max-bytes` or use `--context 0` to prioritize matching lines.
 
+When several files have more hits, repeat the search with `--resume` and
+one next line per **distinct file**, in first-request order. For example,
+if the first page ends at `--line 264` and `--line 385`:
+
+```sh
+python3 scripts/code_context.py focus scripts/check_changed.py tests/test_check_changed.py --literal=--
+python3 scripts/code_context.py focus scripts/check_changed.py tests/test_check_changed.py --literal=-- --resume 264 385
+```
+
+Use `0` for a finished file, keeping its position on later pages. For
+example, `--resume 0 412` reads only the second file. Each positive line
+must still match a requested literal. Repeat the first search if the
+sources change; matching line numbers don't guarantee a stable snapshot.
+The remaining files share the page limits. For two dense tails,
+`--limit 50 --max-bytes 6400` gives the batch the combined capacity of two
+default pages. See [the measured tradeoff](lean-harness.md#resuming-several-files).
+
 When you know Python names but not their files, use `resolve NAME [NAME ...]`
 to find and print up to eight functions, methods or classes in one scan.
 Qualify nested names as `Class.method` or narrow the search with `--scope PATH`.

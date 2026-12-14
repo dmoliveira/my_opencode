@@ -29,7 +29,7 @@ NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
 REPORTS = ("report", "compact-report", "mixed-report")
 TRIAGE = ("triage", "gap", "totals")
-FOCUS = ("focus", "focus-fit", "continue", "group", "group-full")
+FOCUS = ("focus", "focus-fit", "focus-resume", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file"}
 GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
 SECTIONS = ("Mailbox backfill", "Index repair")
@@ -668,7 +668,7 @@ def symbol_commands(project: Path) -> tuple[dict, str, str]:
     return commands, question, expected
 
 
-def focus_commands(project: Path, *, crowded: bool = False) -> tuple[dict, str, str]:
+def focus_commands(project: Path, case: str = "focus") -> tuple[dict, str, str]:
     """Resolve a configuration discrepancy across implementation, tests and guide."""
     policy = ["class QueuePolicy:\n"]
     tests = ["from queue_policy import QueuePolicy\n\n\nclass TestQueue:\n"]
@@ -692,11 +692,27 @@ def focus_commands(project: Path, *, crowded: bool = False) -> tuple[dict, str, 
                      f"The default is {documented} seconds.\n")
     for name, rows in (("queue_policy.py", policy), ("test_queue.py", tests), ("guide.md", guide)):
         (project / name).write_text("".join(rows))
-    if crowded:
+    if case in ("focus-fit", "focus-resume"):
+        cli = "python3 -B scripts/code_context.py focus "
+        targets = ("queue_policy.py settings.get", "test_queue.py 'settings ='", "guide.md 'default is'")
+        batch = cli + " --also ".join(targets)
+        if case == "focus-resume":
+            # Time only the remaining work. Derive both arms from the same
+            # first page, never from a guessed line or a model's previous answer.
+            first = run(project, sys.executable, *shlex.split(batch)[1:], "--limit", "12").decode()
+            starts = re.findall(r"^\[more: --line (\d+)\]$", first, re.MULTILINE)
+            if len(starts) != len(targets) or "[excerpt clipped]" in first:
+                raise RuntimeError("expected one continuation per focus file")
+            commands = {
+                "baseline": tuple(cli + target + " --line " + n for target, n in zip(targets, starts, strict=True)),
+                "candidate": (batch + " --resume " + " ".join(starts),),
+            }
+            question = ("For drain_timeout, retention and connect_timeout in order, give the implementation method, "
+                        "tested override and documented default for each. Reply with only the nine values separated "
+                        "by spaces. Use unqualified method names and integers without units.")
+            return commands, question, "settle 120 90 archive_after 3600 7200 reconnect 12 30"
         # Fixed one-line context reproduces the original page. Supply both
         # of its continuation commands up front so neither arm has to guess.
-        cli = "python3 -B scripts/code_context.py focus "
-        batch = cli + "queue_policy.py settings.get --also test_queue.py 'settings =' --also guide.md 'default is'"
         commands = {
             "baseline": (batch + " --context 1",
                          cli + "queue_policy.py settings.get --context 1 --line 28",
@@ -904,8 +920,8 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
         elif case == "symbols":
             commands, question, expected = symbol_commands(project)
         elif case in FOCUS:
-            commands, question, expected = focus_commands(project, crowded=case == "focus-fit")
-            if case not in ("focus", "focus-fit"):
+            commands, question, expected = focus_commands(project, case)
+            if case in ("continue", "group", "group-full"):
                 question = ("For quiet_period, give just the implementation method, test method and guide section "
                             "title in order. Use unqualified names and the exact title without markup or punctuation.")
             if case in ("group", "group-full"):
@@ -945,7 +961,7 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
             row["passed"] &= ("check-changed: PASS" in output and
                               ("+ git --no-pager diff" if arm == "baseline" else "Running 5 commands:") in output)
             row["evidence_bytes"] = len(output.encode())
-        if case in ("totals", "focus-fit"):
+        if case in ("totals", "focus-fit", "focus-resume"):
             output = "".join(s.get("output", "") for s in states)
             row["evidence_bytes"] = len(output.encode())
             if case == "totals":
@@ -953,8 +969,10 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
                                   and "PRIVATE" not in output)
             else:
                 pages = re.findall(r"\[more: --line (\d+)\]", output)
-                row["passed"] &= (pages == (["28", "31"] if arm == "baseline" else [])
-                                  and len(re.findall(r"^\d+: ", output, re.MULTILINE)) == 21
+                fixed = case == "focus-fit" and arm == "baseline"
+                hits = 9 if case == "focus-resume" else 21
+                row["passed"] &= (pages == (["28", "31"] if fixed else [])
+                                  and len(re.findall(r"^\d+: ", output, re.MULTILINE)) == hits
                                   and "[excerpt clipped]" not in output)
         result[arm] = row
     return result
