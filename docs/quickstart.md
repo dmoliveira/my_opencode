@@ -92,6 +92,9 @@ The profile uses the built-in agents, one short instruction file and a
 - `/handoff` summarizes the conversation without tools. For an explicitly
   tracked task, `/handoff oc dmoliveira/my_opencode task_123` requests one
   [bounded pickup](codememory-workflow.md) in the current session.
+  For a question answered by the record, include the short handoff with
+  the question or [attach a reviewed text file](lean-harness.md#one-request-handoffs).
+  Verify live Git state before editing.
 - `/pickup task_123`, `/pickup next` or `/pickup current` requests one read
   from the configured Codememory scope. No new session or tracking writes.
 - `/check` validates branch and local changes. `/check plan` explains
