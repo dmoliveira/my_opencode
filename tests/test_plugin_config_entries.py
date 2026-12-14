@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -465,12 +467,16 @@ class PluginConfigEntriesTest(unittest.TestCase):
 
     def test_installer_compatibility_profiles_normalize_without_enable_loop(self) -> None:
         for profile in ("lean", "stable", "experimental", "custom"):
-            with self.subTest(profile=profile):
+            with self.subTest(profile=profile), redirect_stdout(StringIO()) as output:
                 self.assertEqual(
                     ("lean", []), install_wizard.normalize_plugin_profile(profile)
                 )
+                self.assertEqual(profile != "lean", "is retired" in output.getvalue())
 
-        with patch.object(install_wizard, "run_repo_script", return_value=0) as run:
+        with (
+            patch.object(install_wizard, "run_repo_script", return_value=0) as run,
+            redirect_stdout(StringIO()) as output,
+        ):
             self.assertEqual(
                 0,
                 install_wizard.apply_plugin_profile(
@@ -478,6 +484,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
                 ),
             )
         run.assert_called_once_with("plugin_command.py", "profile", "lean")
+        self.assertIn("Plugin profile 'custom' is retired", output.getvalue())
 
     def test_installer_persists_only_successful_logical_profiles(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -516,6 +523,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
                     "run_repo_script",
                     side_effect=run_repo_script,
                 ),
+                redirect_stdout(StringIO()) as output,
             ):
                 result = install_wizard.main(
                     [
@@ -540,7 +548,11 @@ class PluginConfigEntriesTest(unittest.TestCase):
                     ]
                 )
 
-            self.assertEqual(1, result)
+            self.assertEqual(1, result, output.getvalue())
+            self.assertCountEqual(
+                ["- mcp profile", "- post-session profile"],
+                [line for line in output.getvalue().splitlines() if line.startswith("- ")],
+            )
             saved = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertEqual("lean", saved["profiles"]["plugin"])
             self.assertEqual("minimal", saved["profiles"]["mcp"])
@@ -567,6 +579,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
             with (
                 patch.object(install_wizard, "STATE_PATH", state_path),
                 patch.object(install_wizard, "run_repo_script", side_effect=run_repo_script),
+                redirect_stdout(StringIO()) as output,
             ):
                 result = install_wizard.main(
                     [
@@ -589,7 +602,8 @@ class PluginConfigEntriesTest(unittest.TestCase):
                     ]
                 )
 
-            self.assertEqual(0, result)
+            self.assertEqual(0, result, output.getvalue())
+            self.assertIn("MCP profile: minimal", output.getvalue())
             self.assertIn(
                 ("mcp_command.py", ("profile", "minimal")),
                 calls,
@@ -611,6 +625,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
                 patch.object(
                     install_wizard, "run_repo_script", side_effect=run_repo_script
                 ),
+                redirect_stdout(StringIO()) as output,
             ):
                 result = install_wizard.main(
                     [
@@ -635,7 +650,8 @@ class PluginConfigEntriesTest(unittest.TestCase):
                     ]
                 )
 
-            self.assertEqual(0, result)
+            self.assertEqual(0, result, output.getvalue())
+            self.assertIn("Wizard completed successfully", output.getvalue())
             self.assertIn(("mcp_command.py", ("profile", "miro")), calls)
             saved = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertEqual("miro", saved["profiles"]["mcp"])
@@ -658,6 +674,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
                 patch.object(
                     install_wizard, "run_repo_script", side_effect=run_repo_script
                 ),
+                redirect_stdout(StringIO()) as output,
             ):
                 result = install_wizard.main(
                     [
@@ -680,7 +697,8 @@ class PluginConfigEntriesTest(unittest.TestCase):
                     ]
                 )
 
-            self.assertEqual(0, result)
+            self.assertEqual(0, result, output.getvalue())
+            self.assertIn("MCP profile: miro", output.getvalue())
             self.assertIn(("mcp_command.py", ("profile", "miro")), calls)
             saved = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertEqual("miro", saved["profiles"]["mcp"])
@@ -700,6 +718,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
                     "run_repo_script",
                     side_effect=run_repo_script,
                 ),
+                redirect_stdout(StringIO()) as output,
             ):
                 result = install_wizard.main(
                     [
@@ -724,7 +743,11 @@ class PluginConfigEntriesTest(unittest.TestCase):
                     ]
                 )
 
-            self.assertEqual(1, result)
+            self.assertEqual(1, result, output.getvalue())
+            self.assertEqual(
+                ["- mcp profile"],
+                [line for line in output.getvalue().splitlines() if line.startswith("- ")],
+            )
             saved = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertNotIn("mcp", saved["profiles"])
             self.assertNotIn("notify", saved["profiles"])
@@ -758,17 +781,21 @@ class PluginConfigEntriesTest(unittest.TestCase):
             with (
                 patch.object(install_wizard, "STATE_PATH", state_path),
                 patch.object(install_wizard, "run_repo_script") as run,
+                redirect_stdout(StringIO()) as output,
             ):
                 result = install_wizard.main(["--non-interactive", "--skip-extras"])
-            self.assertEqual(1, result)
+            self.assertEqual(1, result, output.getvalue())
+            self.assertIn(f"unsafe install state file: {state_path}", output.getvalue())
             run.assert_not_called()
             self.assertEqual('{"victim": true}\n', victim.read_text(encoding="utf-8"))
 
             state_path.unlink()
             os.link(victim, state_path)
-            with patch.object(install_wizard, "STATE_PATH", state_path):
-                with self.assertRaisesRegex(OSError, "unsafe install state file"):
-                    install_wizard.save_state({"profiles": {}, "managed": {}})
+            with (
+                patch.object(install_wizard, "STATE_PATH", state_path),
+                self.assertRaisesRegex(OSError, "unsafe install state file"),
+            ):
+                install_wizard.save_state({"profiles": {}, "managed": {}})
             self.assertEqual('{"victim": true}\n', victim.read_text(encoding="utf-8"))
 
             state_path.unlink()
@@ -776,20 +803,20 @@ class PluginConfigEntriesTest(unittest.TestCase):
             target_parent.mkdir()
             linked_parent = root / "linked-parent"
             linked_parent.symlink_to(target_parent, target_is_directory=True)
-            with patch.object(
-                install_wizard, "STATE_PATH", linked_parent / "state.json"
+            with (
+                patch.object(install_wizard, "STATE_PATH", linked_parent / "state.json"),
+                self.assertRaisesRegex(OSError, "unsafe install state parent"),
             ):
-                with self.assertRaisesRegex(OSError, "unsafe install state parent"):
-                    install_wizard.save_state({"profiles": {}, "managed": {}})
+                install_wizard.save_state({"profiles": {}, "managed": {}})
 
             writable_parent = root / "writable-parent"
             writable_parent.mkdir()
             writable_parent.chmod(0o777)
-            with patch.object(
-                install_wizard, "STATE_PATH", writable_parent / "state.json"
+            with (
+                patch.object(install_wizard, "STATE_PATH", writable_parent / "state.json"),
+                self.assertRaisesRegex(OSError, "writable install state parent"),
             ):
-                with self.assertRaisesRegex(OSError, "writable install state parent"):
-                    install_wizard.save_state({"profiles": {}, "managed": {}})
+                install_wizard.save_state({"profiles": {}, "managed": {}})
 
             writable_state = root / "writable-state.json"
             writable_state.write_text(
@@ -799,11 +826,13 @@ class PluginConfigEntriesTest(unittest.TestCase):
             with (
                 patch.object(install_wizard, "STATE_PATH", writable_state),
                 patch.object(install_wizard, "run_repo_script") as writable_run,
+                redirect_stdout(StringIO()) as output,
             ):
                 result = install_wizard.main(
                     ["--non-interactive", "--skip-extras"]
                 )
-            self.assertEqual(1, result)
+            self.assertEqual(1, result, output.getvalue())
+            self.assertIn(f"writable install state file: {writable_state}", output.getvalue())
             writable_run.assert_not_called()
 
     def test_blocked_gateway_enable_skips_compatibility_mutation(self) -> None:

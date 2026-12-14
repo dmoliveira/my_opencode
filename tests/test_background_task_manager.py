@@ -14,6 +14,8 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from functools import partial
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -176,6 +178,17 @@ class BackgroundTaskManagerTest(unittest.TestCase):
         result = self.run_bg("read", job_id, "--json")
         self.assertEqual(0, result.returncode, result.stderr)
         return json.loads(result.stdout)["job"]
+
+    def cancel(self, job_id: str, *expected_statuses: str) -> int:
+        # Workers may be active. Keep the capture local to the task manager.
+        output = StringIO()
+        with patch.object(bg, "print", partial(print, file=output), create=True):
+            result = bg.command_cancel(argparse.Namespace(id=job_id))
+        self.assertIn(
+            output.getvalue().splitlines(),
+            [[f"id: {job_id}", f"status: {status}"] for status in expected_statuses],
+        )
+        return result
 
     def test_jobs_transaction_does_not_commit_failed_mutation(self) -> None:
         jobs_path = self.bg_root / "jobs.json"
@@ -500,10 +513,7 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                     side_effect=AssertionError("must not re-probe containment"),
                 ),
             ):
-                self.assertEqual(
-                    1,
-                    bg.command_cancel(argparse.Namespace(id=job_id)),
-                )
+                self.assertEqual(1, self.cancel(job_id, "reconciling"))
             job = json.loads(jobs_path.read_text(encoding="utf-8"))["jobs"][0]
             self.assertEqual("reconciling", job["status"])
             self.assertEqual(12345, job["pgid"])
@@ -532,7 +542,7 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                     side_effect=AssertionError("must not re-probe containment"),
                 ),
             ):
-                self.assertEqual(0, bg.command_cancel(argparse.Namespace(id=job_id)))
+                self.assertEqual(0, self.cancel(job_id, "cancelled"))
             job = json.loads(jobs_path.read_text(encoding="utf-8"))["jobs"][0]
             self.assertEqual("cancelled", job["status"])
             self.assertIsNone(job["pid"])
@@ -670,10 +680,7 @@ class BackgroundTaskManagerTest(unittest.TestCase):
             ):
                 future = executor.submit(bg._run_single_job, legacy[0])
                 self.assertTrue(spawned.wait(timeout=5))
-                self.assertEqual(
-                    1,
-                    bg.command_cancel(argparse.Namespace(id=job["id"])),
-                )
+                self.assertEqual(1, self.cancel(job["id"], "reconciling"))
                 during = bg._snapshot_job(job["id"])
                 assert during is not None
                 self.assertEqual("reconciling", during["status"])
@@ -1187,10 +1194,7 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     future = executor.submit(bg._run_lease_job, leased[0])
                     self.assertTrue(validation_entered.wait(timeout=5))
-                    self.assertEqual(
-                        0,
-                        bg.command_cancel(argparse.Namespace(id=job["id"])),
-                    )
+                    self.assertEqual(0, self.cancel(job["id"], "cancelling"))
                     during = bg._snapshot_job(job["id"])
                     assert during is not None
                     attempt = bg.current_attempt(during)
@@ -1508,7 +1512,7 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                         self.fail("lease worker did not open its command gate")
                     self.assertEqual(
                         0,
-                        bg.command_cancel(argparse.Namespace(id=job["id"])),
+                        self.cancel(job["id"], "cancelling", "cancelled"),
                     )
                     self.assertEqual("cancelled", future.result(timeout=10)[0])
                     self.assertEqual(1, release_spy.call_count)
@@ -1577,9 +1581,7 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                 with ThreadPoolExecutor(max_workers=2) as executor:
                     runner = executor.submit(bg._run_lease_job, leased[0])
                     self.assertTrue(admission_entered.wait(timeout=5))
-                    cancelled = executor.submit(
-                        bg.command_cancel, argparse.Namespace(id=job["id"])
-                    )
+                    cancelled = executor.submit(self.cancel, job["id"], "cancelled")
                     self.assertTrue(termination_entered.wait(timeout=5))
                     during = bg._snapshot_job(job["id"])
                     assert during is not None

@@ -4,6 +4,8 @@ import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from typing import ClassVar
 from unittest.mock import patch
@@ -268,11 +270,14 @@ class BuildAgentsCheckTest(unittest.TestCase):
             with (
                 patch.object(build_agents, "SPEC_DIR", specs_dir),
                 patch.object(build_agents, "OUTPUT_DIR", output_dir),
+                redirect_stdout(StringIO()) as output,
             ):
                 self.assertEqual(0, build_agents.build_agents("balanced"))
                 self.assertEqual(
                     1, build_agents.build_agents("balanced", check_only=True)
                 )
+                self.assertIn("stale generated file(s): orphan.md", output.getvalue())
+                self.assertIn("agent build check: FAIL", output.getvalue())
                 self.assertTrue(orphan.exists())
                 manual = output_dir / "README.md"
                 manual.write_text("manual agent documentation", encoding="utf-8")
@@ -295,6 +300,7 @@ class BuildAgentsCheckTest(unittest.TestCase):
             with (
                 patch.object(build_agents, "SPEC_DIR", specs_dir),
                 patch.object(build_agents, "OUTPUT_DIR", output_dir),
+                redirect_stdout(StringIO()) as output,
             ):
                 self.assertEqual(0, build_agents.build_agents("balanced"))
                 self.assertTrue((output_dir / "rendered-name.md").exists())
@@ -302,6 +308,7 @@ class BuildAgentsCheckTest(unittest.TestCase):
                 self.assertEqual(
                     0, build_agents.build_agents("balanced", check_only=True)
                 )
+            self.assertIn("agent build check: PASS", output.getvalue())
 
 
 if __name__ == "__main__":
