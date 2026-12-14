@@ -144,14 +144,20 @@ def passed(task: str, project: Path, original: str, answer: str) -> bool:
     )
 
 
-def measure(task: str, project: Path, home: Path, model: str, prompt: str) -> tuple[dict, str, list]:
-    row, answers, tools = measure_turns(task, project, home, model, (prompt,))
+def measure(task: str, project: Path, home: Path, model: str, prompt: str, *,
+            evidence_via: str | None = None) -> tuple[dict, str, list]:
+    row, answers, tools = measure_turns(task, project, home, model, (prompt,), evidence_via=evidence_via)
     return row, answers[0], tools[0]
 
 
 def measure_turns(task: str, project: Path, home: Path, model: str,
-                  messages: tuple[str, ...]) -> tuple[dict, list[str], list[list]]:
+                  messages: tuple[str, ...], *, evidence_via: str | None = None) -> tuple[dict, list[str], list[list]]:
     """One archived session. Keep each user turn's answer and calls separate for grading."""
+    if evidence_via not in (None, "file", "stdin") or (evidence_via and len(messages) != 1):
+        raise ValueError("inline evidence requires a single message and file or stdin delivery")
+    # Only the fixed synthetic fixture can be attached. Never put its contents in argv.
+    attachment = ["--file", "evidence.txt"] if evidence_via == "file" else []
+    payload = (project / "evidence.txt").read_text(encoding="utf-8") if evidence_via == "stdin" else None
     env = {
         "PATH": str(home / "bin") + os.pathsep + os.environ["PATH"], "CI": "true", "HOME": str(home),
         "XDG_CONFIG_HOME": str(home / ".config"),
@@ -166,8 +172,8 @@ def measure_turns(task: str, project: Path, home: Path, model: str,
         start = time.monotonic()
         result = subprocess.run(
             ["opencode", "run", "--standalone", "--format", "json", "--model", model,
-             "--agent", "build", *scope, message],
-            cwd=project, env=env, stdin=subprocess.DEVNULL,
+             "--agent", "build", *scope, *attachment, message],
+            cwd=project, env=env, input=payload, stdin=None if payload is not None else subprocess.DEVNULL,
             capture_output=True, text=True, timeout=120, check=True,
         )
         elapsed += time.monotonic() - start

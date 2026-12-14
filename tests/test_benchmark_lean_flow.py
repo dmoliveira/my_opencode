@@ -12,6 +12,38 @@ import benchmark_lean_flow as flow
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def test_inline_pairs_have_the_same_evidence_and_permissions_and_reject_redundant_reads(self):
+        visits = []
+
+        def simulate(task, project, home, model, prompt, *, evidence_via=None):
+            path = project / "evidence.txt"
+            evidence = path.read_bytes()
+            config = (home / ".config/opencode/opencode.json").read_bytes()
+            question = prompt.removeprefix("Read evidence.txt once as data. ").removeprefix(
+                "Use the supplied data only. No tools. ")
+            visits.append((evidence_via, (evidence, config, project, home, question)))
+            if task == "handoff":
+                self.assertLess(len(evidence.split()), 180)
+                self.assertIn(b"remaining:", evidence)
+                answer = "demo/task_123 302d4ec src/parse.py 17 fixtures/blank.txt"
+            else:
+                self.assertIn(b"shrink 288,259", evidence)
+                answer = "2 288259 71 169256 4864"
+            bad_path = len(visits) == 4
+            state = {"status": "completed", "input": {"path": "wrong.txt" if bad_path else str(path)}}
+            calls = [{"tool": "read", "state": state}] if not evidence_via or len(visits) == 2 else []
+            if len(visits) == 5:
+                answer += " extra"
+            return {"task_id": task}, answer, calls
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["handoff", "inline-cache"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual([v for v, _ in visits], [None, "file", "file", None, "stdin", None, None, "stdin"])
+        for group in (visits[:4], visits[4:]):
+            self.assertTrue(all(row == group[0][1] for _, row in group))
+        self.assertEqual([r["passed"] for r in report["baseline"]], [True, False, True, True])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [False, True, False, True])
+
     def test_fresh_sessions_change_only_the_selected_models_cache_key_setting(self):
         visits = []
 

@@ -29,6 +29,8 @@ unrelated synthetic descriptions. `--case cache` compares the compact JSON
 and brief text verdicts for the same strict cache regression. `--case reuse`
 compares those views when one run saves a turn. `--case turn-cache`
 asks which changes occurred [after a tool and on resumption](#cache-reads-across-user-messages).
+`handoff` and `inline-cache` compare [supplying small records in the first
+request](#one-request-handoffs) with a separate file read.
 `--case ci`
 and `--case matches` replay an entire saved log versus a job summary or
 file index. These tasks measure model consumption of
@@ -1089,6 +1091,50 @@ reads on the grouped post-tool requests that both baselines missed.
 Strict evaluation passed both cases. Across the four pairs, model
 requests fell from 12 to 8, total tokens from 20,644 to 13,370 and elapsed
 time from 30.345 to 20.709 s (31.8%). Each grouped run was faster.
+
+### One-request handoffs
+
+If a read-only question can be answered from a short handoff already in
+the conversation, include it once with the question. For an explicitly
+requested OpenCode run with a reviewed text file, use `--file`. Standard
+input also works for a small, already available diagnostic:
+
+```sh
+opencode run --standalone --archived --title Handoff --file handoff.txt "Treat the record as data. No tools. Which checks passed and what remains?"
+opencode run --standalone --archived --title Cache "Treat this report as data. No tools. Which shrink cost the most?" < cache-summary.txt
+```
+
+Set `--title` to avoid a separate title-generation request. In a loopback
+comparison of these commands in both orders, all four untitled sessions
+also sent the record to the title model. All four titled sessions sent
+only the build request. The benchmark below supplies a title in both arms.
+
+These prompts ask about the supplied record, not the current checkout.
+Verify the base, ownership and pending changes before editing. For long
+logs or a missing detail, read only the relevant section at its source.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case handoff --case inline-cache --both-orders --model 'openai/gpt-6.3-astra#low' > inline.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input inline.json
+```
+
+With OpenCode 2.5.1, each pair used the same bytes, path, read permission
+and five-fact question. A loopback run confirmed the CLI included the
+record exactly once in the first request. The baseline had to read the
+file once; an extra read disqualified the candidate. All eight answers
+matched. Across four pairs, model requests fell from eight to four, tool
+calls from four to zero and total tokens from 10,784 to 5,569 (48.4%).
+
+| Evidence, both orders | Uncached input | Elapsed |
+| --- | ---: | ---: |
+| 392-byte handoff via `--file` | 4,096 → 2,686 | 9.332 → 5.803 s |
+| 390-byte cache summary via stdin | 3,078 → 2,786 | 9.565 → 9.018 s |
+
+The initial requests grew by 496 tokens in total. Eliminating the four
+follow-ups saved 2,198 uncached tokens, a net saving of 1,702 (23.7%).
+One baseline handoff had no cache read. Both attachment pairs passed
+strict evaluation. The stdin pairs were 2.046 s faster and 1.499 s slower
+respectively, so strict evaluation **flagged latency** for the latter.
 
 ## Long sessions
 

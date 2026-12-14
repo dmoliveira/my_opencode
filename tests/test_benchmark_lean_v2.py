@@ -2,6 +2,7 @@
 
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,30 @@ import benchmark_lean_v2 as bench
 
 
 class MatchedRunTest(unittest.TestCase):
+    def test_inline_delivery_uses_only_the_fixture_and_keeps_the_record_out_of_argv(self):
+        event = {"type": "step_finish", "part": {"cost": 0, "tokens": {
+            "input": 100, "cache": {"read": 0, "write": 0}, "output": 4, "reasoning": 0,
+        }}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bench.subprocess, "run") as cli:
+            project = Path(tmp)
+            record = "checks: $HOME — 12 passed\nremaining: verify `literal`\n"
+            (project / "evidence.txt").write_text(record, encoding="utf-8")
+            cli.return_value.stdout = json.dumps(event)
+            for via in ("file", "stdin", None):
+                row, _, _ = bench.measure("handoff", project, project, "fixture", "Summarize", evidence_via=via)
+                args, kwargs = cli.call_args
+                self.assertNotIn("$HOME", str(args))
+                self.assertNotIn("$HOME", str(row))
+                self.assertEqual(args[0].count("--file"), int(via == "file"))
+                if via == "file":
+                    self.assertEqual(args[0][args[0].index("--file") + 1], "evidence.txt")
+                self.assertEqual(kwargs["input"], record if via == "stdin" else None)
+                if via != "stdin":
+                    self.assertEqual(kwargs["stdin"], bench.subprocess.DEVNULL)
+            with self.assertRaisesRegex(ValueError, "single message"):
+                bench.measure_turns("handoff", project, project, "fixture", ("one", "two"), evidence_via="file")
+            self.assertEqual(cli.call_count, 3)
+
     def test_continuation_uses_its_own_session_and_counts_the_new_turn_once(self):
         def response(session, inputs):
             events = [{"type": "step_finish", "sessionID": session, "part": {"cost": 0, "tokens": {
