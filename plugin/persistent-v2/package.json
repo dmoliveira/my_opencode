@@ -1,0 +1,25 @@
+{
+  "name": "@my_opencode/persistent-v2",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/server.ts",
+    "./tui": "./src/tui.ts",
+    "./rpc": "./src/rpc.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test test",
+    "test:live": "python3 test/live_smoke.py"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.5.1",
+    "@opencode/theme": "2.5.1",
+    "@opentui/core": "0.9.13",
+    "@opentui/solid": "0.9.13",
+    "@types/node": "24.12.2",
+    "solid-js": "1.9.17",
+    "typescript": "5.9.3"
+  }
+}
