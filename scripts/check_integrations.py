@@ -58,7 +58,7 @@ def report_gaps(shared: Path) -> list[str]:
         ("agent_bash.py", ("--view ci", "--view actions", "--view pr", "--view matches", "--view checks",
                            "--view unittest", "--from-log", "--since-log", "--failure", "--failure-start",
                            "--match-file", "--match-start")),
-        ("check_lanes.py", ("--lane", "--verify")),
+        ("check_lanes.py", ("--lane", "--verify", "--tips")),
     ):
         declared = declared_options(shared / "scripts" / name)
         missing.extend(f"{name} {option}" for option in options if option not in declared)

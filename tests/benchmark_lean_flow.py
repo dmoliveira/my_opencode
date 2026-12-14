@@ -58,7 +58,7 @@ LOOKUPS = {"related", "symbols", "resolve", *FOCUS, *TRIAGE, "receipt", *GUIDES}
 SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", *REPORTS, "traceback", "outline", "definition", "sections", "related", "resolve",
          "callers", "together", "cache", "reuse", "turn-cache", *TRIAGE, "shrink", "ci", "matches",
-         "symbols", *FOCUS, "receipt", *FRESH, *INLINE, *READERS, "reader-batch", *GUIDES, "skills", "parallel")
+         "symbols", *FOCUS, "receipt", *FRESH, *INLINE, *READERS, "reader-batch", "lane-tips", *GUIDES, "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
                  *REPORTS, *FRESH, *INLINE}
 SOURCE = {
@@ -68,9 +68,13 @@ SOURCE = {
 
 
 def run(root: Path, *cmd: str, **overrides: str) -> bytes:
+    # Keep both Git commands and their checkers inside the disposable fixture.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_EDITOR="true",
+               GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1")
+    env.update(overrides)
     return subprocess.check_output(
-        cmd, cwd=root, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20,
-        env=dict(os.environ, GIT_EDITOR="true", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", **overrides),
+        cmd, cwd=root, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20, env=env,
     )
 
 
@@ -575,7 +579,59 @@ def section_inputs(root: Path, *, jobs: int | None = None) -> tuple[bytes, bytes
     ), tuple(values[name] for name in SECTIONS)
 
 
+def lane_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Compare verified writer facts with the status and diff reads they replace."""
+    parent = root / "parent"
+    parent.mkdir()
+    dates = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+    git(parent, "init", "-q", "-b", "main", "--template=")
+    git(parent, "commit", "-qm", "base", "--allow-empty", **dates)
+    base = git(parent, "rev-parse", "HEAD").decode().strip()
+    checker = [sys.executable, "-B", str(shared / "scripts/check_lanes.py"), "--verify", base]
+    details, rows, heads = [], [], []
+    # (committed files, extra untracked files, edit a committed path again)
+    lanes = ((1, 1, False), (2, 1, True), (0, 2, False), (3, 0, False))
+    for number, (count, new, overlap) in enumerate(lanes, 1):
+        owned = f"area-{number}"
+        writer = root / f"writer-{number}"
+        git(parent, "worktree", "add", "-q", "-b", writer.name, str(writer), base)
+        checker.extend(("--lane", str(writer), owned))
+        (writer / owned).mkdir()
+        for index in range(count):
+            (writer / owned / f"file-{index}").write_text("committed\n")
+        if count:
+            git(writer, "add", "--", owned)
+            git(writer, "commit", "-qm", "owned", **dates)
+        if overlap:
+            path = writer / owned / "file-0"
+            path.write_text("staged\n")
+            git(writer, "add", "--", owned)
+            path.write_text("unstaged\n")
+        for index in range(new):
+            (writer / owned / f"new-{index}").touch()
+        status = git(writer, "status", "--porcelain=v2", "--branch", "--no-ahead-behind",
+                     "--no-renames", "--untracked-files=all", "--", ".")
+        head = status.splitlines()[0].decode().removeprefix("# branch.oid ")
+        paths = git(writer, "diff", "--name-only", "--no-renames", base, head, "--", ".")
+        if len(paths.splitlines()) != count or len(status.splitlines()) != 2 + new + overlap:
+            raise RuntimeError("unexpected writer snapshot")
+        heads.append(head)
+        details.append(f"lane={number} committed paths:\n".encode() + paths + b"status:\n" + status)
+        rows.append(f"lane={number} head={head} committed={count} pending={new + overlap}")
+    summary = run(parent, *checker)
+    tips = run(parent, *checker, "--tips")
+    first = f"base={base} changed=2,3,2,3"
+    if summary.decode().splitlines() != [first] or tips.decode().splitlines() != [first, *rows]:
+        raise RuntimeError("lane report lost a verified revision or path count")
+    question = ("For lane 2 give the first eight hex digits of HEAD and the committed, pending and distinct changed "
+                "path counts. Then give the only lane number still at the base and the only lane with no pending paths. "
+                "Reply with just those six values separated by spaces.")
+    return summary + b"".join(details), tips, question, (f"{heads[1][:8]} 2 2 3 3 4",)
+
+
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    if case == "lane-tips":
+        return lane_inputs(root, shared)
     if case in READERS:
         return inputs(READERS[case], root, shared)
     if case == "handoff":
@@ -726,13 +782,10 @@ def session_totals(rows: list[dict]) -> dict:
 
 
 def reader_pair(case: str, model: str, root: Path, records: dict[str, tuple[bytes, str]],
-                question: str, order: list[str]) -> dict:
-    """Change either the primary agent or the grouping, never both."""
+                question: str, order: list[str], *, baseline_record: bytes | None = None) -> dict:
+    """Vary one of primary agent, grouping or report format per comparison."""
     project = root / "record"
     project.mkdir()
-    files = {project / name: data for name, (data, _) in records.items()}
-    for path, data in files.items():
-        path.write_bytes(data)
     settings = json.dumps(reader_profile())
     instructions = (ROOT / "instructions/shell_strategy.md").read_bytes()
     prompt = "Use the supplied data only. No tools. " + question + " Be brief."
@@ -740,7 +793,12 @@ def reader_pair(case: str, model: str, root: Path, records: dict[str, tuple[byte
     batch = case == "reader-batch"
     result = {}
     for arm in order:
-        agent = "build" if not batch and arm == "baseline" else "handoff-reader"
+        agent = "build" if case in READERS and arm == "baseline" else "handoff-reader"
+        files = {project / name: data for name, (data, _) in records.items()}
+        if arm == "baseline" and baseline_record is not None:
+            files[project / "evidence.txt"] = baseline_record
+        for path, data in files.items():
+            path.write_bytes(data)
         groups = [(name,) for name in records] if batch and arm == "baseline" else [tuple(records)]
         rows = []
         for names in groups:
@@ -771,10 +829,10 @@ def reader_pair(case: str, model: str, root: Path, records: dict[str, tuple[byte
 def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str, tuple[str, ...]],
             order: list[str]) -> dict:
     old, new, question, required = evidence
-    if case in READERS:
-        if old != new or len(required) != 1:
-            raise ValueError("reader comparison requires one identical record and answer")
-        return reader_pair(case, model, root, {"evidence.txt": (new, required[0])}, question, order)
+    if case in READERS or case == "lane-tips":
+        if (case in READERS and old != new) or len(required) != 1:
+            raise ValueError("reader comparison requires matched records and one answer")
+        return reader_pair(case, model, root, {"evidence.txt": (new, required[0])}, question, order, baseline_record=old)
     project = root / "observation"
     project.mkdir()
     actions = ["read"]

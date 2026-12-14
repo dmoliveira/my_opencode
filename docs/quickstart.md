@@ -73,6 +73,9 @@ The profile uses the built-in agents, one short instruction file and a
   separately. A reversal in one layer won't hide another. The base must
   be an ancestor of `HEAD`; resolve conflicts first. Use the same base
   when expanding, e.g. `/review lane <sha> file 2 hunk 1`.
+  For a handoff, add `--tips` to the parent's [lane verification](lean-harness.md#verified-writer-tips).
+  It returns each writer's full `head` and pending path count. A nonzero
+  `pending` means the commit alone does not include all local changes.
   The helper reads the selector from the child request via the local V2 API
   so no revision is interpolated into a shell command. If the service is
   unavailable, run `~/.local/bin/opencode-review commit <sha>` directly.
