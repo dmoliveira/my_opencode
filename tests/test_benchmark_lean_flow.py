@@ -263,6 +263,41 @@ class FlowBenchmarkTests(unittest.TestCase):
         self.assertEqual([r["passed"] for r in report["baseline"]], [True, True])
         self.assertEqual([r["passed"] for r in report["candidate"]], [False, False])
 
+    def test_reader_batch_preserves_session_boundaries_and_rejects_borrowed_facts(self):
+        visits = []
+        groups = []
+
+        def simulate(task, project, home, model, prompt, *, evidence_via, agent):
+            self.assertEqual(agent, "handoff-reader")
+            marker = home / "visited"
+            self.assertFalse(marker.exists())
+            marker.touch()
+            visits.append((project, home, prompt, (home / ".config/opencode/opencode.json").read_bytes()))
+            groups.append(evidence_via)
+            lines = [flow.BATCH_RECORDS[name][1] for name in evidence_via]
+            if len(groups) == 4:
+                # Reuse a passing count from the first record for an unreported check.
+                lines[1] = lines[1].replace(" ? ", " 17 ")
+            row = {"task_id": task, "turns": 1, "tools": [], "elapsed_seconds": 1.25, "cost_usd": 0,
+                   "completion_tokens": 10, "prompt_tokens": 600, "cached_prompt_tokens": 100,
+                   "session_prompts": [[[600, 100]]], "initial_prompt_tokens": 600, "initial_cached_prompt_tokens": 100}
+            return row, "\n".join(lines), []
+
+        with patch.object(flow, "measure", simulate):
+            data = flow.compare(["reader-batch"], "fixture", Path.cwd(), both_orders=True)
+        records = tuple(flow.BATCH_RECORDS)
+        single = [(name,) for name in records]
+        self.assertEqual(groups, [*single, records, records, *single])
+        self.assertEqual(len(set(visits)), 1)
+        self.assertEqual([r["passed"] for r in data["candidate"]], [False, True])
+        for separate, grouped in zip(data["baseline"], data["candidate"], strict=True):
+            self.assertTrue(separate["passed"])
+            self.assertEqual(separate["evidence_bytes"], grouped["evidence_bytes"])
+            self.assertEqual(separate["session_prompts"], [[[600, 100]]] * 3)
+            self.assertEqual(separate["initial_prompt_tokens"], 1800)
+            self.assertEqual(separate["initial_cached_prompt_tokens"], 300)
+            self.assertEqual(separate["elapsed_seconds"], 3.75)
+
     def test_inline_pairs_have_the_same_evidence_and_permissions_and_reject_redundant_reads(self):
         visits = []
 

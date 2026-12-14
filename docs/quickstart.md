@@ -95,7 +95,8 @@ The profile uses the built-in agents, one short instruction file and a
   Answer questions from the record when possible. For an explicitly
   requested run, [attach a reviewed text file](lean-harness.md#tool-free-handoff-reader)
   with `opencode run --standalone --archived --agent handoff-reader --title Handoff --file handoff.txt "What remains?"`.
-  The reader has no tools and cannot verify live state.
+  For the same question across reviewed records, [repeat `--file`](lean-harness.md#grouping-handoffs)
+  and ask for each task ID. The reader has no tools and cannot verify live state.
   For a long guide, [select complete sections](#complete-blocks-for-a-handoff) first.
   Verify live Git state before editing.
 - `/pickup` shows the current worktree binding, just like `/pickup current`.

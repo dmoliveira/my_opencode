@@ -17,12 +17,14 @@ from pathlib import Path
 from typing import NamedTuple
 
 from benchmark_lean_flow import (
+    BATCH_RECORDS,
     NO_SESSION_KEY,
     ROOT,
     home,
     reader_profile,
     skill_fixtures,
 )
+from benchmark_lean_v2 import Delivery, attachment_args
 
 
 class Snapshot(NamedTuple):
@@ -96,7 +98,7 @@ def configure(home: Path, port: int) -> None:
 
 
 def run(home: Path, project: Path, state: Path, *, timeout: int = 30, agent: str = "build",
-        attach: bool = False) -> bytes:
+        attach: Delivery = None) -> bytes:
     # Separate stores for every call, even when the instruction path is stable.
     (state / "run").mkdir(parents=True, mode=0o700)
     env = {
@@ -105,7 +107,7 @@ def run(home: Path, project: Path, state: Path, *, timeout: int = 30, agent: str
         "XDG_STATE_HOME": str(state / "state"), "XDG_CACHE_HOME": str(state / "cache"),
         "XDG_RUNTIME_DIR": str(state / "run"), "GIT_EDITOR": "true", "GIT_TERMINAL_PROMPT": "0",
     }
-    attachment = ["--file", "evidence.txt"] if attach else []
+    attachment = attachment_args(attach)
     return subprocess.run(
         ["opencode", "run", "--standalone", "--archived", "--format", "json", "--model", "capture/mock",
          "--agent", agent, "--title", "Fixture", *attachment, "Reply OK."],
@@ -152,11 +154,16 @@ def replay_reader(root: Path) -> dict:
     project.mkdir()
     (project / "AGENTS.md").write_text("PROJECT_RULE: answer briefly.")
     (project / "evidence.txt").write_text("RECORD_MARKER: 17 passed")
+    for name, (data, _) in BATCH_RECORDS.items():
+        (project / name).write_bytes(data)
     snapshots: list[Snapshot] = []
     copies = []
+    batches = []
 
     def respond(request):
-        copies.append(json.dumps(request["messages"]).count("RECORD_MARKER"))
+        messages = json.dumps(request["messages"])
+        copies.append(messages.count("RECORD_MARKER"))
+        batches.append([messages.count(json.dumps(data.decode())[1:-1]) for data, _ in BATCH_RECORDS.values()])
         return chat_response(request, [], snapshots)
 
     with capture("/v1/chat/completions", respond) as port:
@@ -166,17 +173,20 @@ def replay_reader(root: Path) -> dict:
         prior = json.loads(full)
         reader = prior["agents"].pop("handoff-reader")
         path.write_text(json.dumps(prior))
-        run(directory, project, root / "prior", attach=True)
+        run(directory, project, root / "prior", attach="file")
         path.write_bytes(full)
-        run(directory, project, root / "default", attach=True)
-        run(directory, project, root / "reader", agent="handoff-reader", attach=True)
-    before, default, selected = snapshots
+        run(directory, project, root / "default", attach="file")
+        run(directory, project, root / "reader", agent="handoff-reader", attach="file")
+        run(directory, project, root / "batch", agent="handoff-reader", attach=tuple(BATCH_RECORDS))
+    before, default, selected, grouped = snapshots
     inherited = all(b"PROJECT_RULE" in s.system for s in snapshots)
     return {
-        "default_unchanged": before == default, "project_rules": inherited, "attachment_copies": copies,
+        "default_unchanged": before == default, "project_rules": inherited, "attachment_copies": copies[:3],
+        "batch_copies": batches[-1], "same_reader": selected == grouped,
         "build_system_bytes": len(default.system), "reader_system_bytes": len(selected.system),
         "build_tools": default.tools, "reader_tools": selected.tools,
-        "passed": (before == default and inherited and copies == [1, 1, 1] and default.tools > 0
+        "passed": (before == default and inherited and copies == [1, 1, 1, 0] and default.tools > 0
+                   and selected == grouped and batches == [[0] * len(BATCH_RECORDS)] * 3 + [[1] * len(BATCH_RECORDS)]
                    and selected.tools == 0 and reader["system"].encode() in selected.system
                    and len(selected.system) < len(default.system)),
     }
