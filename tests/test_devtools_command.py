@@ -98,23 +98,28 @@ class DevtoolsPlaywrightCliTest(unittest.TestCase):
                 raise AssertionError(f"unexpected command: {command}")
 
             cache_root = root / "cache-root"
-            with (
-                patch.dict(
-                    os.environ,
-                    {
-                        "HOME": str(host_home),
-                        "PATH": "/fake/bin",
-                        "OPENAI_API_KEY": "MODEL_SECRET",
-                        "NPM_TOKEN": "NPM_SECRET",
-                        devtools.PLAYWRIGHT_CLI_CACHE_ENV: str(cache_root),
-                    },
-                    clear=True,
-                ),
-                patch.object(devtools.shutil, "which", side_effect=which),
-                patch.object(devtools.subprocess, "run", side_effect=run),
-            ):
-                self.assertEqual(0, devtools.install_tools(["playwright-cli"]))
 
+            def install() -> None:
+                with (
+                    patch.dict(
+                        os.environ,
+                        {
+                            "HOME": str(host_home),
+                            "PATH": "/fake/bin",
+                            "OPENAI_API_KEY": "MODEL_SECRET",
+                            "NPM_TOKEN": "NPM_SECRET",
+                            devtools.PLAYWRIGHT_CLI_CACHE_ENV: str(cache_root),
+                        },
+                        clear=True,
+                    ),
+                    patch.object(devtools.shutil, "which", side_effect=which),
+                    patch.object(devtools.subprocess, "run", side_effect=run),
+                    redirect_stdout(io.StringIO()) as output,
+                ):
+                    self.assertEqual(0, devtools.install_tools(["playwright-cli"]), output.getvalue())
+                self.assertIn(f"playwright-cli: verified {PLAYWRIGHT_CLI_VERSION}", output.getvalue())
+
+            install()
             npm_calls = [item for item in calls if item[0][0] in {"npm", "npx"}]
             self.assertEqual(2, len(npm_calls))
             self.assertEqual(
@@ -155,9 +160,11 @@ class DevtoolsPlaywrightCliTest(unittest.TestCase):
                 )
                 for path in existing_files
             }
-            self.assertEqual(0, devtools.install_tools(["playwright-cli"]))
+            first_call_count = len(calls)
+            install()
             self.assertEqual(
-                2, len([call for call, _env in calls if call[0] in {"npm", "npx"}])
+                [["/fake/node", "--version"]],
+                [command for command, _env in calls[first_call_count:]],
             )
             self.assertEqual(
                 before,
