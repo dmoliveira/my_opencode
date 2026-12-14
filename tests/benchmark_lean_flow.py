@@ -15,7 +15,7 @@ from pathlib import Path
 from benchmark_lean_v2 import ROOT, measure, order_options, orders, record_pair, render
 
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
-         "cache", "reuse", "ci", "matches", "symbols", "skills", "parallel")
+         "cache", "reuse", "triage", "ci", "matches", "symbols", "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "ci", "matches", "sections"}
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
@@ -446,18 +446,61 @@ def symbol_commands(project: Path) -> tuple[dict, str, str]:
     return commands, question, expected
 
 
+def triage_commands(project: Path) -> tuple[dict, str, str]:
+    """Replay post-checkpoint counts with a smaller last read to exercise a nonzero gap."""
+    prompts = [57700, 61058, 62668, 66799, 71392, 75082, 80712, 86006, 92137, 95360]
+    reads = [5120, 58624, 61568, 62848, 67200, 72064, 75136, 81152, 86400, 65536]
+    primary = ["compaction", "skills"] + ["shell"] * 8
+    usage = {
+        "window": {"measured": prompts[-1], "compactionTrigger": 231200, "limit": 272000},
+        "compactionCount": 7,
+        "steps": [{"prompt": p, "cacheRead": r, "primary": k}
+                  for p, r, k in zip(prompts, reads, primary, strict=True)],
+        "cache": {
+            "last": {"input": prompts[-1] - reads[-1], "cacheRead": reads[-1], "cacheWrite": 0},
+            "session": {"input": sum(prompts) - sum(reads), "cacheRead": sum(reads), "cacheWrite": 0},
+        },
+        "buckets": [{"id": k, "tokens": n} for k, n in (("compaction", 60995), ("shell", 30002), ("cm_catalog", 4151))],
+    }
+    (project / "usage.json").write_text(json.dumps(usage))
+    scripts = project / "scripts"
+    for name in ("lean_context.py", "check_integrations.py", "render_lean_v2.py"):
+        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    # Both arms exercise the real CLI. Replace the service boundary so a
+    # benchmark can never inspect its own changing session or a user's data.
+    (scripts / "replay.py").write_text(
+        "import json, os, lean_context\n"
+        "from pathlib import Path\n"
+        "from unittest.mock import patch\n"
+        "os.environ['OPENCODE_SESSION_ID'] = 'ses_fixture'\n"
+        "with patch.object(lean_context, 'get', return_value=json.loads(Path('usage.json').read_bytes())) as get:\n"
+        "    code = lean_context.main()\n"
+        "    get.assert_called_once_with('experimental/session/ses_fixture/context/usage?topItems=1&includeText=false')\n"
+        "    raise SystemExit(code)\n"
+    )
+    cli = "python3 -B scripts/replay.py "
+    commands = {"baseline": (cli + "--brief", cli + "--cache"), "candidate": (cli + "--brief --cache",)}
+    question = ("How many tokens remain until compaction? Give that number, then uncached input on the first "
+                "request, uncached growth across all follow-ups, and the prior-size gap. "
+                "Reply with just four integers without commas, separated by spaces.")
+    return commands, question, "135840 52580 34085 26601"
+
+
 def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
     """Measure actual tool calls with fixture-specific command allowlists and exact answers."""
     project = root / "project"
     scripts = project / "scripts"
     scripts.mkdir(parents=True)
     git(project, "init", "-q", "-b", "main")
-    for name in ("code_context.py", "lean_review.py", "symbol_patterns.py"):
-        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
-    if case == "symbols":
-        commands, question, expected = symbol_commands(project)
+    if case == "triage":
+        commands, question, expected = triage_commands(project)
     else:
-        commands, question, expected = related_commands(project, discover=case == "resolve")
+        for name in ("code_context.py", "lean_review.py", "symbol_patterns.py"):
+            shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+        if case == "symbols":
+            commands, question, expected = symbol_commands(project)
+        else:
+            commands, question, expected = related_commands(project, discover=case == "resolve")
     result = {}
     for arm in order:
         group = commands[arm]
@@ -556,7 +599,7 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             # Reuse the same evidence in both directions. Even a local test
             # log can differ between runs (timings, temp paths, Git IDs).
             evidence = None
-            if case not in {"parallel", "related", "symbols", "resolve"}:
+            if case not in {"parallel", "related", "symbols", "resolve", "triage"}:
                 fixture = root / "fixture"
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)
