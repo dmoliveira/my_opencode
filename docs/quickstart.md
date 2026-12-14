@@ -217,6 +217,18 @@ replay with `--from-log "$log" --view pr` and a larger budget. The
 [snapshot](lean-harness.md#pull-request-snapshots) describes the returned
 checks. Refresh live facts before acting on them.
 
+For a [local handoff across repositories](lean-harness.md#local-checkout-handoffs),
+give the shared helper up to eight Git roots:
+
+```sh
+python3 "${shared_scripts}/checkout_summary.py" . ../client ../docs
+```
+
+Each numbered row reports the branch, full HEAD, local upstream position
+and pending path counts. `+1 -2` means one ahead and two behind; `?` means
+unknown. A path with changes in both the index and worktree counts in both.
+The command skips filenames and does not fetch.
+
 ### Context pressure and cache reuse
 
 For both questions at once, use `make context BRIEF=1 CACHE=1` or

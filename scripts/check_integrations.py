@@ -59,6 +59,7 @@ def report_gaps(shared: Path) -> list[str]:
                            "--view unittest", "--from-log", "--since-log", "--failure", "--failure-start",
                            "--match-file", "--match-start")),
         ("check_lanes.py", ("--lane", "--verify", "--tips")),
+        ("checkout_summary.py", ("roots",)),
     ):
         declared = declared_options(shared / "scripts" / name)
         missing.extend(f"{name} {option}" for option in options if option not in declared)
@@ -143,7 +144,7 @@ def main() -> int:
         print("Optional tools: linked checkout missing " + ", ".join(missing)
               + ". Check an updated checkout with SHARED_TOOLS=/path/to/agents_md.")
     else:
-        print("OK: shared benchmark, V2 audit, output views and lane checks")
+        print("OK: shared benchmark, V2 audit, output views, checkout summaries and lane checks")
     return 0
 
 

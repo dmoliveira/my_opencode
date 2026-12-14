@@ -32,6 +32,7 @@ TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "focus-owners", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
 READERS = {"reader": "handoff", "reader-pr": "pr-file"}
+GIT_REPORTS = ("lane-tips", "checkout-summary")
 BATCH_RECORDS = {
     "record-1.txt": (
         (b"task: demo/task_123\nbase: 302d4ec\nowned_paths: src/parse.py\nchanges: Reject blank records.\n"
@@ -58,7 +59,7 @@ LOOKUPS = {"related", "symbols", "resolve", *FOCUS, *TRIAGE, "receipt", *GUIDES}
 SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", *REPORTS, "traceback", "outline", "definition", "sections", "related", "resolve",
          "callers", "together", "cache", "reuse", "turn-cache", *TRIAGE, "shrink", "ci", "matches",
-         "symbols", *FOCUS, "receipt", *FRESH, *INLINE, *READERS, "reader-batch", "lane-tips", *GUIDES, "skills", "parallel")
+         "symbols", *FOCUS, "receipt", *FRESH, *INLINE, *READERS, "reader-batch", *GIT_REPORTS, *GUIDES, "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
                  *REPORTS, *FRESH, *INLINE}
 SOURCE = {
@@ -629,9 +630,56 @@ def lane_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str,
     return summary + b"".join(details), tips, question, (f"{heads[1][:8]} 2 2 3 3 4",)
 
 
+def checkout_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Read the same three checkouts before and after summarizing Git's porcelain output."""
+    parent, topic, docs = (root / name for name in ("parent", "topic", "docs"))
+    dates = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+    for repo in (parent, docs):
+        repo.mkdir()
+        git(repo, "init", "-q", "-b", "main", "--template=")
+        (repo / "tracked").write_text("base\n")
+        git(repo, "add", "--", "tracked")
+        git(repo, "commit", "-qm", repo.name, **dates)
+    git(docs, "switch", "-q", "--track", "-c", "manual", "main")
+    git(parent, "worktree", "add", "-q", "--track", "-b", "topic", str(topic), "main")
+    for repo in (topic, parent, parent):
+        git(repo, "commit", "-qm", repo.name, "--allow-empty", **dates)
+    (topic / "tracked").write_text("index\n")
+    git(topic, "add", "--", "tracked")
+    (topic / "tracked").write_text("base\n")  # A reversal counts in both change layers.
+    for repo, count in ((topic, 3), (docs, 12)):
+        (repo / "drafts").mkdir()
+        for index in range(count):
+            (repo / "drafts" / f"release-note-{index}.md").touch()
+
+    roots = (parent, topic, docs)
+    raw = []
+    heads = []
+    for number, repo in enumerate(roots, 1):
+        status = git(repo, "status", "--porcelain=v2", "--branch", "--ahead-behind", "--no-renames",
+                     "--untracked-files=all", "--ignore-submodules=none", "--", ".")
+        heads.append(status.splitlines()[0].decode().removeprefix("# branch.oid "))
+        raw.append(f"{number}:\n".encode() + status)
+    summary = run(root, sys.executable, "-B", str(shared / "scripts/checkout_summary.py"), *map(str, roots))
+    if (b"# branch.ab +1 -2\n" not in raw[1] or b"\n1 MM " not in raw[1]
+            or [body.count(b"\n? ") for body in raw] != [0, 3, 12]
+            or summary.decode().splitlines() != [
+                f"1: main {heads[0]} no-upstream clean",
+                f"2: topic {heads[1]} vs main +1 -2 staged=1 unstaged=1 untracked=3",
+                f"3: manual {heads[2]} vs main +0 -0 untracked=12",
+            ]):
+        raise RuntimeError("checkout summary lost a revision, upstream distance or pending layer")
+    question = ("Give checkout 2's first eight HEAD digits, commits ahead, commits behind, staged path count, "
+                "unstaged path count and untracked file count, then checkout 3's untracked file count. "
+                "Reply with just those seven space-separated values in order.")
+    return b"".join(raw), summary, question, (f"{heads[1][:8]} 1 2 1 1 3 12",)
+
+
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     if case == "lane-tips":
         return lane_inputs(root, shared)
+    if case == "checkout-summary":
+        return checkout_inputs(root, shared)
     if case in READERS:
         return inputs(READERS[case], root, shared)
     if case == "handoff":
@@ -829,7 +877,7 @@ def reader_pair(case: str, model: str, root: Path, records: dict[str, tuple[byte
 def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str, tuple[str, ...]],
             order: list[str]) -> dict:
     old, new, question, required = evidence
-    if case in READERS or case == "lane-tips":
+    if case in READERS or case in GIT_REPORTS:
         if (case in READERS and old != new) or len(required) != 1:
             raise ValueError("reader comparison requires matched records and one answer")
         return reader_pair(case, model, root, {"evidence.txt": (new, required[0])}, question, order, baseline_record=old)
