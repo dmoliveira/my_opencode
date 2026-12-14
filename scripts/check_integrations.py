@@ -53,7 +53,7 @@ def declared_options(script: Path) -> set[str]:
 def report_gaps(shared: Path) -> list[str]:
     missing = []
     for name, options in (
-        ("evaluate_efficiency.py", ("--input", "--zero-cost-unknown", "--compact", "--brief", "--strict-tasks")),
+        ("evaluate_efficiency.py", ("--input", "--zero-cost-unknown", "--compact", "--brief", "--strict-tasks", "--by-order")),
         ("slash_command_audit.py", ("--profile", "--json")),
         ("agent_bash.py", ("--view ci", "--view actions", "--view pr", "--view matches", "--view checks",
                            "--view unittest", "--from-log", "--since-log", "--failure", "--failure-start",

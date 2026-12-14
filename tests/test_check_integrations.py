@@ -48,6 +48,7 @@ class IntegrationChecks(unittest.TestCase):
         self.assertIn("evaluate_efficiency.py --zero-cost-unknown", output)
         self.assertIn("evaluate_efficiency.py --strict-tasks", output)
         self.assertIn("evaluate_efficiency.py --brief", output)
+        self.assertIn("evaluate_efficiency.py --by-order", output)
         self.assertIn("slash_command_audit.py --profile", output)
         self.assertIn("agent_bash.py --view ci", output)
         self.assertIn("agent_bash.py --from-log", output)
@@ -79,6 +80,7 @@ class IntegrationChecks(unittest.TestCase):
             f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
             'parser.add_argument("-i", "--input")\nparser.add_argument("--zero-cost-unknown")\n'
             'parser.add_argument("--compact")\nparser.add_argument("--brief")\nparser.add_argument("--strict-tasks")\n'
+            'parser.add_argument("--by-order")\n'
         )
         audit = scripts / "slash_command_audit.py"
         audit.write_text('parser.add_argument("--profile")\nparser.add_argument("--json")\n')

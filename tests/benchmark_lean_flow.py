@@ -27,7 +27,7 @@ from lean_context import cache_breakdown
 
 NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
-REPORTS = ("report", "compact-report", "mixed-report", "actions", "actions-report", "pr")
+REPORTS = ("report", "compact-report", "mixed-report", "actions", "actions-report", "pr", "order")
 TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
@@ -253,13 +253,15 @@ def caller_inputs(root: Path, *, together: bool) -> tuple[bytes, bytes, str, tup
     ), ("test_cancel 1 1", "test_partial_rollback 2 1", "test_retry_after_release 2 2")
 
 
-def cache_views(root: Path, shared: Path, data: dict, verdict: int) -> tuple[bytes, bytes]:
+def cache_views(root: Path, shared: Path, data: dict, verdict: int, *, by_order: bool = False) -> tuple[bytes, bytes]:
     path = root / "usage.json"
     path.write_text(json.dumps(data))
     outputs = []
-    for view in ("--compact", "--brief"):
+    # Per-trial deltas are present in the full report, not the ordinary compact verdict.
+    views = ((), ("--brief", "--by-order")) if by_order else (("--compact",), ("--brief",))
+    for view in views:
         result = subprocess.run(
-            [sys.executable, "-B", str(shared / "scripts/evaluate_efficiency.py"), view,
+            [sys.executable, "-B", str(shared / "scripts/evaluate_efficiency.py"), *view,
              "--strict-tasks", "--zero-cost-unknown", "--input", str(path)],
             cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False,
         )
@@ -267,6 +269,33 @@ def cache_views(root: Path, shared: Path, data: dict, verdict: int) -> tuple[byt
             raise RuntimeError("unexpected cache verdict; check the shared evaluator")
         outputs.append(result.stdout)
     return outputs[0], outputs[1]
+
+
+def order_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Replay both focus-fit orders, including the trial where fewer reads outweighed savings."""
+    def row(order, first, second, reads, completion, calls, seconds):
+        return {
+            "task_id": f"lookup:{order}-first", "passed": True, "turns": 2,
+            "session_prompts": [[[first, 0], [second, reads]]], "prompt_tokens": first + second,
+            "cached_prompt_tokens": reads, "completion_tokens": completion,
+            "tool_calls": calls, "elapsed_seconds": seconds,
+        }
+
+    full, brief = cache_views(root, shared, {
+        "baseline": [row("baseline", 1491, 2551, 1408, 150, 3, 10.561),
+                     row("candidate", 1491, 2551, 1408, 150, 3, 12.476)],
+        "candidate": [row("baseline", 1439, 2186, 0, 61, 1, 8.666),
+                      row("candidate", 1439, 2186, 1280, 61, 1, 7.441)],
+    }, 1, by_order=True)
+    if (not all(b"task_uncached_prompt_regression" in output for output in (full, brief))
+            or not all(item in brief for item in (b"prompt -417/-417", b"reads -1408/-128",
+                                                  b"uncached +991/-289 (1 opposite)"))):
+        raise RuntimeError("order comparison lost trial evidence")
+    return full, brief, (
+        "Give the strict verdict (PASS or FAIL), then candidate-minus-baseline changes in prompt tokens, "
+        "cached prompt tokens and uncached prompt tokens. For each metric give baseline-first then "
+        "candidate-first. Reply with just the verdict and six signed integers separated by spaces."
+    ), ("FAIL -417 -417 -1408 -128 +991 -289",)
 
 
 def cache_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
@@ -563,6 +592,8 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         return traceback_inputs(root, shared, case=case)
     if case in ("callers", "together"):
         return caller_inputs(root, together=case == "together")
+    if case == "order":
+        return order_inputs(root, shared)
     if case == "cache":
         return cache_inputs(root, shared)
     if case in ("reuse", "turn-cache"):
