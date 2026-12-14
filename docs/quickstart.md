@@ -113,7 +113,10 @@ The profile uses the built-in agents, one short instruction file and a
   `python3 -B scripts/check_changed.py --base HEAD --plan` locally.
   Omit the base override to include committed branch changes.
   The `Running` line summarizes the selected commands. `compile` and
-  `unittest` count **files**, not individual tests. Only the final
+  `unittest` count **files**, not individual tests. A separate
+  `unittest: ran=10, skipped=1` line reports the observed run count,
+  including skips and expected failures. Use it in handoffs without
+  rerunning the tests. If absent, the count is unknown. Only the final
   `check-changed: PASS` confirms the whole selection ran successfully.
   On failure the checker prints the exact failing command and stops.
   Use `make check-changed CHECK_VERBOSE=1` or

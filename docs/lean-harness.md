@@ -1217,6 +1217,20 @@ runs nothing. A failed run stops at the first error and prints the exact
 command before its diagnostics. Use `CHECK_VERBOSE=1` to see each command
 as it starts or `--plan` on the Python CLI to inspect the selection only.
 
+For a successful targeted unittest run or `make validate`, the checker
+also looks for a complete unittest footer in the last 512 bytes of its
+log. Both output modes show the observed counts, for example:
+
+```text
+unittest: ran=10, skipped=1, expected_failures=1
+check-changed: PASS
+```
+
+`ran` comes from the runner, not the file list. It is not a count of
+passing tests. The checker omits the line if the footer is missing,
+incomplete or followed by other output. The final `check-changed: PASS`
+covers the entire selection, including any later checks.
+
 Replaying the changed paths from the last 32 first-parent merges through
 `b962e405` against one checkout produced 144 identical command argument
 lists. The verbose traces and plans were byte-identical to the previous
@@ -1252,6 +1266,29 @@ the same 688/169-byte outputs, correct answers and request counts.
 Strict evaluation passed this time: verbose versus compact took
 15.521 → 14.123 s and used 3,354 → 3,016 uncached tokens. This compares
 the two output formats, not the time spent preparing the fixture.
+
+### Retrieving test counts without a rerun
+
+The count line added 17 bytes to the ordinary ten-test `receipt` output
+(169 → 186 compact, 688 → 705 verbose). In a separate comparison against
+`1f8c35a0`, the same nine selected files ran ten tests, including one
+skip and one expected failure. Both checkers saw identical revisions,
+paths and plans. The older workflow received the exact file list up
+front and ran `scripts/isolated_unittest.py` a second time to retrieve
+the counts. The new workflow needed only the compact check.
+
+On macOS with Python 3.12, eight alternating pairs after warm-up took
+188.0 → 151.6 ms median including count retrieval. The check alone took
+158.0 → 151.6 ms and was faster in five of eight pairs. The consistent
+saving came from removing the rerun.
+
+On OpenCode 2.5.1 with `openai/gpt-6.3-astra#low`, both orders returned
+all six facts correctly: status, changed paths, selected test files,
+tests run, skips and expected failures. Strict evaluation passed.
+Shell calls fell from four to two, with four model requests on each
+side. Output per trial fell from 311 to 218 bytes, total tokens from
+6,566 to 6,018, uncached input from 3,364 to 3,070 and elapsed time from
+12.673 to 9.472 s. Both follow-ups in each arm had cache reads.
 
 ### Full-suite timing
 
