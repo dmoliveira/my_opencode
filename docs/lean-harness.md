@@ -1219,6 +1219,20 @@ verbose log local. `make validate` runs the same discovery after static checks.
 python3.12 scripts/isolated_unittest.py discover -s tests -p 'test_*.py' --durations 15
 ```
 
+The launcher clears inherited Git settings and runs the standard
+`unittest` entry point in the same interpreter. Named tests resolve
+imports from the working directory, as with `python -m unittest`.
+Python's safe-path and isolated modes still take precedence.
+
+In 12 alternating pairs per interpreter on macOS, launching a two-test
+fixture took 183.1 → 103.8 ms median on Python 3.12 and 128.5 → 85.3 ms
+on 3.14 against the launcher at `0bb51d76`. Discovery, named selection,
+failure reporting, help and empty selection returned the same results.
+On the actual `receipt` repository, six alternating Python 3.12 pairs
+after warm-up took 619.5 → 584.3 ms for the compact branch check,
+682.0 → 559.8 ms for verbose and 528.6 → 500.6 ms for local only.
+Output matched after masking the revisions containing the launcher.
+
 On macOS, one full discovery per revision with `--durations 0 -v` took
 147.806 s at `c4f1b7f1` and 114.185 s at `4149af40` (22.7% less). All
 1,192 original test IDs and the same single skip were present, plus two
