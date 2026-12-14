@@ -335,6 +335,21 @@ class CodeContextTest(unittest.TestCase):
             self.assertEqual(self.run_cli("resolve", name, success=False), "")
             self.assertIn("return 1", self.run_cli("resolve", name, "--scope", "alt.py"))
 
+    def test_python_search_matches_normalized_names_without_rewriting_source_or_other_languages(self):
+        (self.root / "alias.py").write_text(
+            "from ｐarser import ｐarse_item as run\n"
+            "def ｒead(value='ｐreserve'):\n    return run(value)\n"
+        )
+        self.assertIn("alias.py:1 import parser", self.run_cli("impact", "parser.py"))
+        self.assertIn("alias.py:2 def read(value='ｐreserve')", self.run_cli("symbol", "read", "--definitions"))
+        self.assertIn("alias.py:3 ref parse_item", self.run_cli("symbol", "parse_item"))
+        for name in ("parse_item", "ｐarse_item"):
+            self.assertIn("alias.py:3 read -> parse_item x1", self.run_cli("callers", name))
+        self.assertEqual(self.run_cli("callers", "parse_item", "ｐarse_item", "--together", success=False), "")
+        literal = self.run_cli("symbol", "ｐarse_item")
+        self.assertIn("alias.py:1 import", literal)
+        self.assertNotIn("client.ts:", literal)
+
     def test_show_can_continue_after_a_long_unicode_line_without_leaving_the_body(self):
         (self.root / "wide.py").write_text(
             "def wide():\n    value = '" + "🍒" * 2000 + "'\n    return value\noutside = 99\n"

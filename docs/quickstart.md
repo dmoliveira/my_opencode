@@ -129,7 +129,8 @@ The profile uses the built-in agents, one short instruction file and a
 
 For a targeted Python script, the checker follows direct and indirect
 imports through `scripts/` and `tests/`, including relative imports,
-aliases and imports inside functions. It runs affected `test_*.py` files
+aliases and imports inside functions. It uses Python's identifier rules:
+`import ſample` can select a test for `sample.py`. It runs affected `test_*.py` files
 and same-named tests of affected top-level scripts, including CLI tests.
 This includes `tests/benchmark_*.py` entry points that have a matching
 offline `test_benchmark_*.py`. Others still trigger full validation.
@@ -513,7 +514,9 @@ model to fetch them added a request in every trial.
 Use `symbol NAME [NAME ...]` for definitions and references or
 `callers NAME [NAME ...]` for Python functions and tests that call them.
 Both accept up to eight names in a single scan with shared result and
-byte limits. Duplicate names collapse. Rows alternate in request order,
+byte limits. Duplicate names collapse. Python treats equivalent spellings
+such as `read` and `ｒead` as one name, including for `--together`.
+Other languages use the spelling you typed. Rows alternate in request order,
 with definitions first for each name, then tests, then other references.
 The same line can match several names, including both an imported name
 and its alias. Limit unrelated matches with `--scope PATH`.

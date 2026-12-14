@@ -114,6 +114,27 @@ def import_sources() -> dict[Path, bytes]:
     return files
 
 
+def import_probe(data: bytes) -> bytes | None:
+    """Build a search hint, leaving the actual source for Python to parse."""
+    import io
+    import tokenize
+    import unicodedata
+
+    # A source encoding can change even ASCII spellings. Leave those files
+    # to ast.parse; an explicit UTF-8 declaration still gets the fast path.
+    # BytesIO alone would miss a second-line declaration after a bare CR.
+    header = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n") if b"\r" in data else data
+    encoding, _ = tokenize.detect_encoding(io.BytesIO(header).readline)
+    if encoding not in ("utf-8", "utf8", "utf-8-sig"):
+        return None
+    if data.isascii():
+        return data
+
+    text = data.decode("utf-8")
+    normalized = unicodedata.normalize("NFKC", text)
+    return data if normalized == text else normalized.encode()
+
+
 def may_import(data: bytes, name: bytes) -> bool:
     # Avoid parsing large scripts for "tool.py", scripts/tool or tool_suffix.
     # Preserve dotted imports, explicit continuations and parenthesized lists.
@@ -134,6 +155,22 @@ def python_entrypoint(path: Path) -> bool:
             or path.parent == Path("tests") and path.match("benchmark_*.py"))
 
 
+def import_candidates(target: Path, pending: set[Path], probes: dict[Path, bytes | None],
+                      mentions: dict[Path, set[Path]]):
+    name = target.stem.encode() if target.name != "__init__.py" else b""
+    paths = pending & mentions[target] if target in mentions else pending
+    test = Path("tests") / f"test_{target.name}"
+    if test in pending:
+        # An import of test_sample must mention sample, even though sample
+        # isn't a separate identifier there. Reuse that scan for the next hop.
+        paths = {p for p in paths if probes[p] is None or name in probes[p]}
+        mentions[test] = paths
+    for path in paths:
+        probe = probes[path]
+        if probe is None or may_import(probe, name):
+            yield path
+
+
 def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
     """Walk reverse imports, parsing each candidate at most once. None requests full validation."""
     from code_context import imports_target, statements, transient_ast
@@ -144,23 +181,22 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
         if not frontier <= files.keys():
             return None
         pending = files.keys() - frontier
+        probes = {path: import_probe(files[path]) for path in pending}
         imports = {}
+        mentions = {}
         direct, indirect = set(), set()
         layer_tests = direct
         while frontier:
-            targets = [(p, os.fsencode(p.stem) if p.name != "__init__.py" else b"") for p in frontier]
             consumers = set()
-            for path in pending:
-                possible = [p for p, name in targets if may_import(files[path], name)]
-                if not possible:
-                    continue
-                if path not in imports:
-                    with transient_ast(path):
-                        imports[path] = [n for n, _ in statements(ast.parse(files[path]))
-                                         if isinstance(n, (ast.Import, ast.ImportFrom))]
-                if not any(imports_target(node, path, target) for node in imports[path] for target in possible):
-                    continue
-                consumers.add(path)
+            for target in frontier:
+                for path in import_candidates(target, pending, probes, mentions):
+                    if path not in imports:
+                        with transient_ast(path):
+                            imports[path] = [n for n, _ in statements(ast.parse(files[path]))
+                                             if isinstance(n, (ast.Import, ast.ImportFrom))]
+                    if any(imports_target(node, path, target) for node in imports[path]):
+                        consumers.add(path)
+            for path in consumers:
                 if path.parts[0] == "tests" and path.match("test_*.py"):
                     layer_tests.add(str(path))
                 elif python_entrypoint(path):
@@ -169,6 +205,7 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
                     if named in files:
                         indirect.add(str(named))
             pending -= consumers  # Also breaks cycles and deduplicates diamond imports.
+            mentions = {p: mentions[p] for p in consumers if p in mentions}
             frontier = consumers
             layer_tests = indirect
     except (OSError, RuntimeError, SyntaxError, ValueError, subprocess.SubprocessError):
