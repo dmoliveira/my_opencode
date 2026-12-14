@@ -35,6 +35,8 @@ compares those views when one run saves a turn. `--case turn-cache`
 asks which changes occurred [after a tool and on resumption](#cache-reads-across-user-messages).
 `handoff` and `inline-cache` compare [supplying small records in the first
 request](#one-request-handoffs) with a separate file read.
+`reader` and `reader-pr` hold the attachment fixed and compare
+[`build` with `handoff-reader`](#tool-free-handoff-reader).
 `--case ci`, `--case actions`, `--case actions-report` and `--case matches`
 replay an entire saved log versus a job summary, [failed step excerpts](#failed-actions-steps)
 or a file index. `--case pr` and `--case pr-file` measure
@@ -1686,6 +1688,52 @@ reads on the grouped post-tool requests that both baselines missed.
 Strict evaluation passed both cases. Across the four pairs, model
 requests fell from 12 to 8, total tokens from 20,644 to 13,370 and elapsed
 time from 30.345 to 20.709 s (31.8%). Each grouped run was faster.
+
+### Tool-free handoff reader
+
+For an explicitly requested OpenCode run that only needs a short,
+reviewed record, select the lean V2 profile's hidden primary agent:
+
+```sh
+opencode run --standalone --archived --agent handoff-reader --title Handoff --file handoff.txt "Which checks passed? What remains?"
+```
+
+`/handoff` creates a record from a conversation. `handoff-reader`
+answers questions about an existing record. It treats the record as
+data, reports missing facts and denies all tools. Use the normal coding
+agent to check live state. The [V2 agent system prompt](https://opencode.ai/docs/agents)
+replaces the provider's base prompt; project instructions still apply.
+Check local overrides with `make context` after [refreshing the profile](quickstart.md).
+
+```sh
+python3 tests/benchmark_lean_prompt.py --reader
+python3 tests/benchmark_lean_flow.py --case reader --case reader-pr --both-orders --model 'openai/gpt-6.3-astra#low' > reader.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input reader.json
+```
+
+The loopback test compared the default agent before and after adding
+the reader, then selected the reader. Both default requests had identical
+system messages and tool schemas. All three included project rules and
+one copy of the attachment. With OpenCode 2.5.1, the reader reduced the
+system text from 7,749 to 1,698 bytes and tool schemas from 12 to zero.
+Absolute paths affect byte counts.
+
+The model comparison used identical lean settings and varied only the
+selected agent. Both sides attached the same 392-byte task record or
+565-byte PR snapshot with an explicit title. All eight answers were
+exact, each in one request with no tool calls. Strict evaluation passed:
+
+| Both orders, four pairs | `build` | `handoff-reader` |
+| --- | ---: | ---: |
+| Prompt tokens | 19,820 | 2,636 |
+| Cache reads | 2,304 | 0 |
+| Uncached input | 17,516 | 2,636 |
+| Total tokens | 19,924 | 2,740 |
+| Elapsed seconds | 18.284 | 16.137 |
+
+Every initial prompt was 4,296 tokens smaller. In an earlier isolated
+PR-only trial the same prompt reduction came with a strict latency
+regression (7.919 → 8.403 s across two orders).
 
 ### One-request handoffs
 
