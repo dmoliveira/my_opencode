@@ -517,6 +517,49 @@ class CodeContextTest(unittest.TestCase):
         ])
         self.assertEqual(self.run_cli("focus", "worker.py", "SHIP.*"), "worker.py: 0 matching lines\n")
 
+    def test_focus_owner_counts_span_nested_scopes_and_resume_only_at_first_hits(self):
+        (self.root / "jobs.py").write_text(
+            "import audit\nclass Jobs:\n    @tag('audit')\n    def send(self):\n"
+            "        audit('mark', 'mark')\n        def inner():\n            audit('inside')\n"
+            "        mark('outside')\n    audit('class')\naudit('module')\n"
+        )
+        (self.root / "guide.md").write_text(
+            "audit\n## Queue\naudit\n```md\n## Example\n```\nmark\n## Queue\naudit\n"
+        )
+        excerpts = self.run_cli("focus", "jobs.py", "guide.md", "-e", "audit", "--context", "0")
+        self.assertIn("@ 1 <module>\n1: import audit", excerpts)
+        self.assertIn("@ 1 <preamble>\n1: audit", excerpts)
+        args = ("focus", "jobs.py", "guide.md", "-e", "audit", "-e", "mark", "--owners")
+        self.assertEqual(self.run_cli(*args).splitlines(), [
+            "jobs.py: 4 owners, 7 matching lines", "1: x2 @ 1 <module>", "3: x3 @ 3 Jobs.send",
+            "7: x1 @ 6 Jobs.send.inner", "9: x1 @ 2 Jobs", "guide.md: 3 owners, 4 matching lines",
+            "1: x1 @ 1 <preamble>", "3: x2 @ 2 Queue", "9: x1 @ 8 Queue",
+        ])
+        first = self.run_cli(*args, "--limit", "4")
+        self.assertIn("3: x3 @ 3 Jobs.send\n[more: --line 7]", first)
+        self.assertIn("3: x2 @ 2 Queue\n[more: --line 9]", first)
+        self.assertEqual(self.run_cli(*args, "--resume", "7", "9").splitlines(), [
+            "jobs.py: 2 owners, 2 matching lines", "7: x1 @ 6 Jobs.send.inner", "9: x1 @ 2 Jobs",
+            "guide.md: 1 owner, 1 matching line", "9: x1 @ 8 Queue",
+        ])
+        self.assertEqual(self.run_cli(*args, "--resume", "8", "0", success=False), "")
+        self.assertEqual(self.run_cli(*args, "--context", "0", success=False), "")
+
+    def test_focus_owner_budget_preserves_counts_and_does_not_copy_matching_source(self):
+        (self.root / "queue.py").write_text(
+            "def publish():\n" + "    enqueue('payload')\n" * 250
+            + "def pause():\n    enqueue('payload')\ndef resume():\n    enqueue('payload')\n"
+        )
+        args = ("focus", "queue.py", "enqueue", "--owners", "--max-bytes", "128")
+        first = self.run_cli(*args, "--limit", "1")
+        self.assertIn("3 owners, 252 matching lines\n2: x250 @ 1 publish\n[more: --line 253]", first)
+        self.assertLessEqual(len(first.encode()), 128)
+        self.assertNotIn("payload", first)
+        self.assertEqual(self.run_cli(*args, "--line", "253").splitlines()[1:],
+                         ["253: x1 @ 252 pause", "255: x1 @ 254 resume"])
+        self.assertEqual(self.run_cli("focus", "queue.py", "missing", "--owners"),
+                         "queue.py: 0 owners, 0 matching lines\n")
+
     def test_focus_paginates_by_hit_with_context_and_gives_each_file_a_share(self):
         (self.root / "queue.py").write_text(
             "def run():\n    if ready():\n        send()\n    log()\n    send()\n    send()\n"
