@@ -125,6 +125,34 @@ jobs:
         run: |
           python plugin/gateway-core/test/v2/execution_status_live_smoke.py --opencode-bin "$(command -v opencode)" --with-tui
 
+  persistent-v2:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Check persistent goals and session permissions in the terminal
+        run: |
+          npm ci --prefix plugin/persistent-v2 --ignore-scripts --no-audit --no-fund
+          npm --prefix plugin/persistent-v2 run typecheck
+          npm --prefix plugin/persistent-v2 test
+          sudo apt-get update
+          sudo apt-get install -y tmux
+          npm install --global @opencode/cli@2.5.1 --no-audit --no-fund
+          npm --prefix plugin/persistent-v2 run test:live -- --tui
+          npm --prefix plugin/persistent-v2 run test:live -- --parallel --tui
+          npm --prefix plugin/persistent-v2 run test:live -- --worktree
+          npm --prefix plugin/persistent-v2 run test:live -- --permissions
+          npm --prefix plugin/persistent-v2 run test:live -- --recovery
+          npm --prefix plugin/persistent-v2 run test:live -- --accelerated
+
   gateway-v2-permission:
     runs-on: ubuntu-latest
     strategy:

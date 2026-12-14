@@ -17,7 +17,7 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
-PLUGINS = {"gateway-core", "gateway-sidebar", "gateway-sidebar-v2", "codememory-dashboard-v2"}
+PLUGINS = {"gateway-core", "gateway-sidebar", "gateway-sidebar-v2", "codememory-dashboard-v2", "persistent-v2"}
 RUNTIME_INPUTS = {"opencode.json", "profiles/lean-v2.json", "optional/commands.json", "install.sh", "scripts/selftest.py"}
 
 
