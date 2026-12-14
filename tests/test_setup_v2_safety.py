@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
@@ -105,6 +107,29 @@ class SetupFixture:
 class SetupV2SafetyTest(unittest.TestCase):
     scripts = ("setup_local_dev_symlinks.sh", "setup_dual_opencode.sh")
 
+    def check_refused_probes(
+        self, cases: dict[str, str | None], message: str, *, timeout: int = 12
+    ) -> None:
+        # Each process has its own home, PATH and config. Overlap their real
+        # deadlines, keeping assertions and subtest reporting on this thread.
+        with ExitStack() as fixtures, ThreadPoolExecutor(max_workers=4) as pool:
+            pending = []
+            for name in self.scripts:
+                for label, runtime in cases.items():
+                    root = Path(fixtures.enter_context(tempfile.TemporaryDirectory()))
+                    fixture = SetupFixture(root)
+                    if runtime is not None:
+                        fixture.runtime(runtime)
+                    before = snapshot(root)
+                    run = pool.submit(fixture.run, name, timeout=timeout)
+                    pending.append((name, label, root, before, run))
+            for name, label, root, before, run in pending:
+                with self.subTest(script=name, runtime=label):
+                    result = run.result()
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual(snapshot(root), before)
+
     def test_unverified_and_incompatible_runtimes_refuse_without_writes(self) -> None:
         cases = {
             "v2": 'printf "opencode v2.2.5\\n"',
@@ -117,20 +142,7 @@ class SetupV2SafetyTest(unittest.TestCase):
             "invalid_utf8": "printf '\\377'",
             "missing": None,
         }
-        for name in self.scripts:
-            for label, runtime in cases.items():
-                with (
-                    self.subTest(script=name, runtime=label),
-                    tempfile.TemporaryDirectory() as raw,
-                ):
-                    fixture = SetupFixture(Path(raw))
-                    if runtime is not None:
-                        fixture.runtime(runtime)
-                    before = snapshot(fixture.root)
-                    result = fixture.run(name)
-                    self.assertNotEqual(result.returncode, 0, result.stdout)
-                    self.assertIn("setup cannot proceed", result.stderr)
-                    self.assertEqual(snapshot(fixture.root), before)
+        self.check_refused_probes(cases, "setup cannot proceed")
 
     def test_unverified_runtime_does_not_create_config_directories(self) -> None:
         for name in self.scripts:
@@ -163,19 +175,11 @@ class SetupV2SafetyTest(unittest.TestCase):
                 self.assertEqual(snapshot(fixture.root), before)
 
     def test_hung_probe_and_inherited_stdout_are_bounded_without_writes(self) -> None:
-        for name in self.scripts:
-            for runtime in ("exec /bin/sleep 30", "/bin/sleep 30 & wait"):
-                with (
-                    self.subTest(script=name, runtime=runtime),
-                    tempfile.TemporaryDirectory() as raw,
-                ):
-                    fixture = SetupFixture(Path(raw))
-                    fixture.runtime(runtime)
-                    before = snapshot(fixture.root)
-                    result = fixture.run(name, timeout=9)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("version probe timed out", result.stderr)
-                    self.assertEqual(snapshot(fixture.root), before)
+        self.check_refused_probes(
+            {"hung": "exec /bin/sleep 30", "inherited_stdout": "/bin/sleep 30 & wait"},
+            "version probe timed out",
+            timeout=9,
+        )
 
     def test_probe_timeout_also_covers_processes_that_close_stdout(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

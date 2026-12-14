@@ -29,6 +29,8 @@ DEFAULT_DB_PATH = Path(
 
 SCHEMA_VERSION = 1
 LEGACY_SCHEMA_VERSION = 0
+WAL_HEADER_BYTES = 32
+SHM_HEADERS_BYTES = 96  # Two copies of the 48-byte WAL-index header.
 SCHEMA_COLUMNS = {
     "meta": {
         "key": ("TEXT", 0, 1),
@@ -562,7 +564,7 @@ def _validate_committed_wal_frames(
         if max_source_bytes is not None and before.st_size > max_source_bytes:
             raise RuntimeError("shared-memory WAL exceeds preview size limit")
         frame_size = page_size + 24
-        available_frames = (before.st_size - 32) // frame_size
+        available_frames = (before.st_size - WAL_HEADER_BYTES) // frame_size
         if max_frame > available_frames:
             raise RuntimeError("shared-memory SHM sidecar references a missing WAL frame")
         rolling = (
@@ -571,7 +573,7 @@ def _validate_committed_wal_frames(
         )
         checksum_at_snapshot = rolling
         for frame_number in range(1, max_frame + 1):
-            offset = 32 + (frame_number - 1) * frame_size
+            offset = WAL_HEADER_BYTES + (frame_number - 1) * frame_size
             frame = os.pread(descriptor, frame_size, offset)
             if len(frame) != frame_size:
                 raise RuntimeError("shared-memory WAL sidecar has a partial frame")
@@ -613,10 +615,10 @@ def _validate_active_wal_headers(
     max_source_bytes: int | None = None,
 ) -> None:
     wal_header, current_wal = _read_entry_prefix(
-        wal_path, wal_details, 32, "WAL sidecar"
+        wal_path, wal_details, WAL_HEADER_BYTES, "WAL sidecar"
     )
     shm_headers, current_shm = _read_entry_prefix(
-        shm_path, shm_details, 96, "SHM sidecar"
+        shm_path, shm_details, SHM_HEADERS_BYTES, "SHM sidecar"
     )
     if max_source_bytes is not None and (
         current_wal.st_size > max_source_bytes or current_shm.st_size > max_source_bytes
@@ -645,12 +647,12 @@ def _validate_active_wal_headers(
     if expected_checksum != stored_checksum:
         raise RuntimeError("shared-memory WAL sidecar failed its header checksum")
     frame_size = page_size + 24
-    if current_wal.st_size < 32 or (current_wal.st_size - 32) % frame_size:
+    if current_wal.st_size < WAL_HEADER_BYTES or (current_wal.st_size - WAL_HEADER_BYTES) % frame_size:
         raise RuntimeError("shared-memory WAL sidecar has a partial frame")
 
     first_header = shm_headers[:48]
-    second_header = shm_headers[48:96]
-    if current_shm.st_size < 96 or first_header != second_header:
+    second_header = shm_headers[48:SHM_HEADERS_BYTES]
+    if current_shm.st_size < SHM_HEADERS_BYTES or first_header != second_header:
         raise RuntimeError("shared-memory SHM sidecar has inconsistent headers")
     native = sys.byteorder
     shm_version = int.from_bytes(first_header[0:4], native)
@@ -676,7 +678,7 @@ def _validate_active_wal_headers(
     if wal_header[16:24] != first_header[32:40]:
         raise RuntimeError("shared-memory WAL and SHM sidecars do not match")
     max_frame = int.from_bytes(first_header[16:20], native)
-    available_frames = (current_wal.st_size - 32) // frame_size
+    available_frames = (current_wal.st_size - WAL_HEADER_BYTES) // frame_size
     if max_frame > available_frames:
         raise RuntimeError("shared-memory SHM sidecar references a missing WAL frame")
     shm_frame_checksum = (
@@ -784,6 +786,10 @@ def connect_readonly(
         raise RuntimeError("shared-memory preview source exceeds size limit")
 
     if active_wal:
+        # SQLite can retry a truncated WAL index until the worker times out.
+        # Reject impossible sizes now; still pin and validate all headers below.
+        if wal_details.st_size < WAL_HEADER_BYTES or shm_details.st_size < SHM_HEADERS_BYTES:
+            raise RuntimeError("shared-memory WAL or SHM sidecar has an incomplete header")
         uri = (
             f"{canonical.as_uri()}"
             "?mode=ro&cache=private&vfs=unix&readonly_shm=1"

@@ -799,29 +799,52 @@ class PluginConfigEntriesTest(unittest.TestCase):
 
     def test_blocked_gateway_enable_skips_compatibility_mutation(self) -> None:
         module = importlib.import_module("gateway_command")
-        staged_status = {
-            "plugin_dir_exists": False,
-            "plugin_dist_exists": False,
-            "bun_available": False,
-            "hook_diagnostics": {},
-        }
         with tempfile.TemporaryDirectory() as tmp:
             config_path = Path(tmp) / "opencode.json"
             config = {"plugin": [["@scope/external", {"mode": "safe"}]]}
             with (
                 patch.object(module, "load_config", return_value=(config, config_path)),
-                patch.object(
-                    module,
-                    "status_payload",
-                    side_effect=[staged_status, {"enabled": False}],
-                ),
+                patch.object(module, "plugin_dir", return_value=Path(tmp) / "missing"),
+                patch.object(module, "opencode_major_version", return_value=1),
+                patch.object(module, "status_payload", return_value={"enabled": False}) as status,
                 patch.object(module, "ensure_file_plugin_compat") as compat,
                 patch.object(module, "edit_layered_config") as save,
                 patch.object(module, "emit"),
             ):
                 self.assertEqual(1, module.command_enable(as_json=True))
+            status.assert_called_once()
+            self.assertEqual(status.call_args.args[0], {"plugin": [["@scope/external", {"mode": "safe"}]]})
             compat.assert_not_called()
             save.assert_not_called()
+
+    def test_enable_samples_pressure_only_after_commit_and_reports_current_runtime(self) -> None:
+        module = importlib.import_module("gateway_command")
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config_path = home / "opencode.json"
+            current = {"plugin": ["@scope/concurrent"]}
+            with (
+                patch.dict(os.environ, HOME=tmp),
+                patch.object(module, "load_config", return_value=({}, config_path)),
+                patch.object(module, "opencode_major_version", side_effect=[1, 2]),
+                patch.object(module, "edit_layered_config") as save,
+                patch.object(module, "process_pressure", return_value={"sampled": False}) as pressure,
+                patch.object(module, "emit") as emit,
+            ):
+                def commit(mutate):
+                    pressure.assert_not_called()
+                    mutate(current)
+                    return save.return_value
+
+                save.side_effect = commit
+                save.return_value.files[0].path = config_path
+                self.assertEqual(0, module.command_enable(as_json=True, force=True))
+            save.assert_called_once()
+            pressure.assert_called_once_with(current)
+            payload = emit.call_args.args[0]
+            self.assertEqual(payload["opencode_cli_major"], 2)
+            self.assertEqual(payload["runtime_reason_code"], module.GATEWAY_PLUGIN_INCOMPATIBLE_V2)
+            self.assertEqual(payload["process_pressure"], {"sampled": False})
 
     def test_blocked_gateway_enable_leaves_config_bytes_and_options_private(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
