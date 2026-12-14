@@ -21,6 +21,7 @@ BUCKETS = {
     "codemode", "files", "shell", "agents", "media", "compaction", "notices", "skills",
     "agents_global", "agents_local", "mcp", "cm_catalog", "baseline", "reasoning", "chat",
 }
+LARGE_GAP = 2048
 
 
 def get(path: str):
@@ -52,16 +53,23 @@ def cache_share(counts: dict) -> str:
     return f"{fields[1] / sum(fields):.1%}"
 
 
+def step_read(step: dict) -> int | None:
+    """A reported zero is meaningful; an absent or contradictory counter is not."""
+    if not isinstance(step, dict):
+        return None
+    prompt, read = step.get("prompt"), step.get("cacheRead")
+    if type(prompt) is int and prompt > 0 and type(read) is int and 0 <= read <= prompt:
+        return read
+    return None
+
+
 def cache_followups(steps: list[dict]) -> str | None:
     # The first request may be cold. On later requests a large tool result
     # can lower the read share even if the entire prior prompt was reused.
     if not isinstance(steps, list) or len(steps) < 2:
         return None
-    for step in steps:
-        if not isinstance(step, dict) or type(step.get("prompt")) is not int or step["prompt"] <= 0:
-            return None
-        if type(step.get("cacheRead")) is not int or not 0 <= step["cacheRead"] <= step["prompt"]:
-            return None
+    if any(step_read(step) is None for step in steps):
+        return None
     hits = sum(step["cacheRead"] > 0 for step in steps[1:])
     previous, last = steps[-2:]
     return (f"Follow-ups with cache reads: {hits}/{len(steps) - 1}; "
@@ -77,25 +85,22 @@ def cache_diagnostics(usage: dict) -> list[str]:
     lines = [f"Input excluding cache reads: {non_reads:,} (includes {counts['cacheWrite']:,} cache writes)"]
     if not counts["cacheRead"]:
         return lines + ["No cache reads reported; reuse cannot be diagnosed."]
-    previous = None
     pairs = drops = shrank = largest = 0
-    for step in usage.get("steps") or []:
-        prompt, read = step.get("prompt"), step.get("cacheRead")
-        if type(prompt) is not int or type(read) is not int or not 0 <= read <= prompt:
-            previous = None
+    for before, after in pairwise(usage.get("steps") or []):
+        read = step_read(after)
+        if read is None or step_read(before) is None or prompt_change(before, after) is None:
             continue
-        if previous is not None:
-            # Exclude new input, cold starts and short exchanges. A shorter
-            # prompt may signal a context reset rather than an evicted prefix.
-            overlap = min(previous, prompt)
-            if overlap >= 4096:
-                pairs += 1
-                gap = overlap - read
-                if gap >= 2048 and read * 4 < overlap * 3:
-                    drops += 1
-                    shrank += prompt < previous * 0.8
-                    largest = max(largest, gap)
-        previous = prompt
+        # Keep verified shrinks in this overlap estimate. Checkpoints and
+        # discontinuities cannot establish a comparison with the prior step.
+        overlap = min(before["prompt"], after["prompt"])
+        if overlap < 4096:
+            continue
+        pairs += 1
+        gap = overlap - read
+        if gap >= LARGE_GAP and read * 4 < overlap * 3:
+            drops += 1
+            shrank += after["prompt"] < before["prompt"] * 0.8
+            largest = max(largest, gap)
     if pairs:
         lines.append(f"Possible reuse gaps: {drops}/{pairs} recent long step pairs"
                      + (f" (largest ~{largest:,} tokens; {shrank} after shrink)" if drops else ""))
@@ -131,11 +136,11 @@ def cache_breakdown(steps: list[dict], *, brief: bool = False) -> list[str]:
     peak_growth = peak_gap = (0, "")
     by_primary: Counter[str] = Counter()
     for index, after in enumerate(steps):
-        prompt = after.get("prompt") if isinstance(after, dict) else None
-        read = after.get("cacheRead") if isinstance(after, dict) else None
-        if type(prompt) is not int or prompt <= 0 or type(read) is not int or not 0 <= read <= prompt:
+        read = step_read(after)
+        if read is None:
             unknown += 1
             continue
+        prompt = after["prompt"]
         uncached = prompt - read
         if not index:
             # The first measured step can be a large post-compaction request.
@@ -225,7 +230,6 @@ def recent_growth(steps: list[dict], measured: int) -> tuple[str, int]:
         delta = prompt_change(before, after)
         if delta is None or delta < 0 or after["prompt"] != measured:
             break
-        current = after["prompt"]
         measured = before["prompt"]
         pairs += 1
         growth += delta
@@ -233,9 +237,9 @@ def recent_growth(steps: list[dict], measured: int) -> tuple[str, int]:
             peak = delta
             primary = after.get("primary")
             category = f" ({primary})" if isinstance(primary, str) and primary in BUCKETS else ""
-        read = after.get("cacheRead")
-        if type(read) is int and 0 <= read <= current:
-            non_reads += current - read
+        read = step_read(after)
+        if read is not None:
+            non_reads += after["prompt"] - read
         else:
             complete_cache = False
     if not pairs:

@@ -214,6 +214,23 @@ class ContextTests(unittest.TestCase):
         del usage["cache"]["session"]["cacheRead"]
         self.assertEqual(cache_diagnostics(usage), [])
 
+    def test_full_report_rejects_false_gaps_at_checkpoints_and_broken_boundaries(self):
+        usage = {"cache": {"session": {"input": 46956, "cacheRead": 31544, "cacheWrite": 0}},
+                 "steps": [
+                     {"prompt": 8000, "cacheRead": 7900, "seq": 9},
+                     {"prompt": 9200, "cacheRead": 0, "seq": 56, "primary": "compaction"},
+                     {"prompt": 10300, "cacheRead": 100, "seq": 56},
+                     {"prompt": 12400, "cacheRead": 0, "seq": 97, "delta": 2000},
+                     {"prompt": 12500, "cacheRead": 10000, "seq": 117, "delta": 100},
+                     {"prompt": 12900, "cacheRead": 12544, "seq": 132},
+                     {"prompt": 13200, "cacheRead": 1000, "seq": 167},
+                 ]}
+        lines = cache_diagnostics(usage)
+        self.assertIn("1/3 recent long step pairs", lines[-1])
+        self.assertIn("largest ~11,900 tokens", lines[-1])
+        usage["steps"][3]["delta"] = 2100
+        self.assertIn("2/4 recent long step pairs", cache_diagnostics(usage)[-1])
+
     def test_project_can_restore_adk_without_exposing_skill_contents(self):
         skills = [{"id": "google-agents-cli-eval", "description": "PRIVATE"}]
         rules = render()["permissions"]

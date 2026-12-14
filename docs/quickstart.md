@@ -240,7 +240,9 @@ nonzero. Other warnings are informational.
 `make context` also reports input excluding cache reads, including writes.
 For adjacent available steps with at least 4,096 prompt tokens each, it
 flags reads below 75% of the **smaller** prompt with a gap of at least
-2,048 tokens. A shrink is a drop in prompt size over 20%. This is a
+2,048 tokens. Pairs crossing a compaction, a non-increasing event sequence
+or a contradictory prompt delta are excluded. The full report counts
+shrinks over 20% separately in that estimate. This is a
 diagnostic estimate, not lost billing credit or proof of eviction. The API
 may return only recent steps. Check resets and compaction first, then idle
 time, model switches and changes to instructions, skills and tools. Keep
