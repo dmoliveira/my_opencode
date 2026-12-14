@@ -28,7 +28,7 @@ from lean_context import cache_breakdown
 NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
 REPORTS = ("report", "compact-report", "mixed-report")
-INLINE = {"handoff": "file", "inline-cache": "stdin"}
+INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file"}
 GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
 SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", *REPORTS, "traceback", "outline", "definition", "sections", "related", "resolve",
@@ -454,6 +454,11 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         return log_inputs(case, root, shared)
     if case == "report":
         return report_inputs(root, shared)
+    if case == "mixed-file":
+        # Isolate delivery from filtering: the same compact evidence is
+        # read once in the baseline and attached once in the candidate.
+        _, compact, question, answer = traceback_inputs(root, shared, case="mixed-report")
+        return compact, compact, question, answer
     if case in ("traceback", "compact-report", "mixed-report"):
         return traceback_inputs(root, shared, case=case)
     if case in ("callers", "together"):
@@ -565,7 +570,7 @@ def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str
         correct = (answer.split() == " ".join(required).split() if case in EXACT_ANSWERS
                    else all(key in answer.lower() for key in required))
         used_read = len(calls) == 1 and calls[0]["tool"] == "read" and calls[0]["state"]["status"] == "completed"
-        if case in REPORTS:
+        if case in REPORTS or case in INLINE:
             row["evidence_bytes"] = len(new if candidate else old)
         if case in INLINE:
             row["evidence_via"] = via or "read"

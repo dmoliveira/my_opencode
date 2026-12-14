@@ -58,6 +58,31 @@ class FlowBenchmarkTests(unittest.TestCase):
         for arm, evidence in zip(("baseline", "candidate"), data[:2]):
             self.assertEqual([r["evidence_bytes"] for r in report[arm]], [len(evidence)] * 2)
 
+    def test_mixed_file_sends_only_the_compact_view_and_rejects_an_extra_read(self):
+        visits = []
+        compact = b"error: missing\n#1 FAIL: test_policy"
+
+        def simulate(task, project, home, model, prompt, *, evidence_via=None):
+            self.assertEqual((project / "evidence.txt").read_bytes(), compact)
+            self.assertIn("Which test?", prompt)
+            visits.append(evidence_via)
+            state = {"status": "completed", "input": {"path": "evidence.txt"}}
+            calls = [{"tool": "read", "state": state}] if not evidence_via or len(visits) == 3 else []
+            return {"task_id": task}, "test_policy", calls
+
+        pair = b"verbose", compact, "Which test?", ("test_policy",)
+        with (
+            patch.object(flow, "traceback_inputs", return_value=pair) as fixture,
+            patch.object(flow, "measure", simulate),
+        ):
+            report = flow.compare(["mixed-file"], "fixture", Path.cwd(), both_orders=True)
+        fixture.assert_called_once()
+        self.assertEqual(fixture.call_args.kwargs["case"], "mixed-report")
+        self.assertEqual(visits, [None, "file", "file", None])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [True, False])
+        self.assertTrue(all(row["passed"] for row in report["baseline"]))
+        self.assertTrue(all(row["evidence_bytes"] == len(compact) for rows in report.values() for row in rows))
+
     def test_guide_sizes_keep_the_same_live_facts_and_grade_the_delivery(self):
         guides = {}
         selections = set()
