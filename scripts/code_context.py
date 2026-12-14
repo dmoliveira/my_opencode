@@ -11,7 +11,7 @@ import stat
 import subprocess
 import sys
 import unicodedata
-from bisect import bisect_left, bisect_right
+from collections.abc import Iterable
 from contextlib import contextmanager
 from itertools import chain, pairwise, zip_longest
 from pathlib import Path
@@ -517,55 +517,94 @@ def shares(sizes: list[int], total: int) -> list[int]:
     return portions
 
 
-def focus_owners(rows: list[str], tree: ast.Module | None, numbers: list[int]) -> dict[int, tuple[int, str]]:
-    """Label just the requested neighborhoods. Nested definitions override their parents."""
+def focus_owners(rows: list[str], tree: ast.Module | None, numbers: Iterable[int]):
+    """Label sorted lines once, restoring the parent after each nested definition."""
     if tree is None:
         boundaries = chain(headings(rows), [(len(rows) + 1, 0, "")])
         spans = ((first, end - 1, title) for (first, _, title), (end, _, _) in pairwise(boundaries))
     else:
-        spans = ((definition_start(node), node.end_lineno, name) for node, name in statements(tree)
-                 if isinstance(node, DEFINITIONS))
-    owners = {}
-    for first, last, name in spans:
-        for n in numbers[bisect_left(numbers, first):bisect_right(numbers, last)]:
-            owners[n] = first, name
-    return owners
+        spans = iter(sorted((definition_start(node), node.end_lineno, name)
+                            for node, name in statements(tree) if isinstance(node, DEFINITIONS)))
+    pending = next(spans, None)
+    fallback = (1, "<module>" if tree else "<preamble>")
+    active = []
+    for n in numbers:
+        while active and active[-1][1] < n:
+            active.pop()
+        while pending and pending[0] <= n:
+            if pending[1] >= n:
+                active.append(pending)
+            pending = next(spans, None)
+        yield n, (active[-1][0], active[-1][2]) if active else fallback
 
 
-def focus_file(path: Path, terms: list[str], start: int, limit: int, context: int | None) -> Page:
-    matches = [] if context is None else None
-    if context is None:
-        context = 1
+def owner_page(path: Path, rows: list[str], tree: ast.Module | None, hits: Iterable[int],
+               start: int, limit: int) -> Page:
+    """One row per owner. Its first hit is the cursor, even if a child splits its body."""
+    first_hits = {}
+    counts = {}
+    numbers = []
+    total = owners = 0
+    for n, owner in focus_owners(rows, tree, hits):
+        if owner not in first_hits:
+            if tree is None:
+                first_hits.clear()  # A Markdown heading never resumes after a later heading.
+            first_hits[owner] = n
+            if n >= start:
+                owners += 1
+                if len(numbers) <= limit:
+                    numbers.append(n)
+                if len(counts) < limit:
+                    counts[owner] = 0
+        if first_hits[owner] >= start:
+            total += 1
+            if owner in counts:
+                counts[owner] += 1
+    header = (f"{ascii(str(path))[1:-1]}: {owners} owner{'s' if owners != 1 else ''}, "
+              f"{total} matching line{'s' if total != 1 else ''}")
+    blocks = [f"{hit}: x{count} @ {first} {name}\n".encode()
+              for hit, ((first, name), count) in zip(numbers[:limit], counts.items(), strict=True)]
+    return Page(header, numbers, blocks)
+
+
+def focus_file(path: Path, terms: list[str], start: int, limit: int, context: int | None,
+               *, owners_only: bool = False) -> Page:
     rows, tree = parse_source(path)
     if rows[-1] == "":
         rows.pop()  # A terminal newline is not an extra context line.
+    begin = 1 if owners_only else start
+    matching = (n for n in range(begin, len(rows) + 1) if any(term in rows[n - 1] for term in terms))
+    if owners_only:
+        return owner_page(path, rows, tree, matching, start, limit)
+    matches = [] if context is None else None
+    if context is None:
+        context = 1
     hits = []
     total = 0
-    for n in range(start, len(rows) + 1):
-        if any(term in rows[n - 1] for term in terms):
-            total += 1
-            if len(hits) <= limit:  # One extra anchor supplies the continuation.
-                hits.append(n)
+    for n in matching:
+        total += 1
+        if len(hits) <= limit:  # One extra anchor supplies the continuation.
+            hits.append(n)
     header = f"{ascii(str(path))[1:-1]}: {total} matching line{'s' if total != 1 else ''}"
     if not hits:
         return Page(header, [], [])
     numbers = sorted({n for hit in hits[:limit]
                       for n in range(max(1, hit - context), min(len(rows), hit + context) + 1)})
-    owners = focus_owners(rows, tree, numbers)
+    owners = dict(focus_owners(rows, tree, numbers))
     blocks = []
     previous = 0
     for i, hit in enumerate(hits[:limit]):
-        owner = owners.get(hit, (1, "<module>" if tree else "<preamble>"))
-        label = f"@ {owner[0]} {owner[1]}\n" if not i or owners.get(hits[i - 1]) != owners.get(hit) else ""
+        owner = owners[hit]
+        label = f"@ {owner[0]} {owner[1]}\n" if not i or owners[hits[i - 1]] != owner else ""
         first = last = hit
         while (first > max(previous + 1, hit - context)
-               and owners.get(first - 1) == owners.get(hit)):
+               and owners[first - 1] == owner):
             if first <= start and any(term in rows[first - 2] for term in terms):
                 break  # A preceding page already showed this match.
             first -= 1
         next_hit = hits[i + 1] if i + 1 < len(hits) else len(rows) + 1
         while (last < min(next_hit - 1, hit + context)
-               and owners.get(last + 1) == owners.get(hit)):
+               and owners[last + 1] == owner):
             last += 1
         body = "".join(f"{n}{':' if n == hit else '-'} {rows[n - 1]}\n" for n in range(first, last + 1))
         blocks.append((label + body).encode())
@@ -578,7 +617,9 @@ def focus_file(path: Path, terms: list[str], start: int, limit: int, context: in
 
 
 def focus(requests: list[tuple[Path, str]], line: int | None, limit: int, budget: int, context: int | None,
-          *, resume: list[int] | None = None) -> bytes:
+          *, resume: list[int] | None = None, owners_only: bool = False) -> bytes:
+    if owners_only and context is not None:
+        raise ValueError("--owners cannot be combined with --context")
     if not 1 <= len(requests) <= 8 or (context is not None and not 0 <= context <= 8):
         raise ValueError("use 1–8 literals and 0–8 lines of context")
     grouped: dict[Path, list[str]] = {}
@@ -605,7 +646,7 @@ def focus(requests: list[tuple[Path, str]], line: int | None, limit: int, budget
         if not start:
             continue
         with transient_ast(path):
-            page = focus_file(path, grouped[path], start, limit, context)
+            page = focus_file(path, grouped[path], start, limit, context, owners_only=owners_only)
         if resume is not None and (not page.numbers or page.numbers[0] != start):
             raise ValueError("resume line no longer matches; check file order or repeat the original search")
         items.append(page)
@@ -835,6 +876,7 @@ def main() -> int:
     parser.add_argument("--resume", type=int, nargs="+", action="extend", metavar="N",
                         help="focus: next matching line per distinct file in request order; 0 skips a finished file")
     parser.add_argument("--context", type=int, help="focus: fix adjacent lines per side (0–8; default 1, 0 if crowded)")
+    parser.add_argument("--owners", action="store_true", help="focus: first hit and matching-line count per owner")
     parser.add_argument("--scope", type=Path, default=Path("."), help="limit search to a relative directory or file")
     parser.add_argument("--limit", type=int, help="results (default 25), or source lines for show/resolve (default 100)")
     parser.add_argument("--max-bytes", type=int, default=3200, help="total output budget (default 3200)")
@@ -847,6 +889,8 @@ def main() -> int:
         parser.error("--whole requires show or resolve")
     if args.context is not None and args.mode != "focus":
         parser.error("--context requires focus")
+    if args.owners and args.mode != "focus":
+        parser.error("--owners requires focus")
     if args.resume is not None and args.mode != "focus":
         parser.error("--resume requires focus")
     if args.literal is not None and (args.mode != "focus" or args.also):
@@ -878,7 +922,8 @@ def main() -> int:
                 requests = [(Path(args.query), symbol) for symbol in args.definition]
                 requests.extend((Path(path), symbol) for path, symbol in args.also)
             if args.mode == "focus":
-                output = focus(requests, args.line, args.limit, args.max_bytes, args.context, resume=args.resume)
+                output = focus(requests, args.line, args.limit, args.max_bytes, args.context,
+                               resume=args.resume, owners_only=args.owners)
             else:
                 output = show(requests, args.line, args.limit, args.max_bytes, whole=args.whole)
             sys.stdout.buffer.write(output)
