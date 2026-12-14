@@ -801,30 +801,64 @@ models, tools or instructions can change the reusable prefix. The profile
 leaves [warming](https://opencode.ai/docs/warming) off: it sends extra model
 requests while idle.
 
-**Fresh OpenAI sessions.** On the local Responses API fixture, V2 supplied a
-different `prompt_cache_key` for each session even with identical tools and
-developer instructions. The V1 gateway's routing policy doesn't run on V2.
-For a personal GPT-6 API route where separate session accounting isn't needed,
-you can let [OpenAI group matching prefixes](https://developers.openai.com/api/docs/guides/prompt-caching/#separate-prompts-with-cache-keys).
-Merge this [model override](https://opencode.ai/docs/models/#compatibility)
-for your exact model ID:
+### Fresh OpenAI sessions
+
+Keep the default session key for this workflow. [OpenAI's API guide](https://developers.openai.com/api/docs/guides/prompt-caching/#separate-cache-accounting-with-keys)
+describes the key as optional for separating cache accounting on GPT-5.6
+and later. Omitting it did not improve first-request reuse in our sample.
+The V1 gateway's routing policy doesn't run on V2.
+
+```sh
+python3 tests/benchmark_lean_prompt.py --cache-key
+```
+
+This local check uses the OpenAI Responses package with a mock model,
+loopback HTTP and five isolated stores. On OpenCode 2.5.1, the two default
+requests had distinct `prompt_cache_key` values. Both requests using
+the [compatibility override](https://opencode.ai/docs/models/#compatibility)
+below omitted the field. An explicit `body.prompt_cache_key` took precedence
+on the fifth. The rest of each request body, including tool order, was
+identical. The replay prints only counts and checks.
+
+The authenticated comparison applies this override only in the candidate's
+disposable home. The variant stays on `--model`, outside the config key:
 
 ```json
 {
   "providers": {
     "openai": {
       "models": {
-        "gpt-6-astra": { "compatibility": { "supportsPromptCacheKey": false } }
+        "gpt-6.3-astra": { "compatibility": { "supportsPromptCacheKey": false } }
       }
     }
   }
 }
 ```
 
-This omitted the automatic session key in the fixture; an explicit
-`body.prompt_cache_key` still took precedence. Keep the default for separate
-accounting. Compare first-step reads in new sessions on the same model before
-adopting the override. The fixture didn't test ChatGPT sign-in or remote hits.
+```sh
+python3 tests/benchmark_lean_flow.py --case fresh --case fresh-code --both-orders --model 'openai/gpt-6.3-astra#low' > fresh.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input fresh.json
+```
+
+Both cases require `--both-orders` and an `openai/` model. `fresh` reads
+the implementation, tests and guide in one file. `fresh-code` supplies
+the implementation and tests in the message and reads only the guide.
+Each case repeats the exact question, paths and evidence in four new
+archived sessions. Their `cache_key_policy` values are default, omit,
+omit, default for the first case and the reverse for the second.
+
+| Case | Initial prompt per run | First reads, default → omit | Post-tool reads, default → omit |
+| --- | ---: | ---: | ---: |
+| `fresh` | 1,249 | 0/2 → 0/2 | 2/2 → 2/2 |
+| `fresh-code` | 1,692 | 0/2 → 0/2 | 2/2 → 1/2 |
+
+All eight sessions returned the six exact facts with one read and two
+model requests each. Total tokens tied at 14,092 per arm. Strict evaluation
+**flagged uncached input** (8,568 → 10,104) and **latency** (23.707 →
+25.985 s). One `fresh-code` follow-up accounted for the entire 1,536-token
+increase. The override was faster in both `fresh-code` pairs and slower in
+both `fresh` pairs. The loopback checks client serialization; the remote
+measurements show reported reuse, not why a particular request missed.
 
 ### Cache triage
 
