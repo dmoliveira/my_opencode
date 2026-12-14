@@ -29,12 +29,13 @@ NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
 REPORTS = ("report", "compact-report", "mixed-report")
 TRIAGE = ("triage", "gap", "totals")
+FOCUS = ("focus", "focus-fit", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file"}
 GUIDES = {"guide-2": 2, "guide-6": 6, "guide-18": 18, "guide-excerpt": 18}
 SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", *REPORTS, "traceback", "outline", "definition", "sections", "related", "resolve",
          "callers", "together", "cache", "reuse", "turn-cache", *TRIAGE, "shrink", "ci", "matches",
-         "symbols", "focus", "continue", "group", "group-full", "receipt", *FRESH, *INLINE, *GUIDES, "skills", "parallel")
+         "symbols", *FOCUS, "receipt", *FRESH, *INLINE, *GUIDES, "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
                  *REPORTS, *FRESH, *INLINE}
 SOURCE = {
@@ -667,7 +668,7 @@ def symbol_commands(project: Path) -> tuple[dict, str, str]:
     return commands, question, expected
 
 
-def focus_commands(project: Path) -> tuple[dict, str, str]:
+def focus_commands(project: Path, *, crowded: bool = False) -> tuple[dict, str, str]:
     """Resolve a configuration discrepancy across implementation, tests and guide."""
     policy = ["class QueuePolicy:\n"]
     tests = ["from queue_policy import QueuePolicy\n\n\nclass TestQueue:\n"]
@@ -691,6 +692,21 @@ def focus_commands(project: Path) -> tuple[dict, str, str]:
                      f"The default is {documented} seconds.\n")
     for name, rows in (("queue_policy.py", policy), ("test_queue.py", tests), ("guide.md", guide)):
         (project / name).write_text("".join(rows))
+    if crowded:
+        # Fixed one-line context reproduces the original page. Supply both
+        # of its continuation commands up front so neither arm has to guess.
+        cli = "python3 -B scripts/code_context.py focus "
+        batch = cli + "queue_policy.py settings.get --also test_queue.py 'settings =' --also guide.md 'default is'"
+        commands = {
+            "baseline": (batch + " --context 1",
+                         cli + "queue_policy.py settings.get --context 1 --line 28",
+                         cli + "test_queue.py 'settings =' --context 1 --line 31"),
+            "candidate": (batch,),
+        }
+        question = ("For quiet_period, then connect_timeout, give the implementation method, tested override and "
+                    "documented default for each key. Reply with only those six values in order, separated by spaces. "
+                    "Use unqualified method names and integers without units.")
+        return commands, question, "release_after 23 18 reconnect 12 30"
     focused = "python3 -B scripts/code_context.py focus queue_policy.py test_queue.py guide.md -e quiet_period"
     commands = {
         "baseline": ("cat queue_policy.py test_queue.py guide.md",),
@@ -887,9 +903,9 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
             commands, question, expected = receipt_commands(project)
         elif case == "symbols":
             commands, question, expected = symbol_commands(project)
-        elif case in ("focus", "continue", "group", "group-full"):
-            commands, question, expected = focus_commands(project)
-            if case != "focus":
+        elif case in FOCUS:
+            commands, question, expected = focus_commands(project, crowded=case == "focus-fit")
+            if case not in ("focus", "focus-fit"):
                 question = ("For quiet_period, give just the implementation method, test method and guide section "
                             "title in order. Use unqualified names and the exact title without markup or punctuation.")
             if case in ("group", "group-full"):
@@ -929,11 +945,17 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
             row["passed"] &= ("check-changed: PASS" in output and
                               ("+ git --no-pager diff" if arm == "baseline" else "Running 5 commands:") in output)
             row["evidence_bytes"] = len(output.encode())
-        if case == "totals":
+        if case in ("totals", "focus-fit"):
             output = "".join(s.get("output", "") for s in states)
-            row["passed"] &= (output.count("Window uncached:") == output.count("Session prompt:") == 1
-                              and "PRIVATE" not in output)
             row["evidence_bytes"] = len(output.encode())
+            if case == "totals":
+                row["passed"] &= (output.count("Window uncached:") == output.count("Session prompt:") == 1
+                                  and "PRIVATE" not in output)
+            else:
+                pages = re.findall(r"\[more: --line (\d+)\]", output)
+                row["passed"] &= (pages == (["28", "31"] if arm == "baseline" else [])
+                                  and len(re.findall(r"^\d+: ", output, re.MULTILINE)) == 21
+                                  and "[excerpt clipped]" not in output)
         result[arm] = row
     return result
 
@@ -1012,8 +1034,7 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             # Reuse the same evidence in both directions. Even a local test
             # log can differ between runs (timings, temp paths, Git IDs).
             evidence = None
-            if case not in {"parallel", "related", "symbols", "resolve", "focus", "continue", "group", "group-full",
-                            *TRIAGE, "receipt", *GUIDES}:
+            if case not in {"parallel", "related", "symbols", "resolve", *FOCUS, *TRIAGE, "receipt", *GUIDES}:
                 fixture = root / "fixture"
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)

@@ -49,6 +49,8 @@ providing the file paths. `symbols` compares three reference searches
 with one declaration-only scan, also timing the actual tool calls.
 `focus` compares reading three complete files with a single
 [literal lookup](#focused-excerpts) across the same files.
+`focus-fit` compares [one adaptive page](#fitting-more-matches-on-one-page)
+with fixed one-line context and the requested continuations.
 `continue` splits that question over two messages in the same archived
 session. `group` and `group-full` [vary the message boundary](#grouping-known-questions)
 while keeping the evidence fixed. `shrink` compares a step table with
@@ -376,6 +378,56 @@ two pairs (−150 and +368 ms). The earlier `--also` version at `3c2383c1`
 returned identical bytes but repeated the key in the command. It saved
 385 uncached tokens per pair and was slower in both (+364 and +332 ms).
 Use `focus` for smaller anchored reads; `cat` has lower startup overhead.
+
+### Fitting more matches on one page
+
+`focus` starts with one neighboring line on each side. When space is
+tight, it can omit neighbors in some files to keep all selected matches.
+If those still won't fit, each file keeps its share of the budget and
+drops context only if that shows more hits. Explicit `--context N` keeps
+the previous behavior. Use it when the answer is *beside* the literal.
+
+```sh
+python3 scripts/code_context.py focus scripts/lean_context.py tests/test_lean_context.py docs/quickstart.md --literal=--cache --literal=--totals
+```
+
+At `772784a1` this lookup showed 12 of 14 matching lines in 3,052 bytes.
+The adaptive page kept all 14 in 2,763 bytes. On the same revision, 430
+nonempty lookups covered Python returns and assertions, Markdown command
+examples, paired implementations and tests, and CLI flags across files.
+The 25-hit limit allowed 7,046 first-page matches across those lookups.
+
+| Page budget | Complete first-page hits | First-page bytes |
+| ---: | ---: | ---: |
+| 512 | 1,230 → 2,200 | 182,734 → 187,645 |
+| 1,200 | 3,097 → 5,023 | 415,313 → 404,524 |
+| 2,400 | 5,638 → 6,848 | 735,103 → 651,860 |
+| 3,200 | 6,474 → 7,020 | 855,109 → 794,668 |
+
+At 512 bytes the extra hits used 2.7% more output. At the default 3,200,
+following every `--line` continuation returned the same 15,336 matching
+lines in 977 → 888 pages and 2,088,480 → 1,705,884 bytes (18.3% less).
+No lookup needed more pages or bytes. This compares matching lines;
+the neighboring text can differ.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case focus-fit --both-orders --model 'openai/gpt-6.3-astra#low' > focus-fit.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input focus-fit.json
+```
+
+The fixture has 21 matching lines. `--context 1` reproduced the old
+output byte for byte: 19 matches and two continuations, supplied up front.
+One default call returned all 21 (3,466 → 2,632 bytes). In 12 alternating
+local pairs after warm-up, sequential CLI time including startup fell
+from 344.665 to 116.941 ms median (macOS, Python 3.12).
+
+All four model runs gave the exact six values. Shell calls fell from
+six to two, with four model requests per arm. Elapsed time fell from
+23.037 to 16.107 s (30.1%) and total tokens from 8,384 to 7,372. Strict
+evaluation **flagged uncached input**, 5,268 → 5,970. Both pairs saved
+417 prompt tokens. In baseline-first order the candidate read 1,408
+fewer cached tokens (+991 uncached); in reverse order it read 128 fewer
+(−289 uncached).
 
 ### Batched symbol lookup
 

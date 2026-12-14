@@ -316,6 +316,44 @@ class FlowBenchmarkTests(unittest.TestCase):
                         b"Deferred delivery", b"default is 18"):
                 self.assertIn(key, data)
 
+    def test_focus_fit_replaces_both_continuations_and_rejects_incomplete_evidence(self):
+        reports = []
+
+        def simulate(task, project, home, model, prompt):
+            commands = prompt.splitlines()[1:-1]
+            outputs = [flow.run(project, sys.executable, *shlex.split(cmd)[1:]).decode() for cmd in commands]
+            reports.append(outputs)
+            states = [{"tool": "shell", "state": {"status": "completed", "input": {"command": cmd}, "output": out}}
+                      for cmd, out in zip(commands, outputs, strict=True)]
+            answer = "release_after 23 18 reconnect 12 30"
+            if len(reports) == 1:
+                answer = answer.replace("12 30", "30 12")
+            if len(reports) == 3:
+                states[0]["state"]["output"] = outputs[0].replace("31: ", "31- ")
+            return {"task_id": task}, answer, states
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["focus-fit"], "fixture", Path.cwd(), both_orders=True)
+        old, new, again, reverse = reports
+        self.assertEqual(old, reverse)
+        self.assertEqual(new, again)
+        first, policy, tests = old
+        self.assertNotIn("QueuePolicy.reconnect", first)
+        self.assertIn("28: ", policy)
+        self.assertIn("31: ", tests)
+        combined, = new
+        self.assertLess(len(combined.encode()), len("".join(old).encode()))
+        for text in (combined, "".join(old)):
+            self.assertIn("QueuePolicy.reconnect", text)
+            self.assertIn("settings = {'connect_timeout': '12'}", text)
+            self.assertIn("The default is 30 seconds.", text)
+        def hits(text):
+            return sorted(line for line in text.splitlines() if line.partition(":")[0].isdigit())
+
+        self.assertEqual(hits(combined), hits("".join(old)))
+        self.assertEqual([r["passed"] for r in report["baseline"]], [False, True])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [True, False])
+
     def test_triage_replays_one_snapshot_and_rejects_recent_growth_as_window_growth(self):
         counts = []
 

@@ -518,6 +518,45 @@ class CodeContextTest(unittest.TestCase):
         self.assertNotIn("more:", second)
         self.assertNotIn("log()", self.run_cli("focus", "queue.py", "send()", "--context", "0"))
 
+    def test_focus_prefers_complete_hits_and_resumes_at_the_first_unshown_match(self):
+        (self.root / "worker.py").write_text(
+            "def update():\n" + "".join(f"    # {'苗' * 16}\n    set_limit({i})\n" for i in range(5))
+        )
+        args = ("focus", "worker.py", "set_limit")
+        first = self.run_cli(*args, "--max-bytes", "128")
+        self.assertLessEqual(len(first.encode()), 128)
+        self.assertEqual(first.splitlines(), [
+            "worker.py: 5 matching lines", "@ 1 update", "3:     set_limit(0)", "5:     set_limit(1)",
+            "7:     set_limit(2)", "[more: --line 9]",
+        ])
+        last = self.run_cli(*args, "--line", "9", "--max-bytes", "128")
+        self.assertIn("9:     set_limit(3)\n11:     set_limit(4)\n", last)
+        self.assertNotIn("more:", last)
+        fixed = self.run_cli(*args, "--context", "1", "--max-bytes", "220")
+        self.assertIn("苗", fixed)
+        self.assertIn("[more: --line 5]", fixed)
+        self.assertEqual(self.run_cli(*args), self.run_cli(*args, "--context", "1"))
+
+    def test_focus_reclaims_optional_context_across_files_without_changing_the_hit_limit(self):
+        (self.root / "worker.py").write_text(
+            "def update():\n" + "".join(f"    # {'x' * 40}\n    set_limit({i})\n" for i in range(5))
+        )
+        (self.root / "policy.md").write_text("# Policy\nset_limit(9)\n" + "y" * 100 + "\n")
+        args = ("focus", "worker.py", "policy.md", "-e", "set_limit")
+        tight = self.run_cli(*args, "--max-bytes", "256")
+        self.assertEqual(tight, self.run_cli(*args, "--context", "0", "--max-bytes", "256"))
+        self.assertNotIn("more:", tight)
+        self.assertEqual(tight.count("set_limit("), 6)
+        self.assertIn("@ 1 Policy\n2: set_limit(9)", tight)
+        roomier = self.run_cli(*args, "--max-bytes", "364")
+        self.assertIn("3- yyyyy", roomier)
+        self.assertNotIn("xxxxx", roomier)
+        self.assertNotIn("more:", roomier)
+        limited = self.run_cli(*args, "--max-bytes", "256", "--limit", "4")
+        self.assertEqual(limited.count("set_limit("), 4)
+        self.assertIn("7:     set_limit(2)\n[more: --line 9]", limited)
+        self.assertIn("2: set_limit(9)", limited)
+
     def test_focus_shared_literal_handles_flags_and_files_with_no_matches(self):
         (self.root / "cli.py").write_text("def run():\n    return '--force'\n")
         (self.root / "guide.md").write_text("# CLI\nUse --force carefully.\n")
