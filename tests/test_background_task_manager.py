@@ -988,13 +988,21 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                 ttl_seconds=1,
                 state_path=self.root / "leases.json",
             )
-            with patch.object(bg, "heartbeat_lease", side_effect=fail_after_initial):
+            with (
+                patch.object(bg, "heartbeat_lease", side_effect=fail_after_initial),
+                patch.object(keeper._stop, "wait", wraps=keeper._stop.wait) as scheduled,
+            ):
                 keeper.start()
-                for _ in range(100):
-                    if keeper.lease_lost:
-                        break
-                    time.sleep(0.03)
-                keeper.stop()
+                try:
+                    self.assertTrue(keeper._lease_lost.wait(timeout=3))
+                finally:
+                    keeper.stop()
+            # Check the real renewal schedule independently of the controlled
+            # lease clock used to exercise slow settlement.
+            scheduled.assert_called_once()
+            (delay,) = scheduled.call_args.args
+            self.assertGreater(delay, 0)
+            self.assertLess(delay, keeper.ttl_seconds)
             self.assertGreaterEqual(calls, 2)
             self.assertTrue(keeper.lease_lost)
             self.assertFalse(keeper.superseded)
@@ -1109,12 +1117,13 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                     return_value=self.source_runner(config_path),
                 ),
                 patch.object(bg, "_record_attempt_heartbeat", notify_after_commit),
-                patch.object(bg, phase, delayed_settlement),
+                patch.object(bg, phase, side_effect=delayed_settlement) as observed,
             ):
                 _, leased, _ = bg._reserve_jobs(
                     job_id=job["id"], max_jobs=1, lease_max_concurrency=1
                 )
                 self.assertEqual(("completed", 0), bg._run_lease_job(leased[0]))
+                observed.assert_called_once()
             self.assertEqual(0, status()["count"])
 
     def test_settlement_heartbeats_until_terminal_projection(self) -> None:
