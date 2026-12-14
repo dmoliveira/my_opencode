@@ -37,6 +37,8 @@ commands with one batch, timing the actual tool calls and checking that
 both return identical source. `resolve` uses the same question without
 providing the file paths. `symbols` compares three reference searches
 with one declaration-only scan, also timing the actual tool calls.
+`focus` compares reading three complete files with a single
+[literal lookup](#focused-excerpts) across the same files.
 `triage` compares two session diagnostics with a single combined call
 against the same [checkpoint counters](#one-snapshot-for-pressure-and-cache).
 Runs alternate which side goes first;
@@ -262,6 +264,46 @@ follow-up reused 1,152 tokens. The two pairs saved 1,177 prompt tokens
 each, so uncached input fell 41.9% (5,614 → 3,260) with no cache variation.
 Total elapsed time fell from 10.618 to 9.558 s. Strict evaluation still
 flagged the candidate-first trial for a 158 ms latency increase.
+
+### Focused excerpts
+
+In one V2 usage snapshot, eight `sed` calls and one `cat` accounted for
+19,585 estimated tokens among the ten largest shell results. For eight
+identifiable repository reads at `dddae7dd`, a local replay compared the
+original line ranges with `focus` on the same files. Two literals per
+read were chosen retrospectively. The original ranges contained 47 of
+80 matching lines. The lookup returned all 80 with the original line
+numbers, including a CLI branch beyond a 390-line read.
+
+| Read strategy | Output bytes | Calls |
+| --- | ---: | ---: |
+| Original ranges | 64,251 | 8 |
+| Focus, one adjacent line per side | 13,925 | 9 |
+| Same, `--max-bytes 6000` | 13,866 | 8 |
+| Focus, `--context 0` | 7,884 | 8 |
+
+These are stdout bytes before host truncation. Following the one default
+continuation cost an extra call. Batching three separate `focus` requests
+for `args.cache`, `Window uncached:` and `CACHE=1` returned identical
+1,352-byte results in 120.9 → 42.7 ms median over eight alternating
+pairs after warm-up (macOS, Python 3.12).
+
+```sh
+python3 tests/benchmark_lean_flow.py --case focus --both-orders --model 'openai/gpt-6.3-astra#low' > focus.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input focus.json
+```
+
+The fixture asks for two method names, a guide heading, the tested
+override and the differing code and guide defaults. Both `cat` and
+`focus` gave exact answers in both orders, one shell call and two turns
+each. Output fell from 2,660 to 596 bytes. The shared `-e quiet_period`
+form saved 403 uncached tokens in each pair with identical cache reads:
+4,386 → 3,580 overall (18.4%). Total tokens fell from 7,032 to 6,250.
+Strict evaluation **flagged latency**: 10.091 → 10.309 s across the
+two pairs (−150 and +368 ms). The earlier `--also` version at `3c2383c1`
+returned identical bytes but repeated the key in the command. It saved
+385 uncached tokens per pair and was slower in both (+364 and +332 ms).
+Use `focus` for smaller anchored reads; `cat` has lower startup overhead.
 
 ### Batched symbol lookup
 

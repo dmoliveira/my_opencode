@@ -306,6 +306,28 @@ python3 scripts/code_context.py show docs/lean-harness.md 'Offline review replay
 python3 scripts/code_context.py show docs/lean-harness.md 'Cache triage' --also scripts/lean_context.py cache_share --max-bytes 4096
 ```
 
+When you know a string but not its owner, use `focus` on Python or
+Markdown files. For example, follow a CLI option from its implementation
+through its tests and documentation:
+
+```sh
+python3 scripts/code_context.py focus scripts/lean_context.py tests/test_lean_context.py docs/quickstart.md --literal=--cache
+python3 scripts/code_context.py focus scripts/lean_context.py args.cache args.brief --also docs/quickstart.md BRIEF=1
+python3 scripts/code_context.py focus scripts/lean_context.py tests/test_lean_context.py -e cacheRead --context 0
+```
+
+`-e` / `--literal` applies each literal to every path. Without it, list
+one path and its literals, then use `--also PATH TEXT` for other lookups.
+Use up to eight file/literal pairs. Matching is case-sensitive, including
+comments and strings. `@` labels the enclosing Python definition or
+nearest Markdown heading. `:` marks hits and `-` marks nearby lines
+within that owner. `--context` accepts 0–8 lines on each side (default 1).
+
+The default page shares 25 matching lines and 3,200 bytes across files.
+Repeat a single file's search with its suggested `--line N` to resume at
+the next hit. Adjacent context can overlap pages. If an excerpt is clipped,
+increase `--max-bytes` or use `--context 0` to prioritize matching lines.
+
 When you know Python names but not their files, use `resolve NAME [NAME ...]`
 to find and print up to eight functions, methods or classes in one scan.
 Qualify nested names as `Class.method` or narrow the search with `--scope PATH`.
