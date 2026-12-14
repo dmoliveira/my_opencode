@@ -4,6 +4,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -11,6 +12,33 @@ import benchmark_lean_v2 as bench
 
 
 class MatchedRunTest(unittest.TestCase):
+    def test_continuation_uses_its_own_session_and_counts_the_new_turn_once(self):
+        def response(session, inputs):
+            events = [{"type": "step_finish", "sessionID": session, "part": {"cost": 0, "tokens": {
+                "input": size, "cache": {"read": read, "write": 0}, "output": 4, "reasoning": 2,
+            }}} for size, read in inputs]
+            return SimpleNamespace(stdout="\n".join(map(json.dumps, events)))
+
+        fixture = "ses_fixture"
+        first = response(fixture, [(1000, 0), (600, 950)])
+        last = response(fixture, [(1200, 100)])
+        args = ("continue", Path.cwd(), Path.cwd(), "fixture", ("first", "second"))
+        with patch.object(bench.subprocess, "run", side_effect=[first, last]) as cli:
+            row, _, _ = bench.measure_turns(*args)
+        create, resume = (call.args[0] for call in cli.call_args_list)
+        self.assertIn("--archived", create)
+        self.assertEqual(resume[resume.index("--session") + 1], fixture)
+        self.assertNotIn("--continue", resume)
+        self.assertNotIn(fixture, str(row))
+        self.assertEqual(row["user_turn_steps"], [2, 1])
+        self.assertEqual(row["session_prompts"], [[[1000, 0], [1550, 950], [1300, 100]]])
+        self.assertEqual(row["initial_prompt_tokens"], 1000)
+        self.assertEqual(row["prompt_tokens"], 3850)
+        self.assertEqual(row["completion_tokens"], 18)
+        with (patch.object(bench.subprocess, "run", side_effect=[first, response("ses_other", [(200, 0)])]),
+              self.assertRaisesRegex(RuntimeError, "inconsistent session")):
+            bench.measure_turns(*args)
+
     def test_measure_counts_writes_as_input_and_keeps_first_request_separate(self):
         def step(input_tokens, read, write):
             return json.dumps({"type": "step_finish", "part": {"cost": 0, "tokens": {

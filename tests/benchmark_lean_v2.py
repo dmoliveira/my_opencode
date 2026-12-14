@@ -145,32 +145,53 @@ def passed(task: str, project: Path, original: str, answer: str) -> bool:
 
 
 def measure(task: str, project: Path, home: Path, model: str, prompt: str) -> tuple[dict, str, list]:
+    row, answers, tools = measure_turns(task, project, home, model, (prompt,))
+    return row, answers[0], tools[0]
+
+
+def measure_turns(task: str, project: Path, home: Path, model: str,
+                  messages: tuple[str, ...]) -> tuple[dict, list[str], list[list]]:
+    """One archived session. Keep each user turn's answer and calls separate for grading."""
     env = {
         "PATH": str(home / "bin") + os.pathsep + os.environ["PATH"], "CI": "true", "HOME": str(home),
         "XDG_CONFIG_HOME": str(home / ".config"),
         # Keep auth in OpenCode's own store. Never copy credentials into a fixture.
         "XDG_DATA_HOME": os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share")),
     }
-    start = time.monotonic()
-    result = subprocess.run(
-        ["opencode", "run", "--standalone", "--archived", "--format", "json",
-         "--model", model, "--agent", "build", "--title", f"Lean benchmark: {task}", prompt],
-        cwd=project, env=env, stdin=subprocess.DEVNULL,
-        capture_output=True, text=True, timeout=120, check=True,
-    )
-    elapsed = round(time.monotonic() - start, 3)
-    events = [json.loads(line) for line in result.stdout.splitlines() if line]
-    steps = [e["part"] for e in events if e["type"] == "step_finish"]
-    if not steps or any(e["type"] == "error" for e in events):
-        raise RuntimeError(f"{task}: model request failed; no comparison")
-    answer = " ".join(e["part"]["text"] for e in events if e["type"] == "text")
-    tools = [e["part"] for e in events if e["type"] == "tool_use"]
+    session = None
+    elapsed = 0.0
+    steps, counts, answers, tools = [], [], [], []
+    for message in messages:
+        scope = ["--session", session] if session else ["--archived", "--title", f"Lean benchmark: {task}"]
+        start = time.monotonic()
+        result = subprocess.run(
+            ["opencode", "run", "--standalone", "--format", "json", "--model", model,
+             "--agent", "build", *scope, message],
+            cwd=project, env=env, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=120, check=True,
+        )
+        elapsed += time.monotonic() - start
+        events = [json.loads(line) for line in result.stdout.splitlines() if line]
+        completed = [e for e in events if e["type"] == "step_finish"]
+        if not completed or any(e["type"] == "error" for e in events):
+            raise RuntimeError(f"{task}: model request failed; no comparison")
+        if len(messages) > 1:
+            if session is None:
+                session = completed[0].get("sessionID")
+            if (not isinstance(session, str) or not re.fullmatch(r"ses_[A-Za-z0-9_-]+", session)
+                    or any(e.get("sessionID") != session for e in events)):
+                raise RuntimeError(f"{task}: missing or inconsistent session; no comparison")
+        steps.extend(e["part"] for e in completed)
+        counts.append(len(completed))
+        answers.append(" ".join(e["part"]["text"] for e in events if e["type"] == "text"))
+        tools.append([e["part"] for e in events if e["type"] == "tool_use"])
     usage = [step["tokens"] for step in steps]
     prompts = [t["input"] + t["cache"]["read"] + t["cache"]["write"] for t in usage]
     reads = [t["cache"]["read"] for t in usage]
     return {
-        "task_id": task, "model": model, "elapsed_seconds": elapsed, "turns": len(steps),
-        "tools": [tool["tool"] for tool in tools],
+        "task_id": task, "model": model, "elapsed_seconds": round(elapsed, 3), "turns": len(steps),
+        "tools": [tool["tool"] for group in tools for tool in group],
+        **({"user_turn_steps": counts} if len(messages) > 1 else {}),
         "prompt_tokens": sum(prompts),
         "cached_prompt_tokens": sum(reads),
         "initial_prompt_tokens": prompts[0],
@@ -178,7 +199,7 @@ def measure(task: str, project: Path, home: Path, model: str, prompt: str) -> tu
         "session_prompts": [[[prompt, read] for prompt, read in zip(prompts, reads, strict=True)]],
         "completion_tokens": sum(t["output"] + t["reasoning"] for t in usage),
         "cost_usd": sum(step["cost"] for step in steps),
-    }, answer, tools
+    }, answers, tools
 
 
 def run(task: str, model: str, fixtures: dict[str, bytes], selected: Profile, home: Path) -> dict:

@@ -12,10 +12,18 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from benchmark_lean_v2 import ROOT, measure, order_options, orders, record_pair, render
+from benchmark_lean_v2 import (
+    ROOT,
+    measure,
+    measure_turns,
+    order_options,
+    orders,
+    record_pair,
+    render,
+)
 
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
-         "cache", "reuse", "triage", "ci", "matches", "symbols", "focus", "skills", "parallel")
+         "cache", "reuse", "triage", "ci", "matches", "symbols", "focus", "continue", "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "ci", "matches", "sections"}
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
@@ -534,8 +542,12 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
             shutil.copyfile(ROOT / "scripts" / name, scripts / name)
         if case == "symbols":
             commands, question, expected = symbol_commands(project)
-        elif case == "focus":
+        elif case in ("focus", "continue"):
             commands, question, expected = focus_commands(project)
+            if case == "continue":
+                question = ("For quiet_period, give just the implementation method, test method and guide section "
+                            "title in order. Use unqualified names and the exact title without markup or punctuation.")
+                expected = "release_after test_release_after_override Deferred delivery"
         else:
             commands, question, expected = related_commands(project, discover=case == "resolve")
     result = {}
@@ -554,11 +566,19 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
         else:
             prompt = ("Use only the following shell commands, each once, separately, without chaining:\n"
                       + "\n".join(group) + "\n" + question)
-        row, answer, calls = measure(case, project, directory, model, prompt)
+        retained = True
+        if case == "continue":
+            # None of these numbers appears in the required first answer.
+            followup = ("Use only the earlier tool result. No tools. For quiet_period, what are the code default, "
+                        "tested override and documented default? Reply with only three integers separated by spaces.")
+            row, (answer, second), (calls, extra) = measure_turns(case, project, directory, model, (prompt, followup))
+            retained = not extra and second.split() == ["17", "23", "18"]
+        else:
+            row, answer, calls = measure(case, project, directory, model, prompt)
         shutil.rmtree(directory)
         states = [call["state"] for call in calls]
         used = [s["input"].get("command", "") for s in states]
-        row["passed"] = (all(call["tool"] == "shell" for call in calls)
+        row["passed"] = (retained and all(call["tool"] == "shell" for call in calls)
                          and (used == list(group) if discover else sorted(used) == sorted(group))
                          and all(s["status"] == "completed" for s in states)
                          and answer.split() == expected.split())
@@ -636,7 +656,7 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             # Reuse the same evidence in both directions. Even a local test
             # log can differ between runs (timings, temp paths, Git IDs).
             evidence = None
-            if case not in {"parallel", "related", "symbols", "resolve", "focus", "triage"}:
+            if case not in {"parallel", "related", "symbols", "resolve", "focus", "continue", "triage"}:
                 fixture = root / "fixture"
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)

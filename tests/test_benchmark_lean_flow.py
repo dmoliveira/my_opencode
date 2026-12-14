@@ -11,6 +11,27 @@ import benchmark_lean_flow as flow
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def test_continuation_requires_a_correct_tool_free_answer_after_the_lookup(self):
+        visits = []
+
+        def simulate(task, project, home, model, messages):
+            first, followup = messages
+            command = first.splitlines()[1]
+            visits.append(command)
+            self.assertNotIn("17", followup)
+            call = {"tool": "shell", "state": {"status": "completed", "input": {"command": command}}}
+            answers = ["release_after test_release_after_override Deferred delivery", "17 23 18"]
+            if len(visits) == 1:
+                answers[1] = "18 23 17"
+            if len(visits) == 4:
+                answers[0] = "wrong"
+            return {"task_id": task}, answers, [[call], [call] if len(visits) == 2 else []]
+
+        with patch.object(flow, "measure_turns", simulate):
+            report = flow.compare(["continue"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual([r["passed"] for r in report["baseline"]], [False, False])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [False, True])
+
     def test_focus_keeps_owners_and_adjacent_defaults_in_the_actual_command_output(self):
         evidence = []
 
