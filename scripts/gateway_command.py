@@ -2638,6 +2638,45 @@ def mode_loop_state(
     return None, "state_missing"
 
 
+def _plugin_status(config: dict[str, Any], home: Path) -> dict[str, Any]:
+    """Check the plugin and CLI without sampling unrelated system or session state."""
+    pdir = plugin_dir(home)
+    enabled = plugin_enabled(config, home)
+    bun_available = bun_runtime_available()
+    hooks = hook_diagnostics(pdir)
+    opencode_major = opencode_major_version()
+    runtime_mode = gateway_runtime_mode(
+        enabled=enabled,
+        bun_available=bun_available,
+        hooks=hooks,
+        opencode_major=opencode_major,
+    )
+    gateway_entries = gateway_plugin_entries(config, home)
+    return {
+        "result": "FAIL"
+        if runtime_mode["reason_code"]
+        in {GATEWAY_PLUGIN_INCOMPATIBLE_V2, GATEWAY_PLUGIN_RUNTIME_UNAVAILABLE}
+        else "PASS",
+        "enabled": enabled,
+        "opencode_cli_major": opencode_major,
+        "plugin_spec": gateway_plugin_spec(home),
+        "plugin_entry_count": len(gateway_entries),
+        "plugin_entries": gateway_entries,
+        "plugin_entry_formats": [
+            gateway_plugin_entry_format(entry, home) for entry in gateway_entries
+        ],
+        "plugin_dir": str(pdir),
+        "plugin_dir_exists": pdir.exists(),
+        "plugin_dist_exists": (pdir / "dist" / "index.js").exists(),
+        "bun_available": bun_available,
+        "npm_available": shutil.which("npm") is not None,
+        "hook_diagnostics": hooks,
+        "runtime_mode": runtime_mode["mode"],
+        "runtime_reason_code": runtime_mode["reason_code"],
+        "missing_hook_capabilities": runtime_mode["missing_hook_capabilities"],
+    }
+
+
 # Computes gateway runtime status payload.
 def status_payload(
     config: dict[str, Any],
@@ -2647,7 +2686,6 @@ def status_payload(
     cleanup_orphans: bool = False,
     orphan_max_age_hours: int = 12,
 ) -> dict[str, Any]:
-    pdir = plugin_dir(home)
     cleanup: dict[str, Any] | None = None
     state_protocol_errors: list[dict[str, Any]] = []
     if cleanup_orphans:
@@ -2675,16 +2713,7 @@ def status_payload(
     except GatewayStateProtocolError as error:
         state_protocol_errors.append(error.as_dict())
         loop_state = {}
-    enabled = plugin_enabled(config, home)
-    bun_available = bun_runtime_available()
-    hooks = hook_diagnostics(pdir)
-    opencode_major = opencode_major_version()
-    runtime_mode = gateway_runtime_mode(
-        enabled=enabled,
-        bun_available=bun_available,
-        hooks=hooks,
-        opencode_major=opencode_major,
-    )
+    plugin = _plugin_status(config, home)
     try:
         concise_mode = effective_concise_mode(cwd)
     except GatewayStateProtocolError as error:
@@ -2701,31 +2730,10 @@ def status_payload(
         }
     state_lock = gateway_state_lock_status(cwd)
     filtered_loop_state, loop_state_reason = mode_loop_state(
-        runtime_mode["mode"], loop_state
+        plugin["runtime_mode"], loop_state
     )
-    gateway_entries = gateway_plugin_entries(config, home)
     payload = {
-        "result": "FAIL"
-        if runtime_mode["reason_code"]
-        in {GATEWAY_PLUGIN_INCOMPATIBLE_V2, GATEWAY_PLUGIN_RUNTIME_UNAVAILABLE}
-        else "PASS",
-        "enabled": enabled,
-        "opencode_cli_major": opencode_major,
-        "plugin_spec": gateway_plugin_spec(home),
-        "plugin_entry_count": len(gateway_entries),
-        "plugin_entries": gateway_entries,
-        "plugin_entry_formats": [
-            gateway_plugin_entry_format(entry, home) for entry in gateway_entries
-        ],
-        "plugin_dir": str(pdir),
-        "plugin_dir_exists": pdir.exists(),
-        "plugin_dist_exists": (pdir / "dist" / "index.js").exists(),
-        "bun_available": bun_available,
-        "npm_available": shutil.which("npm") is not None,
-        "hook_diagnostics": hooks,
-        "runtime_mode": runtime_mode["mode"],
-        "runtime_reason_code": runtime_mode["reason_code"],
-        "missing_hook_capabilities": runtime_mode["missing_hook_capabilities"],
+        **plugin,
         "concise_mode": {
             **concise_mode,
             "skill_path": find_skill_path(cwd),
@@ -2800,10 +2808,11 @@ def command_enable(as_json: bool, *, force: bool = False) -> int:
     config, cfg_path = load_config()
     original_config = copy.deepcopy(config)
     set_plugin_enabled(config, home, True)
-    payload = status_payload(config, home, Path.cwd())
-    payload["config"] = str(cfg_path)
-    problems = enable_safety_problems(payload)
-    incompatible = payload.get("runtime_reason_code") in {
+    # A full status (including process pressure) is only emitted for the
+    # original or committed config. Always probe that final state afresh.
+    staged = _plugin_status(config, home)
+    problems = enable_safety_problems(staged)
+    incompatible = staged.get("runtime_reason_code") in {
         GATEWAY_PLUGIN_INCOMPATIBLE_V2,
         GATEWAY_PLUGIN_RUNTIME_UNAVAILABLE,
     }
