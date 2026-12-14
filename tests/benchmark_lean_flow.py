@@ -12,11 +12,20 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from benchmark_lean_v2 import ROOT, measure, order_options, orders, record_pair, render
+from benchmark_lean_v2 import (
+    ROOT,
+    measure,
+    measure_turns,
+    order_options,
+    orders,
+    record_pair,
+    render,
+)
+from lean_context import cache_breakdown
 
 CASES = ("review", "checks", "traceback", "outline", "definition", "sections", "related", "resolve", "callers", "together",
-         "cache", "reuse", "triage", "ci", "matches", "symbols", "focus", "skills", "parallel")
-EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "ci", "matches", "sections"}
+         "cache", "reuse", "triage", "shrink", "ci", "matches", "symbols", "focus", "continue", "skills", "parallel")
+EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "shrink", "ci", "matches", "sections"}
 SOURCE = {
     "expiry.py": ("EXPIRY_DAYS = 14\n", "EXPIRY_DAYS = 21\n"),
     "refresh.py": ("REFRESH_SECONDS = 90\n", "REFRESH_SECONDS = 45\n"),
@@ -187,6 +196,28 @@ def reuse_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str
     ), ("-256 +310 -1408 -2042",)
 
 
+def shrink_inputs() -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Keep two measured decreases and their positions. Interpolate ordinary steps."""
+    steps = [{"prompt": 57700, "cacheRead": 5120, "primary": "compaction"}]
+    for count, last, smaller, primary in ((32, 132108, 123867, "chat"), (36, 182519, 174120, "reasoning")):
+        start = steps[-1]["prompt"]
+        for n in range(1, count + 1):
+            steps.append({"prompt": start + (last - start) * n // count,
+                          "cacheRead": steps[-1]["prompt"] // 128 * 128, "primary": "shell"})
+        steps.append({"prompt": smaller, "cacheRead": 4864, "primary": primary})
+    rows = ["step prompt cache_read uncached primary"]
+    for index, step in enumerate(steps, 1):
+        size, read = step["prompt"], step["cacheRead"]
+        rows.append(f"{index} {size} {read} {size - read} {step['primary']}")
+    table = ("\n".join(rows) + "\n").encode()
+    summary = ("\n".join(cache_breakdown(steps)) + "\n").encode()
+    return table, summary, (
+        "For steps whose prompt shrank versus the previous step, give the count and total uncached input. "
+        "Then give the step number, uncached input and cache read for the largest uncached input among them. "
+        "Reply with just five integers without commas, separated by spaces."
+    ), ("2 288259 71 169256 4864",)
+
+
 def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     """Compare two presentations of one completed local log, with no network or rerun."""
     log = root / "results.log"
@@ -266,6 +297,8 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         return cache_inputs(root, shared)
     if case == "reuse":
         return reuse_inputs(root, shared)
+    if case == "shrink":
+        return shrink_inputs()
     if case == "review":
         git(root, "init", "-q", "-b", "main")
         first, last = root / "a.py", root / "z.py"
@@ -534,8 +567,12 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
             shutil.copyfile(ROOT / "scripts" / name, scripts / name)
         if case == "symbols":
             commands, question, expected = symbol_commands(project)
-        elif case == "focus":
+        elif case in ("focus", "continue"):
             commands, question, expected = focus_commands(project)
+            if case == "continue":
+                question = ("For quiet_period, give just the implementation method, test method and guide section "
+                            "title in order. Use unqualified names and the exact title without markup or punctuation.")
+                expected = "release_after test_release_after_override Deferred delivery"
         else:
             commands, question, expected = related_commands(project, discover=case == "resolve")
     result = {}
@@ -554,11 +591,19 @@ def lookups(case: str, root: Path, model: str, order: list[str]) -> dict:
         else:
             prompt = ("Use only the following shell commands, each once, separately, without chaining:\n"
                       + "\n".join(group) + "\n" + question)
-        row, answer, calls = measure(case, project, directory, model, prompt)
+        retained = True
+        if case == "continue":
+            # None of these numbers appears in the required first answer.
+            followup = ("Use only the earlier tool result. No tools. For quiet_period, what are the code default, "
+                        "tested override and documented default? Reply with only three integers separated by spaces.")
+            row, (answer, second), (calls, extra) = measure_turns(case, project, directory, model, (prompt, followup))
+            retained = not extra and second.split() == ["17", "23", "18"]
+        else:
+            row, answer, calls = measure(case, project, directory, model, prompt)
         shutil.rmtree(directory)
         states = [call["state"] for call in calls]
         used = [s["input"].get("command", "") for s in states]
-        row["passed"] = (all(call["tool"] == "shell" for call in calls)
+        row["passed"] = (retained and all(call["tool"] == "shell" for call in calls)
                          and (used == list(group) if discover else sorted(used) == sorted(group))
                          and all(s["status"] == "completed" for s in states)
                          and answer.split() == expected.split())
@@ -636,7 +681,7 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             # Reuse the same evidence in both directions. Even a local test
             # log can differ between runs (timings, temp paths, Git IDs).
             evidence = None
-            if case not in {"parallel", "related", "symbols", "resolve", "focus", "triage"}:
+            if case not in {"parallel", "related", "symbols", "resolve", "focus", "continue", "triage"}:
                 fixture = root / "fixture"
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)

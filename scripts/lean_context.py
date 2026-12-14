@@ -102,12 +102,12 @@ def cache_diagnostics(usage: dict) -> list[str]:
     return lines
 
 
-def growth_between(before: dict, after: dict) -> int | None:
-    """Ignore resets, incomplete measurements and inconsistent adjacent counters."""
+def prompt_change(before: dict, after: dict) -> int | None:
+    """Validate adjacent counters before interpreting either direction of change."""
     if not isinstance(before, dict) or not isinstance(after, dict):
         return None
     previous, current = before.get("prompt"), after.get("prompt")
-    if (type(previous) is not int or type(current) is not int or not 0 < previous <= current
+    if (type(previous) is not int or type(current) is not int or min(previous, current) <= 0
             or after.get("primary") == "compaction"):
         return None
     # Sequence numbers count events, not model calls. Jumps are normal.
@@ -123,7 +123,10 @@ def cache_breakdown(steps: list[dict], *, brief: bool = False) -> list[str]:
     if not isinstance(steps, list):
         raise TypeError
     first = None
-    unpaired = unknown = 0
+    unknown = 0
+    unpaired: Counter[str] = Counter()
+    occurrences: Counter[str] = Counter()
+    peak_unpaired = (0, "")
     pairs = hits = reads = growth = gap = 0
     peak_growth = peak_gap = (0, "")
     by_primary: Counter[str] = Counter()
@@ -139,9 +142,21 @@ def cache_breakdown(steps: list[dict], *, brief: bool = False) -> list[str]:
             # Its cost is known even though there is no prior prompt to compare.
             first = uncached
             continue
-        delta = growth_between(steps[index - 1], after)
-        if delta is None:
-            unpaired += uncached
+        primary = after.get("primary")
+        if not isinstance(primary, str) or primary not in BUCKETS:
+            primary = None
+        where = f"step {index + 1}" + (f" ({primary})" if primary else "")
+        delta = prompt_change(steps[index - 1], after)
+        if delta is None or delta < 0:
+            # A primary label describes the step, not why a prefix changed.
+            kind = "compaction" if primary == "compaction" else "other"
+            if delta is not None:
+                kind = "shrink"
+            unpaired[kind] += uncached
+            occurrences[kind] += 1
+            if uncached > peak_unpaired[0]:
+                previous = f"{prompt - delta:,} → " if delta is not None else ""
+                peak_unpaired = uncached, f"{where}, prompt {previous}{prompt:,}, read {read:,}"
             continue
         pairs += 1
         hits += read > 0
@@ -152,18 +167,12 @@ def cache_breakdown(steps: list[dict], *, brief: bool = False) -> list[str]:
         shortfall = uncached - added
         growth += added
         gap += shortfall
-        primary = after.get("primary")
-        if not isinstance(primary, str) or primary not in BUCKETS:
-            primary = None
         if brief:
             # A step can mix tools. Group only its uncached growth, never a
             # prior-size gap or the first request after a checkpoint.
             if primary and added:
                 by_primary[primary] += added
             continue
-        where = f"step {index + 1}"
-        if primary:
-            where += f" ({primary})"
         if added > peak_growth[0]:
             peak_growth = added, where
         if shortfall > peak_gap[0]:
@@ -175,10 +184,16 @@ def cache_breakdown(steps: list[dict], *, brief: bool = False) -> list[str]:
         start = "unavailable" if first is None else f"{first:,}"
         if isinstance(steps[0], dict) and steps[0].get("primary") == "compaction":
             start += " (compaction)"
-        total = (first or 0) + growth + gap + unpaired
+        total = (first or 0) + growth + gap + unpaired.total()
         label = f"Known uncached (missing steps: {unknown})" if unknown else "Window uncached"
-        extra = f"; unpaired {unpaired:,}" if excluded else ""
+        extra = f"; unpaired {unpaired.total():,}" if excluded else ""
         lines.append(f"{label}: {total:,}; first {start}{extra}")
+    if unpaired:
+        groups = [f"{kind} {amount:,} ({occurrences[kind]} step{'s' if occurrences[kind] != 1 else ''})"
+                  for kind, amount in unpaired.most_common()]
+        amount, where = peak_unpaired
+        peak = f"; peak {amount:,} at {where}" if amount else ""
+        lines.append("Unpaired input: " + ", ".join(groups) + peak)
     if not pairs:
         return [*lines, f"Cache: no comparable follow-ups; {omitted}."]
     split = f"Follow-ups: {growth + gap:,} = {growth:,} growth + {gap:,} prior-size gap"
@@ -207,8 +222,8 @@ def recent_growth(steps: list[dict], measured: int) -> tuple[str, int]:
     category = ""
     complete_cache = True
     for after, before in pairwise(reversed(recent)):
-        delta = growth_between(before, after)
-        if delta is None or after["prompt"] != measured:
+        delta = prompt_change(before, after)
+        if delta is None or delta < 0 or after["prompt"] != measured:
             break
         current = after["prompt"]
         measured = before["prompt"]

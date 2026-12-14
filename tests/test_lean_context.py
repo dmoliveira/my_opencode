@@ -119,6 +119,39 @@ class ContextTests(unittest.TestCase):
         self.assertIn("9,147; first unavailable", partial)
         self.assertNotIn("Window uncached", partial)
 
+    def test_cache_view_identifies_expensive_small_shrinks_even_when_every_step_reads_cache(self):
+        steps = [
+            {"seq": 10, "prompt": 132108, "cacheRead": 131840},
+            {"seq": 18, "prompt": 123867, "cacheRead": 4864, "primary": "chat", "delta": -8241},
+            {"seq": 25, "prompt": 182519, "cacheRead": 124928},
+            {"seq": 33, "prompt": 174120, "cacheRead": 4864, "primary": "reasoning", "delta": -8399},
+        ]
+        for brief in (True, False):
+            text = "\n".join(cache_breakdown(steps, brief=brief))
+            self.assertIn("Window uncached: 346,118; first 268; unpaired 288,259", text)
+            self.assertIn("shrink 288,259 (2 steps); peak 169,256 at step 4 (reasoning)", text)
+            self.assertIn("prompt 182,519 → 174,120, read 4,864", text)
+            self.assertIn("57,591 growth + 0 prior-size gap", text)
+        self.assertEqual(recent_growth(steps, 174120), ("", 0))
+
+    def test_unpaired_input_distinguishes_checkpoint_from_inconsistent_and_missing_steps(self):
+        steps = [
+            {"prompt": 8000, "cacheRead": 6000},
+            {"prompt": 5000, "cacheRead": 1000, "primary": "compaction", "seq": 4},
+            {"prompt": 4800, "cacheRead": 100, "primary": "PRIVATE", "seq": 3, "label": "SECRET"},
+            {"prompt": 4400, "cacheRead": 4200, "delta": -399},
+            None,
+            {"prompt": 3600, "cacheRead": 3500},
+        ]
+        text = "\n".join(cache_breakdown(steps))
+        self.assertIn("Known uncached (missing steps: 1): 11,000", text)
+        self.assertIn("other 5,000 (3 steps), compaction 4,000 (1 step)", text)
+        self.assertIn("peak 4,700 at step 3, prompt 4,800, read 100", text)
+        self.assertNotIn("shrink", text)
+        self.assertNotIn("PRIVATE", text)
+        self.assertNotIn("SECRET", text)
+        self.assertNotIn("→", text)
+
     def test_brief_uses_one_text_free_request_and_warns_on_recent_peak(self):
         usage = {
             "window": {"measured": 8900, "limit": 12000, "compactionTrigger": 9500},
