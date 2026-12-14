@@ -385,6 +385,7 @@ through its tests and documentation:
 
 ```sh
 python3 scripts/code_context.py focus scripts/lean_context.py tests/test_lean_context.py docs/quickstart.md --literal=--cache
+python3 scripts/code_context.py focus scripts/lean_context.py tests/test_lean_context.py docs/quickstart.md --literal=--cache --literal=--totals
 python3 scripts/code_context.py focus scripts/lean_context.py args.cache args.brief --also docs/quickstart.md BRIEF=1
 python3 scripts/code_context.py focus scripts/lean_context.py tests/test_lean_context.py -e cacheRead --context 0
 ```
@@ -394,9 +395,17 @@ one path and its literals, then use `--also PATH TEXT` for other lookups.
 Use up to eight file/literal pairs. Matching is case-sensitive, including
 comments and strings. `@` labels the enclosing Python definition or
 nearest Markdown heading. `:` marks hits and `-` marks nearby lines
-within that owner. `--context` accepts 0–8 lines on each side (default 1).
+within that owner.
 
 The default page shares 25 matching lines and 3,200 bytes across files.
+It starts with one neighboring line on each side. On a crowded page it
+can drop neighbors in individual files to fit more matches. For example,
+the [two-flag lookup](lean-harness.md#fitting-more-matches-on-one-page)
+above can show both the option definitions and their uses in one call.
+Use `--context 1` when you need adjacent code such as the next line's
+default value. An explicit `--context` (0–8) fixes the requested radius;
+`--context 0` shows only hits and their owners.
+
 Repeat a single file's search with its suggested `--line N` to resume at
 the next hit. Adjacent context can overlap pages. If an excerpt is clipped,
 increase `--max-bytes` or use `--context 0` to prioritize matching lines.
