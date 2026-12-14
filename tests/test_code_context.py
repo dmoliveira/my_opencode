@@ -1,10 +1,15 @@
+import io
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 CLI = Path(__file__).resolve().parents[1] / "scripts/code_context.py"
+with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+    import code_context
 
 
 class CodeContextTest(unittest.TestCase):
@@ -22,19 +27,35 @@ class CodeContextTest(unittest.TestCase):
         (self.root / "client.ts").write_text("export async function parse_item() { return 7; }\n")
 
     def run_cli(self, *args, success=True):
+        # Exercise the real argument parser, Git scans and binary stdout without
+        # paying for interpreter startup on every input and continuation.
+        errors = io.StringIO()
+        with (
+            io.TextIOWrapper(io.BytesIO(), encoding="utf-8", write_through=True) as output,
+            chdir(self.root),
+            patch.object(sys, "argv", [str(CLI), *args]),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            status = code_context.main()
+            self.assertEqual(status, 0 if success else 1, errors.getvalue())
+            return output.buffer.getvalue().decode()
+
+    def run_process(self, *args):
+        # Keep a fresh-process success for each mode, plus the --whole failures below.
         result = subprocess.run([sys.executable, "-B", str(CLI), *args], cwd=self.root,
                                 timeout=8, capture_output=True, check=False)
-        self.assertEqual(result.returncode, 0 if success else 1, result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.decode()
 
     def test_python_definitions_alias_references_and_test_candidates(self):
-        self.assertIn("async def parse_item(self, value: int=0)", self.run_cli("outline", "parser.py"))
-        output = self.run_cli("symbol", "parse_item")
+        self.assertIn("async def parse_item(self, value: int=0)", self.run_process("outline", "parser.py"))
+        output = self.run_process("symbol", "parse_item")
         self.assertIn("client.ts:1 export async function", output)
         self.assertEqual(output.count("client.ts:1"), 1)
         self.assertIn("test_parser.py:2 test ref", output)
         self.assertNotIn("test_parser.py:3", output)
-        self.assertIn("test_parser.py:1 test import", self.run_cli("impact", "parser.py"))
+        self.assertIn("test_parser.py:1 test import", self.run_process("impact", "parser.py"))
         self.assertNotIn("client.ts", self.run_cli("symbol", "parse_item", "--scope", "parser.py"))
 
     def test_symbol_batch_preserves_shared_lines_import_aliases_and_name_order(self):
@@ -198,7 +219,7 @@ class CodeContextTest(unittest.TestCase):
             "except ImportError:\n    from slow import read as fetch\n"
             "def work(): return fetch()\n"
         )
-        rows = self.run_cli("callers", "load", "read", "fetch", "--scope", "aliases.py").splitlines()
+        rows = self.run_process("callers", "load", "read", "fetch", "--scope", "aliases.py").splitlines()
         self.assertEqual(rows[:-1], [f"aliases.py:5 work -> {key} x1" for key in ("load", "read", "fetch")])
 
     def test_together_intersects_before_limit_without_joining_distinct_scopes(self):
@@ -295,7 +316,7 @@ class CodeContextTest(unittest.TestCase):
             self.assertTrue(result.startswith("steps.py:2-5 first\n2: @cache\n"))
             self.assertIn("parser.py:2-3 Parser.parse_item", result)
             self.assertNotIn("outside", result)
-        self.assertEqual(self.run_cli("resolve", "first.nested"),
+        self.assertEqual(self.run_process("resolve", "first.nested"),
                          "steps.py:4-4 first.nested\n4:     def nested(): return 1\n")
 
     def test_resolve_continuation_never_selects_another_definition_or_outside_line(self):
@@ -394,7 +415,7 @@ class CodeContextTest(unittest.TestCase):
         expected = ("parser.py:2-3 Parser.parse_item\n    async def parse_item(self, value: int = 0):\n"
                     "        return value\njobs.md:2-6 Queue\n" + doc)
         size = len(expected.encode())
-        self.assertEqual(self.run_cli(*args, "--limit", "7", "--max-bytes", str(size)), expected)
+        self.assertEqual(self.run_process(*args, "--limit", "7", "--max-bytes", str(size)), expected)
         for flag, cap, need in (("--limit", 6, "7 lines"), ("--max-bytes", size - 1, f"{size} bytes")):
             with self.subTest(flag=flag):
                 result = subprocess.run([sys.executable, "-B", str(CLI), *args, flag, str(cap)],
@@ -670,7 +691,7 @@ class CodeContextTest(unittest.TestCase):
 
     def test_focus_preserves_a_late_unicode_anchor_and_continues_past_a_clipped_result(self):
         (self.root / "wide.md").write_text("# A\n" + "苗" * 400 + "目标\nnote\n目标 again\n")
-        result = self.run_cli("focus", "wide.md", "目标", "--max-bytes", "128")
+        result = self.run_process("focus", "wide.md", "目标", "--max-bytes", "128")
         self.assertLessEqual(len(result.encode()), 128)
         self.assertIn("2: ...目标\n[excerpt clipped]\n[more: --line 4]", result)
         (self.root / "wide.md").write_text("# B\n" + "苗" * 400 + "\nprice: 77\n")
