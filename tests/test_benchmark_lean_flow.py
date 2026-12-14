@@ -11,6 +11,30 @@ import benchmark_lean_flow as flow
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def test_triage_replays_one_snapshot_and_rejects_recent_growth_as_window_growth(self):
+        counts = []
+
+        def simulate(task, project, home, model, prompt):
+            commands = prompt.splitlines()[1:-1]
+            outputs = [flow.run(project, sys.executable, *cmd.split()[1:]) for cmd in commands]
+            counts.append(len(outputs))
+            evidence = b"".join(outputs)
+            self.assertIn(b"135,840 tokens to trigger", evidence)
+            self.assertIn(b"first 52,580 (compaction)", evidence)
+            self.assertIn(b"34,085 growth + 26,601 prior-size gap", evidence)
+            if len(outputs) == 1:
+                self.assertIn(b"shell 31,651, skills 2,434", evidence)
+            answer = "135840 52580 34302 26601" if len(counts) == 1 else "135840 52580 34085 26601"
+            calls = [{"tool": "shell", "state": {"status": "completed", "input": {"command": cmd}}}
+                     for cmd in commands]
+            return {"task_id": task}, answer, calls
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(["triage"], "fixture", Path.cwd())
+        self.assertEqual(counts, [2, 1])
+        self.assertFalse(report["baseline"][0]["passed"])
+        self.assertTrue(report["candidate"][0]["passed"])
+
     def test_resolve_hides_paths_and_grades_the_dependent_lookup_in_order(self):
         visits = []
 

@@ -19,6 +19,43 @@ from render_lean_v2 import render
 
 
 class ContextTests(unittest.TestCase):
+    def test_combined_view_uses_one_snapshot_and_separates_checkpoint_growth_and_gaps(self):
+        usage = {
+            "window": {"measured": 9600, "limit": 12000, "compactionTrigger": 9900},
+            "steps": [
+                {"primary": "compaction", "prompt": 8000, "cacheRead": 2000},
+                {"primary": "shell", "prompt": 8300, "cacheRead": 1000},
+                {"primary": "files", "prompt": 9000, "cacheRead": 8400},
+                {"primary": "shell", "prompt": 9500, "cacheRead": 9000},
+                {"primary": "PRIVATE", "label": "SECRET", "prompt": 9600, "cacheRead": 9500},
+            ],
+        }
+        output = io.StringIO()
+        with (patch.dict(os.environ, OPENCODE_SESSION_ID="ses_fixture"),
+              patch("lean_context.get", return_value=usage) as get, redirect_stdout(output)):
+            self.assertEqual(main(["--brief", "--cache"]), 0)
+        get.assert_called_once_with("experimental/session/ses_fixture/context/usage?topItems=1&includeText=false")
+        text = output.getvalue()
+        self.assertIn("300 tokens to trigger", text)
+        self.assertIn("would reach the trigger", text)
+        self.assertIn("Window uncached: 14,500; first 6,000 (compaction)", text)
+        self.assertIn("8,500 = 1,500 growth + 7,000 prior-size gap", text)
+        self.assertIn("Growth by primary: shell 800, files 600, other 100", text)
+        self.assertNotIn("PRIVATE", text)
+        self.assertNotIn("SECRET", text)
+
+    def test_combined_view_bounds_categories_and_keeps_unpaired_costs_separate(self):
+        steps = [{"prompt": 100, "cacheRead": 0}, {"prompt": 50, "cacheRead": 10}]
+        for primary, size in (("chat", 80), ("shell", 60), ("files", 40), ("skills", 20), ([], 10)):
+            previous = steps[-1]["prompt"]
+            steps.append({"prompt": previous + size, "cacheRead": previous, "primary": primary})
+        steps.append({"prompt": 500, "cacheRead": False})
+        text = "\n".join(cache_breakdown(steps, brief=True))
+        self.assertIn("Known uncached (missing steps: 1): 350; first 100; unpaired 40", text)
+        self.assertIn("210 growth + 0 prior-size gap; 2 pairs excluded", text)
+        self.assertIn("Growth by primary: chat 80, shell 60, files 40, other 30", text)
+        self.assertNotIn("Growth by primary", str(cache_breakdown(steps[:2], brief=True)))
+
     def test_cache_view_counts_short_zero_read_followups_in_one_request(self):
         usage = {"steps": [
             {"prompt": 1261, "cacheRead": 0, "seq": 11},

@@ -65,8 +65,9 @@ direct and indirect imports to affected tests. CI runs the full suite.
 `make validate-static` checks Python syntax, script reachability, configuration
 and documentation. `make validate` runs those checks before the test suite.
 
-`make context BRIEF=1` checks current headroom and recent prompt growth with
-one V2 service read. `make context` also checks configuration and cache reuse.
+`make context BRIEF=1 CACHE=1` checks compaction headroom, checkpoint cost
+and uncached growth in one V2 service read. Use `BRIEF=1` alone for pressure
+or `CACHE=1` alone for individual peaks. `make context` also checks configuration.
 `make integration-check` checks shared links and `oc`. `make benchmark` compares
 workflows on a temporary database. All three run without a model request.
 
