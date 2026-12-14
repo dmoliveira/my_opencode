@@ -39,6 +39,8 @@ providing the file paths. `symbols` compares three reference searches
 with one declaration-only scan, also timing the actual tool calls.
 `focus` compares reading three complete files with a single
 [literal lookup](#focused-excerpts) across the same files.
+`continue` splits that question over two messages in the same archived
+session. `shrink` compares a step table with a [cache breakdown](#shrinking-requests-and-resumed-sessions).
 `triage` compares two session diagnostics with a single combined call
 against the same [checkpoint counters](#one-snapshot-for-pressure-and-cache).
 Runs alternate which side goes first;
@@ -934,6 +936,61 @@ Across both orders elapsed time fell from 11.375 to 9.051 s and uncached
 input from 5,006 to 3,454 tokens. The strict check passed. Prompt size
 fell by 136 tokens per pair. One pair also had 1,280 extra cache reads,
 which accounted for most of the uncached savings.
+
+### Shrinking requests and resumed sessions
+
+In one 71-step V2 window, all 68 comparable follow-ups reported reads.
+Yet 288,259 of 418,392 uncached tokens (68.9%) belonged to two steps
+that fell outside those pairs. Both prompts shrank by less than 7%:
+
+| Step | Previous → current prompt | Cache read | Uncached |
+| ---: | ---: | ---: | ---: |
+| 34 | 132,108 → 123,867 | 4,864 | 119,003 |
+| 71 | 182,519 → 174,120 | 4,864 | 169,256 |
+
+`make context CACHE=1` now shows these costs separately. A validated
+negative delta counts as a shrink even below the full report's 20%
+large-shrink threshold. Later `compaction` steps take precedence.
+Unverified pairs stay in `other`; missing costs stay unknown. The
+initial 52,580 uncached tokens and 77,553 from comparable follow-ups
+reconcile with the table. No session transcript is needed.
+
+A controlled local replay did **not** reproduce the drops. Two disposable
+OpenCode 2.5.1 sessions each ran 32 scripted `cat` calls against generated
+files and resumed with `--session`. A loopback OpenAI Responses fixture
+over HTTP (`store: false`) received the same leading input items across
+all 33 consecutive pairs per session. At the user turn boundary it kept
+66/66 items without synthetic reasoning items and 98/98 with them.
+The tool schemas and prompt cache key matched across the boundary.
+This checks client serialization, not remote cache policy or hit rates.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case shrink --both-orders --model 'openai/gpt-6.3-astra#low' > shrink.json
+python3 tests/benchmark_lean_flow.py --case continue --both-orders --model 'openai/gpt-6.3-astra#low' > continued.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input shrink.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input continued.json
+```
+
+`shrink` keeps the two decreases above and interpolates the other
+prompts. The table and summary yielded all five requested numbers in
+both orders. Evidence fell from 1,988 to 390 bytes. Uncached input fell
+from 4,938 to 3,086 tokens (37.5%) with identical reads, calls and turns.
+Time fell from 9.597 to 9.229 s. The strict check passed.
+
+`continue` asks first for the names and guide heading, then for three
+values from the earlier output without another tool call. The runner
+resumes only the session it just created, verifies the returned session
+ID, and records step counts per user message in `user_turn_steps`.
+The two messages contributed `[2, 1]` model requests to a single
+`session_prompts` sequence in all four runs. All eight answers matched.
+
+Compared with `cat`, `focus` reduced total tokens from 11,146 to 9,534
+but **failed strict evaluation**: 4,650 → 6,598 uncached tokens and
+14.747 → 15.605 s. The focused result saved 415 prompt tokens on each
+of the two subsequent requests per pair. Both baselines had cache reads
+on both requests. One focused run reported zero reads after the tool,
+the other on resumption. Neither resumed prompt shrank. A smaller input
+and a cache hit on the next message are separate outcomes.
 
 ## Long sessions
 

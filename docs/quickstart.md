@@ -197,6 +197,14 @@ do not count toward growth or gaps. `Known uncached` marks a partial sum
 when counters are missing or invalid. A first step marked `compaction`
 is the cost of reading the new window, not of generating its summary.
 
+If `unpaired` is large, check the `Unpaired input` line before attributing
+cost to tool output. Both cache views group measured costs into `shrink`
+(any verified prompt decrease), `compaction` (a later step marked as such)
+and `other` (missing or inconsistent adjacent counters). The peak gives
+the most expensive unpaired step and its cache read. A category like
+`chat` describes that step; it does not identify why reuse changed.
+See the [two-turn comparison](lean-harness.md#shrinking-requests-and-resumed-sessions).
+
 Both forms of `BRIEF=1` compare up to eight consecutive steps ending at the last
 measurement. The recent line distinguishes prompt growth from input
 excluding cache reads. It stops at a reset, missing measurement or
