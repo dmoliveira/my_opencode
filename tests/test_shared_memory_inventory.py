@@ -347,6 +347,20 @@ class SharedMemoryInventoryTests(unittest.TestCase):
         self.assertNotIn(CANARY, process.stdout + process.stderr)
         self.assertEqual(before, self.snapshot())
 
+    def test_truncated_sidecars_fail_before_sqlite_can_retry_recovery(self):
+        self.insert("checkpointed")
+        self.conn.close()
+        for wal_size, shm_size in ((31, 96), (32, 95)):
+            with self.subTest(wal=wal_size, shm=shm_size):
+                Path(f"{self.db}-wal").write_bytes(bytes(wal_size))
+                Path(f"{self.db}-shm").write_bytes(bytes(shm_size))
+                before = self.snapshot()
+                with patch.object(runtime.sqlite3, "connect") as connect:
+                    with self.assertRaisesRegex(RuntimeError, "incomplete header"):
+                        runtime.connect_readonly(self.db)
+                    connect.assert_not_called()
+                self.assertEqual(before, self.snapshot())
+
     def test_invalid_or_duplicate_arguments_fail_before_worker_and_do_not_echo(self):
         bad_values = [
             self.argv(scope="project"),
