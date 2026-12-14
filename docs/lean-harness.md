@@ -638,6 +638,42 @@ order, Python 3.12 on macOS). The larger cost can be test execution:
 `scripts/bounded_subprocess.py` selected 28 test files instead of four.
 All 405 tests in that plan passed in 47.5 seconds with `isolated_unittest.py`.
 
+### Full-suite timing
+
+Use Python 3.12's optional timing report to identify slow tests. Keep the
+verbose log local. `make validate` runs the same discovery after static checks.
+
+```sh
+python3.12 scripts/isolated_unittest.py discover -s tests -p 'test_*.py' --durations 15
+```
+
+On macOS, one full discovery per revision with `--durations 0 -v` took
+147.806 s at `c4f1b7f1` and 114.185 s at `4149af40` (22.7% less). All
+1,192 original test IDs and the same single skip were present, plus two
+regression tests. The three affected modules went from 60.451 to 25.251 s.
+These are local suite times, not CI timings or model latency.
+
+| Matched check | Before → after | What changed |
+| --- | ---: | --- |
+| Four setup scripts/probe combinations | 20.311 → 5.060 s | Run independent disposable homes concurrently, keeping real five-second deadlines. |
+| Blocked gateway enable | 5.571 → 2.831 s | Check plugin readiness first. Collect system diagnostics only for the final report. |
+| Inventory with truncated SQLite sidecar | 10.349 → 0.105 s | Reject impossible header sizes before SQLite can retry recovery. |
+
+The setup matrix retained all 22 rejection cases and their per-process
+deadlines. The other 18 cases took 3.305 → 2.513 s median over four
+alternating runs. Gateway CLI medians use four runs per revision with
+the same path, manifest and synthetic V2 executable. All refused the
+operation with identical reports apart from live process statistics.
+Across 40 combinations of runtime, plugin state, build readiness and
+force, the same six configurations could be written and process samples
+fell from 80 to 40. A standalone malformed-state status control still
+sampled once and was slower (2.713 → 2.857 s median).
+
+Both truncated-sidecar trials per revision returned the same error
+without changing source files. Six healthy checkpointed previews per
+revision returned identical reports (106.5 → 105.4 ms median). Active
+WAL previews still pin the snapshot and validate headers and frames.
+
 ## Model routing
 
 To change only the model, use `--candidate-model` instead of `--baseline`.
