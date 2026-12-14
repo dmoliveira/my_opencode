@@ -1,6 +1,7 @@
 """Exercise evidence generation and grading without contacting a provider."""
 
 import json
+import shlex
 import sys
 import unittest
 from itertools import pairwise
@@ -12,6 +13,60 @@ import benchmark_lean_flow as flow
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def test_guide_sizes_keep_the_same_live_facts_and_grade_the_delivery(self):
+        guides = {}
+        selections = set()
+        visits = []
+
+        def simulate(task, project, home, model, prompt, *, evidence_via=None):
+            profile = (home / ".config/opencode/opencode.json").read_bytes()
+            command, = [r["resource"] for r in json.loads(profile)["permissions"] if r["action"] == "shell"]
+            source = (project / "operations.md").read_bytes()
+            self.assertEqual(source, guides.setdefault(task, source))
+            self.assertEqual(source.count(b"\nJob: "), flow.GUIDES[task])
+            self.assertIn(b"Wait 80 seconds", source)
+            visits.append((task, project, home, profile, prompt[prompt.index("For Mailbox"):]))
+            calls = []
+            if evidence_via == "file":
+                data = (project / "evidence.txt").read_bytes()
+                if data != source:
+                    self.assertEqual(task, "guide-excerpt")
+                    selections.add(data)
+                if len(visits) == 1:
+                    calls.append({"tool": "read"})
+            else:
+                self.assertIn(command, prompt)
+                data = flow.run(project, sys.executable, *shlex.split(command)[1:])
+                selections.add(data)
+                state = {"status": "completed", "input": {"command": command}, "output": data.decode()}
+                if len(visits) == 2:
+                    state["output"] = "clipped"
+                if len(visits) == 5:
+                    del state["input"]
+                calls.append({"tool": "shell", "state": state})
+            answer = "5 42 4 9" + (" extra" if len(visits) == 14 else "")
+            return {"task_id": task, "elapsed_seconds": 1}, answer, calls
+
+        with patch.object(flow, "measure", simulate):
+            report = flow.compare(list(flow.GUIDES), "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual(len(visits), 16)
+        self.assertEqual(len({v[3:] for v in visits}), 1)
+        for i in range(0, len(visits), 4):
+            self.assertEqual(len(set(visits[i:i + 4])), 1)
+        self.assertTrue(guides["guide-18"].startswith(guides["guide-6"]))
+        self.assertTrue(guides["guide-6"].startswith(guides["guide-2"]))
+        self.assertEqual(guides["guide-18"], guides["guide-excerpt"])
+        selection, = selections
+        self.assertNotIn(b"Wait 80 seconds", selection)
+        self.assertIn(b"Allow 5 attempts. Wait 42 seconds", selection)
+        self.assertIn(b"Allow 4 attempts. Wait 9 seconds", selection)
+        self.assertEqual([r["passed"] for r in report["baseline"]], [False] + [True] * 5 + [False, True])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [False, True, False] + [True] * 5)
+        self.assertEqual([r["evidence_via"] for r in report["candidate"]], ["shell"] * 6 + ["excerpt"] * 2)
+        for row in report["candidate"]:
+            self.assertEqual(row["evidence_bytes"], len(selection))
+            self.assertAlmostEqual(row["elapsed_seconds"], 1 + row["preparation_seconds"])
+
     def test_inline_pairs_have_the_same_evidence_and_permissions_and_reject_redundant_reads(self):
         visits = []
 
