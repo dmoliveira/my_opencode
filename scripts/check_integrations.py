@@ -97,8 +97,10 @@ def check_oc() -> str:
     if checkout and not version.endswith("+" + source_id(Path(checkout).expanduser())):
         raise ValueError("oc differs from OC_SOURCE; rebuild with make install-oc")
     pickup = read(binary, "pickup", "--help")
-    if not version.startswith("codememory ") or "--limit-bytes" not in pickup or "pickup [OPTIONS]" not in pickup:
-        raise ValueError("oc lacks bounded, repository-scoped pickup; update with make install-oc")
+    required = {"--task", "--session", "--scope", "--limit-bytes"}
+    if (not version.startswith("codememory ") or "pickup [OPTIONS]" not in pickup
+            or not required.issubset(pickup.split())):
+        raise ValueError("oc lacks scoped, bounded task/session pickup; update with make install-oc")
     if "--limit " not in read(binary, "resume", "--help"):
         raise ValueError("oc lacks bounded resume")
     config = json.loads(read(binary, "config", "--format", "json"))

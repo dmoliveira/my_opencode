@@ -81,7 +81,7 @@ The profile uses the built-in agents, one short instruction file and a
   omit an overlapping path to avoid expanding a directory into excluded files.
   For large patches the helper samples files before later hunks. Generated
   paths and lockfiles sort last. Each page takes up to 40 safe paths **per
-  section**. When prompted, repeat the same scope with `page N`, e.g.
+  section**. The `next:` hint includes the full command with its scope, e.g.
   `/review page 2` locally or `/review commit <sha> page 2` for history.
   File numbers span all sections and pages. Use `/review staged file 2 hunk 3` to expand
   one excerpt, `/review file 2` for a local file or `/review commit <sha>
@@ -89,18 +89,19 @@ The profile uses the built-in agents, one short instruction file and a
   verify the path again after edits. Hunks use one line of Git context.
   Expansion scans at most 256 KiB per tracked file. Check reported gaps;
   a sampled hunk is not a complete review.
-- `/handoff` summarizes the conversation without tools. For an explicitly
-  tracked task, `/handoff oc dmoliveira/my_opencode task_123` requests one
-  [bounded pickup](codememory-workflow.md) in the current session.
+- `/handoff` summarizes the conversation without tools. `/handoff task_123`
+  adds one [bounded pickup](codememory-workflow.md) using the configured
+  scope. `/handoff oc dmoliveira/my_opencode task_123` overrides that scope.
   For a question answered by the record, include the short handoff with
   the question or [attach a reviewed text file](lean-harness.md#one-request-handoffs).
   For a long guide, [select complete sections](#complete-blocks-for-a-handoff) first.
   Verify live Git state before editing.
-- `/pickup task_123`, `/pickup next` or `/pickup current` requests one read
-  from the configured Codememory scope. No new session or tracking writes.
+- `/pickup` shows the current worktree binding, just like `/pickup current`.
+  `/pickup task_123`, `/pickup session_123` and `/pickup next` each request
+  one Codememory read. No new session or tracking writes.
 - `/check` validates branch and local changes. `/check plan` explains
   broad checks without running them. On a long-running branch use
-  `/check local` or `/check local plan` for **uncommitted edits only**,
+  `/check local` or `/check local plan` (also `/check plan local`) for **uncommitted edits only**,
   then run the branch check before delivery. Without a model, use
   `make check-changed CHECK_BASE=HEAD` or
   `python3 -B scripts/check_changed.py --base HEAD --plan` locally.

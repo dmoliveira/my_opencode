@@ -158,6 +158,16 @@ def new_file(path: str) -> bytes:
     return data
 
 
+def untracked_sample(path: str, cached: dict[str, bytes]) -> bytes:
+    # Keep the initial preview and any later excerpts on the same bounded read.
+    if path not in cached:
+        try:
+            cached[path] = new_file(path)
+        except (ValueError, OSError, RuntimeError):
+            cached[path] = b"[binary, unreadable or non-regular; skipped]\n"
+    return cached[path]
+
+
 def batch_patches(diff: list[str], paths: list[str]) -> tuple[bytes, dict[str, bytes]]:
     """Read one bounded patch with Git's actual path order, including quoted names."""
     limit = min(384 * 1024, len(paths) * SAMPLE_LIMIT)
@@ -190,7 +200,7 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
     deadline = time.monotonic() + 10
     # A very large leading file can consume the batch. Give the remaining
     # paths one more shared read before falling back to per-file samples.
-    if cached and len(files) - len(cached) > 1:
+    if diff and cached and len(files) - len(cached) > 1:
         _, extra = batch_patches(diff, [p for _, p in files if p not in cached])
         cached.update(extra)
     for number, path in files:
@@ -212,12 +222,9 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
                 # Mode-only changes or binary markers have no text hunks.
                 hunks = [parts[0]]
         else:
-            try:
-                raw = new_file(path)
-                incomplete |= len(raw) > 8192
-                hunks = [raw[:8192].decode(errors="replace")]
-            except (ValueError, OSError, RuntimeError):
-                hunks = ["[binary, unreadable or non-regular; skipped]"]
+            raw = untracked_sample(path, cached)
+            incomplete |= len(raw) > 8192
+            hunks = [raw[:8192].decode(errors="replace")]
         blocks.append([(f"{label} hunk {i}", part.splitlines())
                        for i, part in enumerate(hunks, 1) if not hunk or hunk == i])
     if hunk and not any(blocks):
@@ -337,7 +344,8 @@ def preview(args: list[str]) -> str:
     if page > pages:
         raise ValueError("Page number not in scope.")
     if pages > 1 and not target:
-        next_page = f"; next: page {page + 1}" if page < pages else ""
+        command = " ".join(["/review", *args, "page", str(page + 1)])
+        next_page = f"; next: {command}" if page < pages else ""
         summary.insert(0, f"[page {page}/{pages} per section{next_page}]")
     if not summary:
         return "No changes in scope."
@@ -360,10 +368,7 @@ def preview(args: list[str]) -> str:
             data = b""
             for _, path in selected:
                 data += f"\n+++ {json.dumps(path)}\n".encode()
-                try:
-                    data += new_file(path)
-                except (ValueError, OSError, RuntimeError):
-                    data += b"[binary, unreadable or non-regular; skipped]\n"
+                data += untracked_sample(path, cached)
                 if len(data) > budget:
                     break
         lines = data[:budget].decode(errors="replace").splitlines()

@@ -58,6 +58,18 @@ class IntegrationChecks(unittest.TestCase):
         self.assertIn("check_lanes.py --verify", output)
         self.assertEqual(self.preflight(self.root)[0], 1)
 
+    def test_task_only_pickup_is_flagged_before_config_access(self):
+        binary = self.root / "oc"
+        binary.touch()
+        help_text = "Usage: codememory pickup [OPTIONS]\n--task --scope --limit-bytes --session-name"
+        with (
+            patch.object(checks.shutil, "which", return_value=str(binary)),
+            patch.dict(os.environ, {"OC_SOURCE": ""}),
+            patch.object(checks, "read", side_effect=["codememory fixture", help_text]),
+            self.assertRaisesRegex(ValueError, "task/session pickup"),
+        ):
+            checks.check_oc()
+
     def test_alternate_checkout_is_inspected_without_loading_code_or_replacing_links(self):
         tools = self.root / "updated tools"
         scripts = tools / "scripts"

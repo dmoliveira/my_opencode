@@ -212,9 +212,18 @@ def terminal(runtime, session):
 
 
 def check_picker(screen, tmux, slash):
+    # The session title can render before the location's commands are ready.
+    tmux("send-keys", "-l", "/per")
+    screen("Persistent goal ·")
+    screen("Session permissions · default")
+    tmux("send-keys", "C-u")
+    screen("Persistent goal ·", present=False)
+
+    # "persistent" alone also matches the permission action's plugin ID.
+    title = "Show persistent goals"
     tmux("send-keys", "C-p")
-    tmux("send-keys", "-l", "persistent")
-    screen("Show persistent goals")
+    tmux("send-keys", "-l", title)
+    screen(title, copies=2)  # Filter text and the matching action.
     tmux("send-keys", "Enter")
     screen("None in this directory")
     slash()
