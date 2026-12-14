@@ -156,9 +156,11 @@ python3 "${shared_scripts}/agent_bash.py" --view matches --max-bytes 1200 -- rg 
 python3 "${shared_scripts}/agent_bash.py" --view ci --timeout 900 -- gh pr checks 42 --watch --interval 20
 ```
 
-Views keep the original local log and exit code. For longer runs a timeout
-returns a PID and log. To inspect a saved failure, set `log` to its path
-and choose the command that fits the question:
+Views preserve the exit code. A successful `checks` view that shows
+every line within budget needs no replay path. Failed or shortened
+checks keep the original log, and a timeout returns a PID and log.
+To inspect a saved failure, set `log` to its path and choose the command
+that fits the question:
 
 ```sh
 python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --view checks --max-bytes 1200

@@ -714,6 +714,34 @@ strict check** by 167 tokens. The archived usage counts showed identical
 initial inputs within each pair (1,263 and 1,261 respectively), all with
 zero reads. The entire difference came after reading the evidence.
 
+### Complete check receipts
+
+With the shared runner at `de81d6dc` or newer, `--view checks` and
+`--view auto` when it selects `checks` omit the log path for successful
+output that fits the budget and matches the original bytes apart from
+one final newline. Failures, shortened or reformatted output and
+`--since-log` comparisons still keep a private log.
+
+Against `a835c55f`, replaying 38 local logs with a 1,200-byte budget
+produced identical stdout. Including stderr, ten complete receipts
+fell from 2,475 to 1,525 bytes (38.4%). The 26 summarized successes and
+two failures kept their replay paths. In 12 alternating pairs on macOS,
+six Bash launches took 23.19 → 22.42 ms median on Python 3.12 and
+23.15 → 23.74 ms on 3.14. The saving is in output size and stored logs.
+
+For a separate handoff comparison, the [receipt fixture](#concise-check-results)
+supplied four scopes: branch, local, one changed test file and a clean
+local checkout. Both arms attached all four results to `handoff-reader`
+and asked for each scope's changed paths, selected files and tests run.
+The baseline included a synthetic replay path for each result. The
+candidate omitted those four headers. Evidence fell from 945 to 577 bytes.
+
+On OpenCode 2.5.1 with `openai/gpt-6.3-astra#low`, all four answers were
+exact, each in one request with no tools or cache reads. Uncached input
+fell from 1,648 to 1,408 tokens (14.6%) and total tokens from 1,714 to
+1,474. Elapsed time fell from 6.032 to 5.835 s overall. Strict evaluation
+**flagged latency**: +0.019 s baseline-first and −0.216 s candidate-first.
+
 ### Isolating unittest reports
 
 `--view unittest` is useful when tests print expected failures while
