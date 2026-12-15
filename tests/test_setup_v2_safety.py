@@ -76,9 +76,8 @@ class SetupFixture:
                 (self.bin / command).symlink_to(binary)
 
     def runtime(self, script: str) -> None:
-        binary = self.bin / "opencode"
-        binary.write_text("#!/bin/sh\n" + script + "\n", encoding="utf-8")
-        binary.chmod(0o700)
+        (self.bin / "opencode.fixture").write_text(script + "\n", encoding="utf-8")
+        (self.bin / "opencode").symlink_to(ROOT / "tests/fixtures/fake_opencode.sh")
 
     def run(self, name: str, *, timeout: int = 12, clock: Path | None = None) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()

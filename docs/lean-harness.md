@@ -1608,6 +1608,36 @@ and closed-stdout probes on all three commands. All 24 timeouts took
 members. One heavily concurrent control run missed a startup signal and
 was excluded; its replacement used three concurrent processes.
 
+### Reusing the version stub
+
+```sh
+python3 -B scripts/isolated_unittest.py -v --durations 0 \
+  tests/test_install_v2_safety.py tests/test_setup_v2_safety.py tests/test_tui_config.py
+```
+
+Each temporary `opencode` links to [one shell launcher](../tests/fixtures/fake_opencode.sh).
+The launcher reads the test's private `opencode.fixture` next to the
+link, using `$0`. Each invocation still runs in a fresh process with the
+same arguments, working directory, environment and process group behavior.
+The launcher avoids creating a new executable for every synthetic version.
+
+On macOS, four alternating pairs per interpreter compared the same 27
+tests with `c1f2db9f`, restoring each snapshot to the same paths.
+All eight batches were faster. Load varied considerably, so the last
+column reports the median of the paired differences.
+
+| Python | Original median | Shared launcher median | Median time saved per pair |
+| --- | ---: | ---: | ---: |
+| 3.12 | 23.218 s | 15.706 s | 6.845 s |
+| 3.14 | 50.314 s | 26.914 s | 19.120 s |
+
+Three successful V1 setup tests were individually slower in part of the
+3.12 run. Timed together in six separate alternating pairs, they took
+2.494 → 2.067 s median, faster in all six. Separate traces matched all
+69 CLI invocations per interpreter, including script contents, exit codes,
+stdout and stderr after normalizing temporary paths. All 13 injected
+timeout, cleanup and write defects were still caught.
+
 ### Navigation test startup
 
 `python3 scripts/isolated_unittest.py discover -s tests -p 'test_code_context.py' -v`

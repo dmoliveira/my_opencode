@@ -10,6 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def version_stub(directory: Path, script: str) -> None:
+    (directory / "opencode.fixture").write_text(script + "\n", encoding="utf-8")
+    (directory / "opencode").symlink_to(ROOT / "tests/fixtures/fake_opencode.sh")
+
+
 class InstallV2SafetyTest(unittest.TestCase):
     def test_v1_preserves_an_existing_user_config_or_link_before_cloning(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -17,9 +22,7 @@ class InstallV2SafetyTest(unittest.TestCase):
             config_dir = root / ".config" / "opencode"
             config_dir.mkdir(parents=True)
             config = config_dir / "opencode.json"
-            binary = root / "opencode"
-            binary.write_text("#!/bin/sh\necho 1.18.18\n", encoding="utf-8")
-            binary.chmod(0o700)
+            version_stub(root, "echo 1.18.18")
             env = {
                 "HOME": tmp,
                 "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
@@ -54,17 +57,14 @@ class InstallV2SafetyTest(unittest.TestCase):
                 database.write_text("user runtime\n", encoding="utf-8")
                 binary_dir = root / "bin"
                 binary_dir.mkdir()
-                binary = binary_dir / "opencode"
-                binary.write_text(
-                    '#!/bin/sh\n'
+                version_stub(
+                    binary_dir,
                     '[ "${CI:-}" = "true" ] || exit 47\n'
                     'printf touched > "$HOME/version-probe-marker"\n'
                     'printf touched > "$PWD/version-probe-cwd"\n'
                     'if [ -n "${OPENCODE_DB:-}" ]; then printf changed > "$OPENCODE_DB"; fi\n'
-                    'printf "opencode v2.2.5\\n"\n',
-                    encoding="utf-8",
+                    'printf "opencode v2.2.5\\n"',
                 )
-                binary.chmod(0o700)
                 env = os.environ.copy()
                 env.update(
                     HOME=str(home),
@@ -104,9 +104,7 @@ class InstallV2SafetyTest(unittest.TestCase):
             home.mkdir()
             binary_dir = root / "bin"
             binary_dir.mkdir()
-            binary = binary_dir / "opencode"
-            binary.write_text("#!/bin/sh\n/bin/sleep 30 & printf '!'; wait\n", encoding="utf-8")
-            binary.chmod(0o700)
+            version_stub(binary_dir, "/bin/sleep 30 & printf '!'; wait")
             (binary_dir / "python3").symlink_to(sys.executable)
             (binary_dir / "sitecustomize.py").symlink_to(ROOT / "tests/fixtures/probe_clock.py")
             env = os.environ.copy()
@@ -129,9 +127,7 @@ class InstallV2SafetyTest(unittest.TestCase):
             home.mkdir()
             binary_dir = root / "bin"
             binary_dir.mkdir()
-            binary = binary_dir / "opencode"
-            binary.write_text('#!/bin/sh\nprintf "0.9.0\\n"\n', encoding="utf-8")
-            binary.chmod(0o700)
+            version_stub(binary_dir, 'printf "0.9.0\\n"')
             env = os.environ.copy()
             env.update(HOME=str(home), PATH=f"{binary_dir}{os.pathsep}{env['PATH']}")
             env.pop("INSTALL_DIR", None)
@@ -156,9 +152,7 @@ class InstallV2SafetyTest(unittest.TestCase):
                 home.mkdir()
                 binary_dir = root / "bin"
                 binary_dir.mkdir()
-                binary = binary_dir / "opencode"
-                binary.write_text("#!/bin/sh\n" + script + "\n", encoding="utf-8")
-                binary.chmod(0o700)
+                version_stub(binary_dir, script)
                 env = os.environ.copy()
                 env.update(HOME=str(home), PATH=f"{binary_dir}{os.pathsep}{env['PATH']}")
                 env.pop("INSTALL_DIR", None)
@@ -180,11 +174,7 @@ class InstallV2SafetyTest(unittest.TestCase):
             config.write_text('{"user_setting": true}\n', encoding="utf-8")
             binary_dir = root / "bin"
             binary_dir.mkdir()
-            binary = binary_dir / "opencode"
-            binary.write_text(
-                '#!/bin/sh\nprintf "opencode v2.2.5\\n"\n', encoding="utf-8"
-            )
-            binary.chmod(0o700)
+            version_stub(binary_dir, 'printf "opencode v2.2.5\\n"')
             env = os.environ.copy()
             env.update(
                 {"HOME": str(home), "PATH": f"{binary_dir}{os.pathsep}{env['PATH']}"}
@@ -211,9 +201,7 @@ class InstallV2SafetyTest(unittest.TestCase):
             root = Path(tmp)
             binary_dir = root / "bin"
             binary_dir.mkdir()
-            binary = binary_dir / "opencode"
-            binary.write_text('#!/bin/sh\necho "unknown-runtime"\n', encoding="utf-8")
-            binary.chmod(0o700)
+            version_stub(binary_dir, 'echo "unknown-runtime"')
             home = root / "home"
             env = os.environ.copy()
             env.update(
