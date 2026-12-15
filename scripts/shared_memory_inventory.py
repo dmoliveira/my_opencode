@@ -21,14 +21,17 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from shared_memory_limits import (
+    MAX_SOURCE_BYTES,
+    MAX_SQLITE_HEAP_BYTES as MAX_SQLITE_HEAP_BYTES,
+    enforce_worker_limits,
+)
+
 MAX_CANDIDATES = 10_000
 MAX_COLUMNS = 128
 MAX_COLUMN_NAME_CHARS = 256
 MAX_ROW_BYTES = 1024 * 1024
 MAX_SERIALIZED_BYTES = 16 * 1024 * 1024
-MAX_SOURCE_BYTES = 64 * 1024 * 1024
-MAX_SQLITE_HEAP_BYTES = 128 * 1024 * 1024
-MAX_WORKER_MEMORY_BYTES = 512 * 1024 * 1024
 WORKER_TIMEOUT_SECONDS = 30.0
 MAX_WORKER_OUTPUT_BYTES = 8192
 VERSION_DOMAIN = b"my_opencode.shared_memory.cleanup_snapshot.v1\0"
@@ -105,35 +108,8 @@ def _enforce_memory_limit() -> None:
     if not (sys.platform.startswith("darwin") or sys.platform.startswith("linux")):
         raise InventoryError("shared_memory_inventory_worker_unavailable")
     try:
-        import resource
-
-        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-        limit = MAX_WORKER_MEMORY_BYTES
-        if hard != resource.RLIM_INFINITY:
-            limit = min(limit, hard)
-        if soft != resource.RLIM_INFINITY:
-            limit = min(limit, soft)
-        try:
-            resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
-            actual, _ = resource.getrlimit(resource.RLIMIT_AS)
-            if actual == resource.RLIM_INFINITY or actual > MAX_WORKER_MEMORY_BYTES:
-                raise ValueError("address-space limit was not enforced")
-        except (OSError, ValueError):
-            # Some Darwin kernels reject address-space limits. There the bounded
-            # source-copy and SQLite-heap limits below still apply; they are not
-            # a hard limit on all Python process memory.
-            if not sys.platform.startswith("darwin"):
-                raise
-        probe = sqlite3.connect(":memory:")
-        try:
-            row = probe.execute(
-                f"PRAGMA hard_heap_limit={MAX_SQLITE_HEAP_BYTES}"
-            ).fetchone()
-            if row is None or not 0 < int(row[0]) <= MAX_SQLITE_HEAP_BYTES:
-                raise ValueError("SQLite heap limit was not enforced")
-        finally:
-            probe.close()
-    except (ImportError, OSError, ValueError, sqlite3.Error, TypeError) as exc:
+        enforce_worker_limits(require_sqlite_heap=True)
+    except (ImportError, OSError, ValueError, sqlite3.Error, TypeError, MemoryError) as exc:
         raise InventoryError("shared_memory_inventory_worker_unavailable") from exc
 
 

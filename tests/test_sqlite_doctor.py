@@ -129,6 +129,25 @@ class SqliteDoctorTest(unittest.TestCase):
             self.assertEqual("FAIL", report["result"])
             self.assertTrue(report["problems"])
 
+    @unittest.skipUnless(sys.platform.startswith(("darwin", "linux")), "Unix worker")
+    def test_real_worker_distinguishes_missing_healthy_and_orphaned_stores(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shared.db"
+            with patch.dict(os.environ, {"MY_OPENCODE_SHARED_MEMORY_PATH": str(path)}):
+                missing = self.module._shared_memory_store()
+                self.assertEqual("WARN", missing["result"], missing)
+                self.assertFalse(path.exists())
+                shared_memory_runtime.connect(path).close()
+                before = path.read_bytes()
+                report = self.module._shared_memory_store()
+                self.assertEqual(0, report["diagnostics"]["total_memory_count"])
+                self.assertEqual(before, path.read_bytes())
+                self.assertEqual([path], list(path.parent.iterdir()))
+                path.unlink()
+                Path(f"{path}-wal").touch()
+                self.assertEqual("FAIL", self.module._shared_memory_store()["result"])
+                self.assertFalse(path.exists())
+
     def test_codememory_probe_uses_scope_json_and_worktree(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "config.yaml"
@@ -258,12 +277,58 @@ class SqliteDoctorTest(unittest.TestCase):
         working_resource = types.SimpleNamespace(
             RLIMIT_AS=1,
             RLIM_INFINITY=-1,
-            getrlimit=lambda _: (-1, -1),
+            getrlimit=lambda _: set_calls[-1][1] if set_calls else (-1, -1),
             setrlimit=set_limit,
         )
-        with patch.dict(sys.modules, {"resource": working_resource}):
+        with (
+            patch.object(sys, "platform", "linux"),
+            patch.dict(sys.modules, {"resource": working_resource}),
+        ):
             self.assertIsNone(self.module._apply_worker_memory_limit())
-        self.assertEqual([(1, (self.module.SHARED_MEMORY_WORKER_MEMORY_BYTES, -1))], set_calls)
+            self.assertEqual([(1, (512 * 1024 * 1024, -1))], set_calls)
+            working_resource.getrlimit = lambda _: (-1, -1)
+            self.assertIn(
+                "memory limit unavailable", self.module._apply_worker_memory_limit() or ""
+            )
+
+    def test_darwin_worker_requires_verified_heap_and_bounded_source(self) -> None:
+        resource = types.SimpleNamespace(
+            RLIMIT_AS=1, RLIM_INFINITY=-1, getrlimit=lambda _: (-1, -1)
+        )
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch.dict(sys.modules, {"resource": resource}),
+            patch.object(
+                resource, "setrlimit", create=True, side_effect=ValueError("unsupported")
+            ),
+            patch.object(self.module.sqlite3, "connect") as connect,
+        ):
+            heap = connect.return_value.execute.return_value.fetchone
+            for value in (None, (0,), (True,), (129 * 1024 * 1024,)):
+                with self.subTest(value=value):
+                    heap.return_value = value
+                    self.assertIn(
+                        "memory limit unavailable", self.module._apply_worker_memory_limit() or ""
+                    )
+            heap.return_value = (128 * 1024 * 1024,)
+            self.assertIsNone(self.module._apply_worker_memory_limit())
+            connect.return_value.close.assert_called()
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "large.db"
+                with path.open("wb") as stream:
+                    stream.truncate(64 * 1024 * 1024 + 1)
+                with (
+                    patch.object(self.module, "DEFAULT_DB_PATH", path),
+                    patch.object(shared_memory_runtime, "_checkpointed_database_image") as read,
+                ):
+                    self.assertEqual("FAIL", self.module._inspect_shared_memory()["result"])
+                    read.assert_not_called()
+
+    def test_imported_worker_cannot_lower_limits_in_the_host(self) -> None:
+        with patch.object(self.module, "_apply_worker_memory_limit") as apply_limit:
+            self.assertEqual(2, self.module.main(["--shared-memory-worker"]))
+            apply_limit.assert_not_called()
+
 
     def test_bounded_child_output_and_timeout_are_failures(self) -> None:
         output = self.module._run_bounded_command(

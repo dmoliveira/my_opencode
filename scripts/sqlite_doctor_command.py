@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from shared_memory_limits import MAX_SOURCE_BYTES, enforce_worker_limits
 from shared_memory_runtime import (  # type: ignore
     DEFAULT_DB_PATH,
     connect_readonly,
@@ -26,7 +27,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SCOPE = "dmoliveira/my_opencode"
 CHILD_TIMEOUT_SECONDS = 60.0
 MAX_CHILD_OUTPUT_BYTES = 64 * 1024
-SHARED_MEMORY_WORKER_MEMORY_BYTES = 512 * 1024 * 1024
 STORE_ORDER = (
     "runtime_history",
     "session_sidecars",
@@ -548,34 +548,21 @@ def _session_reports() -> tuple[dict[str, Any], dict[str, Any]]:
 
 def _apply_worker_memory_limit() -> str | None:
     try:
-        import resource
-
-        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-        limit = SHARED_MEMORY_WORKER_MEMORY_BYTES
-        if hard != resource.RLIM_INFINITY:
-            limit = min(limit, hard)
-        if soft == resource.RLIM_INFINITY or soft > limit:
-            resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+        enforce_worker_limits(require_sqlite_heap=False)
         return None
-    except (ImportError, OSError, ValueError) as exc:
+    except (ImportError, OSError, ValueError, TypeError, sqlite3.Error, MemoryError) as exc:
         return f"shared-memory worker memory limit unavailable: {type(exc).__name__}"
 
 
 def _inspect_shared_memory() -> dict[str, Any]:
     path = Path(DEFAULT_DB_PATH).expanduser()
     base = {"path": str(path), "quick_fixes": []}
-    if not path.exists():
-        return {
-            **base,
-            "result": "WARN",
-            "warnings": ["shared-memory database does not exist yet"],
-            "problems": [],
-            "quick_fixes": ["/memory doctor --json", "/memory-lifecycle stats --json"],
-            "diagnostics": {"exists": False},
-        }
     connection = None
     try:
-        connection = connect_readonly(path)
+        # Let the owner distinguish a missing store from orphaned sidecars.
+        connection = connect_readonly(
+            path, max_source_bytes=MAX_SOURCE_BYTES if sys.platform.startswith("darwin") else None
+        )
         if connection is None:
             raise FileNotFoundError(path)
         report = doctor_report(connection, path)
@@ -599,7 +586,9 @@ def _inspect_shared_memory() -> dict[str, Any]:
             "quick_fixes": ["/memory doctor --json", "/memory-lifecycle stats --json"],
             "diagnostics": {"exists": False},
         }
-    except (OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
+    except (
+        OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, MemoryError
+    ) as exc:
         return {
             **base,
             "result": "FAIL",
@@ -771,12 +760,21 @@ def _codememory_store(config: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 def build_report(*, owner_config: dict[str, Any] | None = None) -> dict[str, Any]:
-    runtime_history, session_sidecars = _session_reports()
+    from concurrent.futures import ThreadPoolExecutor
+
+    # Each owner runs in a separate bounded process. Keep the two session
+    # stores on one snapshot and assemble results in the public store order.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        session = pool.submit(_session_reports)
+        shared = pool.submit(_shared_memory_store)
+        codememory = _codememory_store(owner_config)
+        runtime_history, session_sidecars = session.result()
+        shared_memory = shared.result()
     stores = {
         "runtime_history": runtime_history,
         "session_sidecars": session_sidecars,
-        "shared_memory": _shared_memory_store(),
-        "codememory": _codememory_store(owner_config),
+        "shared_memory": shared_memory,
+        "codememory": codememory,
     }
     warnings: list[str] = []
     problems: list[str] = []
@@ -841,6 +839,8 @@ def _emit(report: dict[str, Any], json_output: bool) -> int:
 
 def main(argv: list[str]) -> int:
     if "--shared-memory-worker" in argv:
+        if __name__ != "__main__" or argv != ["--shared-memory-worker"]:
+            return _usage()
         limit_error = _apply_worker_memory_limit()
         report = (
             _child_failure_report(
