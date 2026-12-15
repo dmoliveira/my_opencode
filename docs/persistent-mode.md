@@ -132,6 +132,12 @@ pass. It isn't an independent verdict on the quality of the result. Check
 the session for measurements, tests, artifacts and remaining gaps. The
 indicator also shows waits for permission, user input or background work.
 
+Continuous and Monitor keep the changing iteration number in status.
+The plugin sends the same system instructions on each pass of a goal,
+including its original deadline and any Monitor interval. In a
+[matched cache test](lean-harness.md#persistent-progress-labels) this
+helped reuse a large tool result, with mixed timing and token totals.
+
 The countdown runs locally. It disappears when the goal finishes, stops or
 expires. A paused goal keeps counting down and highlights `/persistent resume`.
 OpenCode's **interrupted** time is the length of the last execution. Check

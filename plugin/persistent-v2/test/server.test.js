@@ -661,7 +661,8 @@ test("rejected admission cannot be resumed and a rejected permission pauses the 
 test("Continuous treats done as a milestone, honors steering and keeps the original deadline", async () => {
   const f = await fixture()
   await f.command("continuous 12h improve private benchmark")
-  expect(f.context()[0].text).toContain("Continuous improvement")
+  const initial = f.context()[0].text
+  expect(initial).toContain("Continuous improvement")
   await f.event("session.tool.input.started", { name: "shell" })
   expect((await f.status()).activity).toBe("Running shell")
   await f.event("session.tool.success")
@@ -671,6 +672,7 @@ test("Continuous treats done as a milestone, honors steering and keeps the origi
   expect(await f.status()).toMatchObject({
     state: "active", mode: "continuous", iteration: 2, milestones: 1, deadline: start + 12 * hour,
   })
+  expect(f.context()[0].text).toBe(initial)
   expect(JSON.stringify([...f.storage])).not.toContain("benchmark")
   expect(JSON.stringify([...f.storage])).not.toContain("Accuracy")
   await f.command("pause")
@@ -679,6 +681,7 @@ test("Continuous treats done as a milestone, honors steering and keeps the origi
   expect(await restarted.status()).toMatchObject({ mode: "continuous", state: "paused", iteration: 2, milestones: 1 })
   await restarted.command("resume")
   expect((await restarted.status()).deadline).toBe(start + 12 * hour)
+  expect(restarted.context()[0].text).toBe(initial)
   await restarted.reply("Stopping as requested.\n[persistent:stop]")
   expect(await restarted.status()).toEqual({ state: "off" })
   expect(restarted.calls).toHaveLength(1)
@@ -712,14 +715,20 @@ test("Monitor never loops immediately, honors an explicit cadence and finishes o
   }
   expect(f.calls).toHaveLength(0)
   await f.command("monitor 12h every 20m wait for CI")
+  const initial = f.context()[0].text
+  expect(initial).toContain("for 20 minutes")
   await f.reply("Not ready.\n[persistent:continue]")
   expect(await f.status()).toMatchObject({ state: "resting", mode: "monitor", wake: start + 20 * minute })
   await f.advance(19 * minute)
   expect(f.calls).toHaveLength(1)
   await f.advance(minute)
+  expect((await f.status()).iteration).toBe(2)
+  expect(f.context()[0].text).toBe(initial)
   await f.reply("Not ready.\n[persistent:wait 5m]")
   expect((await f.status()).wake).toBe(start + 40 * minute)
   await f.command("wake")
+  expect((await f.status()).iteration).toBe(3)
+  expect(f.context()[0].text).toBe(initial)
   await f.reply("Evidence: all jobs passed.\n[persistent:done]")
   await f.advance(hour)
   expect(await f.status()).toEqual({ state: "off" })

@@ -109,10 +109,12 @@ export function savedWindow(value: unknown, directory: string, now: number): Win
 }
 
 export function guidance(window: Window) {
+  // The system prefix precedes the entire conversation. Keep changing counters
+  // in status so a new iteration doesn't invalidate an otherwise reusable prefix.
   const policy = {
     goal: "Goal: finish early only after checking every requirement against the results. A milestone is not the full objective.",
-    continuous: `Continuous improvement, iteration ${window.iteration}. Treat a completed milestone as progress, not the end. Choose the next useful in-scope improvement, implement it, and verify it with tools. Compare measurements on matched inputs and check for regressions. Do not invent work or repeat a failed approach to fill time. If no useful path remains, report why and block.`,
-    monitor: `Monitor, check ${window.iteration}. Inspect the requested condition now. Act only on relevant changes. Until the user's stop condition is verified, rest between checks${window.interval ? ` for ${window.interval} minutes` : ""}.`,
+    continuous: "Continuous improvement. Treat a completed milestone as progress, not the end. Choose the next useful in-scope improvement, implement it, and verify it with tools. Compare measurements on matched inputs and check for regressions. Do not invent work or repeat a failed approach to fill time. If no useful path remains, report why and block.",
+    monitor: `Monitor. Inspect the requested condition now. Act only on relevant changes. Until the user's stop condition is verified, rest between checks${window.interval ? ` for ${window.interval} minutes` : ""}.`,
   }
   return `Persistent mode (${window.preset}, deadline ${new Date(deadline(window)).toISOString()}).
 This plugin owns continuation, rest and expiry, including across worktrees in this project. An empty automation list does not mean the goal is inactive. Do not schedule a separate automation or timer.

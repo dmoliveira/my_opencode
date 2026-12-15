@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import shlex
 import sys
 import tempfile
@@ -534,6 +535,45 @@ class FlowBenchmarkTests(unittest.TestCase):
             self.assertTrue(all(row == group[0][1] for _, row in group))
         self.assertEqual([r["passed"] for r in report["baseline"]], [True, False, True, True])
         self.assertEqual([r["passed"] for r in report["candidate"]], [False, True, False, True])
+
+    def test_hook_comparison_requires_the_same_report_and_exact_resumed_answers(self):
+        visits = []
+
+        def simulate(task, project, home, model, messages):
+            config = json.loads((home / ".config/opencode/opencode.json").read_bytes())
+            options = config["plugins"][0]["options"]
+            stable = len(set(options["labels"])) == 1
+            records = re.findall(r"(R\d+): passed=(\d+) remaining=(\d+)", messages[0])
+            margins = {key: int(p) - int(r) for key, p, r in records}
+            eligible = {k: margins[k] for k in messages[0].split("Eligible rows: ")[1].split(".")[0].split(", ")}
+            name = f"report-{max(eligible, key=eligible.get)}-{abs(sum(eligible.values()))}.txt"
+            report = (project / name).read_text()
+            visits.append((stable, (project, home, messages, report)))
+            trial = len(visits) % 4
+            steps = [2, 1, 2] if trial == 3 else [2, 1, 1]
+            Path(options["counts"]).write_text("0\n0\n1\n2\n" + ("2\n" if trial == 3 else ""))
+            output = report.splitlines(keepends=True)[-1] if trial == 2 else report
+            calls = [{"tool": "read", "state": {"status": "completed", "input": {"path": name}, "output": output}}]
+            answers = ["LARCH-907", *(("082 203", "689 350") if task == "hook-report" else ("052 065", "080 290"))]
+            if trial == 0:
+                answers[-1] = answers[1]
+            return {"task_id": task, "user_turn_steps": steps}, answers, [calls, [], []]
+
+        with patch.object(flow, "measure_turns", simulate):
+            report = flow.compare(["hook-report", "hook-route"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual([stable for stable, _ in visits], [False, True, True, False, True, False, False, True])
+        for group in (visits[:4], visits[4:]):
+            self.assertTrue(all(v == group[0][1] for _, v in group))
+        self.assertEqual([r["passed"] for r in report["baseline"]], [True, False, True, False])
+        self.assertEqual([r["passed"] for r in report["candidate"]], [False, False, True, False])
+
+    def test_hook_comparison_requires_both_orders_and_observed_boundaries(self):
+        with patch.object(flow, "measure_turns", return_value=({"user_turn_steps": [2, 1, 1]}, [], [])) as run:
+            with self.assertRaisesRegex(ValueError, "--both-orders"):
+                flow.compare(["hook-report"], "fixture", Path.cwd())
+            run.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "message boundaries"):
+                flow.compare(["hook-report"], "fixture", Path.cwd(), both_orders=True)
 
     def test_fresh_sessions_change_only_the_selected_models_cache_key_setting(self):
         visits = []
