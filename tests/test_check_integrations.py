@@ -138,6 +138,12 @@ class IntegrationChecks(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("missing report options: check_merge.py --preserve", output)
         merge.write_text(merge.read_text() + 'p.add_argument("--preserve")\n')
+        capture = scripts / "capture_digests.py"
+        capture.write_text('p.add_argument("--preserve")\np.add_argument("output")\np.add_argument("paths")\n')
+        code, output = self.preflight(tools)
+        self.assertEqual(code, 1)
+        self.assertIn("missing report options: capture_digests.py --root", output)
+        capture.write_text(capture.read_text() + 'p.add_argument("--root")\n')
         self.assertEqual(self.preflight(tools)[0], 0)
         self.assertFalse(marker.exists())
         (self.root / "AGENTS.md").unlink()

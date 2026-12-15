@@ -1343,6 +1343,38 @@ requested values exactly in every run.
   Initial prompts grew by 432 tokens in total; eliminating the follow-ups
   saved 3,028. Neither arm reported cache reads in this separate comparison.
 
+### Capturing file digests
+
+Before activation, use the shared helper from `4a190577` to record tested
+bytes and the destination's pre-existing untracked files together. From
+the tested Git root, set `proof` to a **new** directory outside both
+checkouts with an existing parent:
+
+```sh
+python3 "$shared/scripts/capture_digests.py" --preserve ../main "$proof" -- cli.py tests/test_cli.py
+```
+
+`tested.json` covers the named files in the current worktree (or
+`--root DIR`), including new non-ignored files. Use literal root-relative
+paths. `kept.json` covers all non-ignored untracked files Git lists in
+`../main`. Omit `--preserve` for tested files alone, or omit the paths
+for the untracked map alone. Both maps use lowercase SHA-256 hex digests
+of regular files. The helper rejects linked files, overlapping names and
+existing output directories. The receipt gives counts without filenames.
+Keep both worktrees idle while recording their contents.
+
+In 44 disposable merge replays, the maps matched 183 tested paths and
+168 synthetic untracked files. All 11 saved release maps (48 paths)
+matched; the remaining tested bytes were compared with PR head blobs.
+Both versions of `check_merge.py` accepted all 44 pairs of maps.
+
+Compared with one inline Python program, total command text fell from
+47,768 to 8,476 bytes (82.3%). The inline version assumed valid roots
+and files. With Git and path checks, median time rose from 35.17 to
+50.87 ms, slower in all 44 pairs. For six tested and twelve untracked
+files, one combined capture took 45.96 ms median versus 87.67 ms for two
+separate invocations, faster in all 12 alternating pairs (macOS/Python 3.12).
+
 ### Checking an activated merge
 
 Keep the raw JSON from the [open PR snapshot](quickstart.md#filter-large-command-results)
@@ -1361,11 +1393,10 @@ counts as deletion and addition. A clipped or differently represented
 file list fails the check. Verify CI and review separately before merging.
 For live tracking use [the remote check](#live-remote-handoffs).
 
-Add `--digests tested.json` for one or more tested PR files and
-`--preserve kept.json` for the complete set of pre-existing non-ignored
-untracked files. Each JSON object maps repository-relative paths to
-lowercase SHA-256 hex digests recorded before activation. The checker
-reads regular files and reports counts without filenames.
+If you [captured file digests](#capturing-file-digests), add
+`--digests "$proof/tested.json"` for the tested PR files and
+`--preserve "$proof/kept.json"` for all pre-existing untracked files.
+The checker reads regular files and reports counts without filenames.
 
 In disposable clones, 42 pre-merge snapshots from three repositories
 covered 174 changed paths. Nine had saved release digests; the others
@@ -1393,6 +1424,27 @@ tools or cache reads. Evidence fell from 810 to 136 bytes, uncached
 input from 1,676 to 1,126 tokens (32.8%) and total tokens from 1,708
 to 1,158. **Strict evaluation failed on latency:** 5.359 → 5.483 s
 (+0.119 s baseline-first, +0.005 s candidate-first).
+
+#### Disposable Git setup
+
+The `merge-check` fixture now captures both maps from separate linked
+worktrees, checks each map against known bytes before merging, then
+collects the Git evidence and receipt concurrently. Both attachments,
+the question and answer stayed byte-identical. The measurements above
+still describe the original reader runs. Outside the reader timer, setup
+took 210.55 → 214.06 ms median over 12 alternating pairs, six faster.
+
+Fixture Git commands set `maintenance.auto=false` for their own process.
+On macOS/Python 3.12 the four comparisons below took 8.843 → 7.975 s
+total, with 28 of 32 pairs faster. Git traces on 3.12 and 3.14 agreed
+on the maintenance runs removed per fixture. All evidence matched.
+
+| Fixture | Maintenance runs | Median setup ms (8 pairs) |
+| --- | ---: | ---: |
+| `review` | 1 → 0 | 96.55 → 85.85 |
+| `lane-tips` | 4 → 0 | 367.89 → 330.00 |
+| `checkout-summary` | 5 → 0 | 185.75 → 159.28 |
+| `checkout-remote` | 9 → 0 | 454.74 → 407.37 |
 
 ### Failed Actions steps
 
