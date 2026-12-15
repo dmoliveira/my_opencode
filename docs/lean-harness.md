@@ -2359,6 +2359,35 @@ at 50 rows (+0.2%). End-to-end Doctor timings varied: the initial
 `memory doctor` result was −1.1%, with separate Python 3.12 checks at
 −1.5% and +1.3%. The direct speedup doesn't establish a CLI speedup.
 
+### Checkpointed memory previews
+
+When the store has no active WAL, the reader fills a private buffer from
+the locked file in reads of at most 1 MiB. It checks for short reads and
+source changes before passing the buffer to SQLite. After SQLite takes
+its copy, the reader releases the buffer before validating the database.
+
+On macOS, Python 3.11, 3.12 and 3.14 alternated both orders against
+`628eec90` in fresh processes. Each pair used the same paths and a fresh
+copy of a 50.6 MiB checkpoint with 75,000 synthetic records. Timings and
+peak resident memory are medians per revision; percentages are median
+paired changes. Direct reads used `tracemalloc`; command runs used
+`/usr/bin/time -l` and included process startup.
+
+| Workload | Faster pairs | Baseline → current, ms | Time change | Peak RSS, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Copy under lock | 24/24 | 14.22 → 9.12 | −35.7% | 179.8 → 78.0 |
+| Open and validate | 24/24 | 119.01 → 110.36 | −7.3% | 233.9 → 132.2 |
+| Open without `preadv` | 12/12 | 116.56 → 109.54 | −7.1% | 233.9 → 133.6 |
+| Command mix | 68/72 | 200.49 → 186.41 | −4.5% | 235.8 → 134.6 |
+
+The mix covered cleanup preview, migration preview, memory Doctor and
+candidate inventory. Peak RSS fell in all 72 large command pairs, by
+43.0% at the median. At 50 rows, command RSS was flat at 30.1 MiB.
+Across both sizes, all 120 command pairs matched output, exit status and
+source bytes. Another 186 comparisons exercised both read paths against
+the baseline, including 144 expected rejections. Active WAL stores use
+a separate path; these memory savings apply to checkpointed stores.
+
 ### Doctor handoff evidence
 
 For a delivery handoff, ask for just the four checks behind `ops_readiness`:

@@ -504,18 +504,25 @@ def _same_identity(left: os.stat_result, right: os.stat_result) -> bool:
     return (left.st_dev, left.st_ino) == (right.st_dev, right.st_ino)
 
 
-def _read_fd_bytes(descriptor: int, size: int) -> bytes:
-    chunks: list[bytes] = []
+def _read_fd_bytes(descriptor: int, size: int) -> bytearray:
+    # Fill the private image directly; keep each positional read bounded even
+    # on hosts without preadv. A short read must not leave zero-filled pages.
+    image = bytearray(size)
+    read_into = getattr(os, "preadv", None)
     offset = 0
-    while offset < size:
-        chunk = os.pread(descriptor, min(1024 * 1024, size - offset), offset)
-        if not chunk:
-            break
-        chunks.append(chunk)
-        offset += len(chunk)
-    if offset != size:
-        raise RuntimeError("shared-memory database changed while snapshotting")
-    return b"".join(chunks)
+    with memoryview(image) as view:
+        while offset < size:
+            target = view[offset : offset + 1024 * 1024]
+            if read_into is not None:
+                count = read_into(descriptor, [target], offset)
+            else:
+                data = os.pread(descriptor, len(target), offset)
+                count = len(data)
+                target[:count] = data
+            if not count:
+                raise RuntimeError("shared-memory database changed while snapshotting")
+            offset += count
+    return image
 
 
 def _read_entry_prefix(
@@ -741,7 +748,7 @@ def _checkpointed_database_image(
         before = os.fstat(descriptor)
         if max_source_bytes is not None and before.st_size > max_source_bytes:
             raise RuntimeError("shared-memory database exceeds preview size limit")
-        image = bytearray(_read_fd_bytes(descriptor, before.st_size))
+        image = _read_fd_bytes(descriptor, before.st_size)
         after = os.fstat(descriptor)
         stable_fields = (
             "st_dev",
@@ -812,7 +819,7 @@ def connect_readonly(
         image = _checkpointed_database_image(
             canonical, database_details, max_source_bytes=max_source_bytes
         )
-        if len(image) < 100 or bytes(image[:16]) != b"SQLite format 3\x00":
+        if len(image) < 100 or not image.startswith(b"SQLite format 3\x00"):
             raise RuntimeError("shared-memory snapshot has an invalid SQLite header")
         # A checkpointed WAL database can retain WAL read/write header bytes even
         # after its sidecars disappear. Normalize only the private in-memory copy
@@ -821,10 +828,13 @@ def connect_readonly(
         image[19] = 1
         conn = sqlite3.connect(":memory:")
         try:
-            conn.deserialize(bytes(image))
+            conn.deserialize(image)
         except Exception:
             conn.close()
             raise
+        finally:
+            # SQLite now owns its copy. Free the input before validating the store.
+            del image
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=5000")
