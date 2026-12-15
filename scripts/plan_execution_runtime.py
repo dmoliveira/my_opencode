@@ -7,12 +7,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-from config_layering import (
-    ConfigFileParticipant,
-    ConfigTransactionError,
-    edit_layered_config,
-)
-
 
 SECTION = "plan_execution"
 RUNTIME_ENV_VAR = "MY_OPENCODE_PLAN_RUNTIME_PATH"
@@ -58,6 +52,12 @@ def save_plan_execution_state(
     *,
     expected_runtime: dict[str, Any],
 ) -> Path:
+    from config_layering import (
+        ConfigFileParticipant,
+        ConfigTransactionError,
+        edit_layered_config,
+    )
+
     runtime_path = _runtime_path(write_path)
     replacement = json.loads(json.dumps(runtime))
     expected = json.loads(json.dumps(expected_runtime))

@@ -12,11 +12,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from bounded_subprocess import BoundedCommandError, run_bounded  # type: ignore
-from config_layering import (  # type: ignore
-    _load_json_or_jsonc,
-    load_layered_config,
-    resolve_write_path,
-)
+from config_reader import _load_json_or_jsonc, load_layered_config  # type: ignore
 from plan_execution_runtime import load_plan_execution_state  # type: ignore
 from recovery_engine import (  # type: ignore
     build_resume_hints,
@@ -123,8 +119,7 @@ def build_digest(reason: str, cwd: Path) -> dict:
 
 def collect_plan_execution_snapshot() -> dict:
     try:
-        layered, _ = load_layered_config()
-        write_path = resolve_write_path()
+        layered, write_path = load_layered_config()
     except Exception:
         return {"status": "unknown", "available": False}
 

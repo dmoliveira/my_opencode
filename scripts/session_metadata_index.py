@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator
 
-from config_layering import load_layered_config  # type: ignore
+from config_reader import load_layered_config  # type: ignore
 from session_sidecar_security import (  # type: ignore
     SidecarSecurityError,
     SidecarSnapshot,

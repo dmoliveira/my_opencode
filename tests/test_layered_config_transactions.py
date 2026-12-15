@@ -725,6 +725,62 @@ class LayeredConfigTransactionTest(unittest.TestCase):
             )
             self.assertEqual([False, False], [item.committed for item in error.file_results])
 
+    def test_plan_and_session_reads_follow_current_layers_without_writer(self) -> None:
+        with self.isolated() as (root, home, project):
+            os.environ.pop("OPENCODE_CONFIG_PATH", None)
+            os.environ.pop("MY_OPENCODE_PLAN_RUNTIME_PATH", None)
+            user = home / ".config/opencode/my_opencode.json"
+            local = project.resolve() / ".opencode/my_opencode.jsonc"
+            _write_config(user, {"session_index": {"max_sessions": 17}})
+            _write_config(local, {"session_index": {"max_sessions": 4}})
+            for path, state in ((user, "idle"), (local, "paused")):
+                _write_config(
+                    path.parent / "my_opencode/runtime/plan_execution.json",
+                    {"status": state},
+                )
+
+            with mock.patch.dict(sys.modules, {"config_layering": None}):
+                for name in (
+                    "plan_execution_runtime",
+                    "session_metadata_index",
+                    "budget_command",
+                    "start_work_command",
+                    "resume_command",
+                    "session_digest",
+                ):
+                    sys.modules.pop(name, None)
+                import budget_command
+                import resume_command
+                import session_digest
+                import session_metadata_index
+                import start_work_command
+
+                def assert_current(path: Path, state: str, limit: int) -> None:
+                    runtime, source = start_work_command.read_runtime_state()
+                    self.assertEqual((path, state), (source, runtime["status"]))
+                    self.assertEqual(path, budget_command._load()[1])
+                    self.assertEqual((runtime, path), resume_command._load_runtime()[1:])
+                    self.assertEqual(
+                        state, session_digest.collect_plan_execution_snapshot()["status"]
+                    )
+                    self.assertEqual(
+                        limit, session_metadata_index._load_policy()["max_sessions"]
+                    )
+
+                assert_current(local, "paused", 4)
+                local.unlink()
+                assert_current(user, "idle", 17)
+                override = root / "override.json"
+                _write_config(
+                    override,
+                    {
+                        "plan_execution": {"status": "completed"},
+                        "session_index": {"max_sessions": 2},
+                    },
+                )
+                os.environ["OPENCODE_CONFIG_PATH"] = str(override)
+                assert_current(override, "completed", 2)
+
     def test_plan_runtime_compare_and_swap_rejects_stale_snapshot(self) -> None:
         with self.isolated() as (root, _home, _project):
             config = root / "config.json"

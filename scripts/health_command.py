@@ -11,7 +11,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from config_layering import load_layered_config, resolve_write_path  # type: ignore
+from config_reader import load_layered_config, resolve_write_path  # type: ignore
 from health_score_collector import (  # type: ignore
     drift_report,
     load_health_history,
@@ -63,8 +63,7 @@ def command_status(args: list[str]) -> int:
     if args:
         return usage()
 
-    config, _ = load_layered_config()
-    write_path = resolve_write_path()
+    config, write_path = load_layered_config()
     if force_refresh:
         snapshot = run_health_collection(
             Path.cwd(),
@@ -142,8 +141,7 @@ def command_drift(args: list[str]) -> int:
     if args:
         return usage()
 
-    config, _ = load_layered_config()
-    write_path = resolve_write_path()
+    config, write_path = load_layered_config()
     if force_refresh:
         snapshot = run_health_collection(
             Path.cwd(),

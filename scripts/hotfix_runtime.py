@@ -14,7 +14,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from config_layering import load_layered_config, resolve_write_path  # type: ignore
+from config_reader import load_layered_config  # type: ignore
 from flow_reason_codes import (  # type: ignore
     HOTFIX_DEFERRED_VALIDATION_REQUIRED,
     HOTFIX_FOLLOWUP_REQUIRED,
@@ -543,9 +543,7 @@ def command_doctor(args: list[str], write_path: Path) -> int:
 
 
 def main(argv: list[str]) -> int:
-    config, _ = load_layered_config()
-    del config
-    write_path = resolve_write_path()
+    _, write_path = load_layered_config()
     repo_root = Path.cwd()
 
     if not argv:
