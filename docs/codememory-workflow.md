@@ -4,7 +4,10 @@ Opt in only for durable tracking or recovery. Ordinary work uses the
 conversation and worktree Markdown. GitHub tracks delivery.
 
 To capture a request while the main session is busy, use the optional
-[`/idea` plugin](ideas.md). It uses this same store and scope.
+[`/idea` plugin](ideas.md). It uses this same store and scope. Its terminal
+[task browser](ideas.md#browse-tasks) shows `/tasks` for the repo,
+`/tasks session` for the current OpenCode session or `/tasks session_123 all`
+for a Codememory session, including closed work.
 
 ## Choose one read
 

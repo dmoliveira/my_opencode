@@ -33,6 +33,9 @@ checkout on `main` for inspection and sync. See the [worktree guide](docs/parall
 - [Async ideas](docs/ideas.md) — `/idea [p0–p3] <text>` uses GPT-6 Luna
   to create or match Codememory tasks while the main session keeps working.
   `/idea status` shows pending intake and ready work.
+- [Task browser](docs/ideas.md#browse-tasks) — `/tasks` shows open work in the
+  repo. Try `/tasks session all` or `/tasks closed`. Search, inspect timings
+  and retry failed reads in the terminal without a model call.
 - [Persistent mode](docs/persistent-mode.md) — use `/persistent` in OpenCode V2
   for continuous improvement, a finite goal or monitoring. Pick 4h, 12h, 24h, 48h or 7d.
   Use `/permissions` to set access for one session, with or without a goal.
