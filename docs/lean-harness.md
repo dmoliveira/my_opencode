@@ -2023,6 +2023,25 @@ Gateway doctor must warn about the 1.5 GiB footprint. The later full
 reports whether sampling succeeded. Only the eight direct commands
 inherit the fixture path.
 
+The test home links only `plugin/gateway-core` to the checkout. Its
+`runtime/` stays private, so concurrent suites can use the same checkout
+without sharing hotfix incidents, plan state, Autopilot state or slash
+audit records. The suite checks both the runtime location and the plugin
+directory reported by Gateway.
+
+In a controlled test against `55cf9469`, one suite paused after its
+hotfix checkpoint while another closed its own incident. On both Python
+3.12 and 3.14 the shared installation lost the first incident at command
+538 (`hotfix_not_active`). Private homes completed all four suites, each
+with 742 matching child exits. Checkout runtime files left behind fell
+from four to zero.
+
+In separate single-suite pairs on macOS, all eight Gateway checks per
+run matched, including 15 hook diagnostics. The same 43 state changes
+observed between commands moved into the temporary home. Elapsed time
+was mixed: 50.280 → 49.406 s on Python 3.12 (baseline first) and
+51.430 → 52.513 s on Python 3.14 (candidate first).
+
 Six alternating Python 3.14 pairs against `ba285fd8` used the same
 V2 version fixture and paths. Moving the first status check to synthetic
 processes reduced median time from 2.987 to 1.419 s. All 30 other status
