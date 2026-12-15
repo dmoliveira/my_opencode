@@ -32,7 +32,7 @@ TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "focus-owners", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
 READERS = {"reader": "handoff", "reader-pr": "pr-file"}
-READER_REPORTS = ("lane-tips", "checkout-summary", "ci-brief", "diff-index", "diff-hunk")
+READER_REPORTS = ("lane-tips", "checkout-summary", "ci-brief", "diff-index", "diff-hunk", "shrink-recovery")
 BATCH_RECORDS = {
     "record-1.txt": (
         (b"task: demo/task_123\nbase: 302d4ec\nowned_paths: src/parse.py\nchanges: Reject blank records.\n"
@@ -398,21 +398,51 @@ def followup_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, 
     ), (" ".join(f"{n:+}" for n in expected),)
 
 
-def shrink_inputs() -> tuple[bytes, bytes, str, tuple[str, ...]]:
-    """Keep two measured decreases and their positions. Interpolate ordinary steps."""
-    steps = [{"prompt": 57700, "cacheRead": 5120, "primary": "compaction"}]
-    for count, last, smaller, primary in ((32, 132108, 123867, "chat"), (36, 182519, 174120, "reasoning")):
+def shrink_inputs(*, recovery: bool = False) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Preserve measured drops and positions; interpolate ordinary increases."""
+    steps = [{"prompt": 71700 if recovery else 57700, "cacheRead": 5120, "primary": "compaction"}]
+
+    def grow(count: int, last: int) -> None:
         start = steps[-1]["prompt"]
         for n in range(1, count + 1):
             steps.append({"prompt": start + (last - start) * n // count,
                           "cacheRead": steps[-1]["prompt"] // 128 * 128, "primary": "shell"})
-        steps.append({"prompt": smaller, "cacheRead": 4864, "primary": primary})
+
+    if recovery:
+        grow(23, 118612)
+        steps.append({"prompt": 116751, "cacheRead": 0, "primary": "reasoning"})
+        steps.append({"prompt": 123899, "cacheRead": 116748, "primary": "shell"})
+        grow(31, 177808)
+        steps.append({"prompt": 167421, "cacheRead": 4864, "primary": "chat"})
+        steps.append({"prompt": 172318, "cacheRead": 167418, "primary": "shell"})
+        # Synthetic controls: a continuing gap, a larger unrelated gap and a terminal drop.
+        steps.extend([
+            {"prompt": 171000, "cacheRead": 65536, "primary": "chat"},
+            {"prompt": 175500, "cacheRead": 166000, "primary": "shell"},
+            {"prompt": 176000, "cacheRead": 128000, "primary": "shell"},
+            {"prompt": 174900, "cacheRead": 120000, "primary": "chat"},
+        ])
+    else:
+        for count, last, smaller, primary in ((32, 132108, 123867, "chat"), (36, 182519, 174120, "reasoning")):
+            grow(count, last)
+            steps.append({"prompt": smaller, "cacheRead": 4864, "primary": primary})
     rows = ["step prompt cache_read uncached primary"]
     for index, step in enumerate(steps, 1):
         size, read = step["prompt"], step["cacheRead"]
         rows.append(f"{index} {size} {read} {size - read} {step['primary']}")
     table = ("\n".join(rows) + "\n").encode()
     summary = ("\n".join(cache_breakdown(steps)) + "\n").encode()
+    if recovery:
+        if (b"peak 162,557 at step 58" not in summary or b"read 4,864; next read 167,418" not in summary
+                or b"3/4 comparable; max gap 5,000 after step 60" not in summary):
+            raise RuntimeError("shrink summary lost the peak read or immediate follow-up coverage")
+        return table, summary, (
+            "Consider prompt shrinks with at least 2048 uncached tokens. Give the shrink step with the most "
+            "uncached tokens and the next step's cache read. Then give the count of such shrinks followed "
+            "immediately by a non-shrinking step, the largest gap on those follow-ups (shrunk prompt minus "
+            "next read, floor zero), and the shrink step before that gap. "
+            "Reply with just five integers without commas, separated by spaces."
+        ), ("58 167418 3 5000 60",)
     return table, summary, (
         "For steps whose prompt shrank versus the previous step, give the count and total uncached input. "
         "Then give the step number, uncached input and cache read for the largest uncached input among them. "
@@ -860,8 +890,8 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         return cache_inputs(root, shared)
     if case in ("reuse", "turn-cache"):
         return followup_inputs(case, root, shared)
-    if case == "shrink":
-        return shrink_inputs()
+    if case in ("shrink", "shrink-recovery"):
+        return shrink_inputs(recovery=case == "shrink-recovery")
     if case == "review":
         git(root, "init", "-q", "-b", "main")
         first, last = root / "a.py", root / "z.py"

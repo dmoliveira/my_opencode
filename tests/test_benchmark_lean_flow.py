@@ -529,6 +529,21 @@ class FlowBenchmarkTests(unittest.TestCase):
         self.assertIn(f"peak {peak:,} at step {number}".encode(), summary)
         self.assertIn(f"→ {prompt:,}, read {read:,}".encode(), summary)
 
+    def test_shrink_recovery_grades_successors_not_the_peak_or_last_gap(self):
+        table, summary, _, expected = flow.inputs("shrink-recovery", Path.cwd(), Path.cwd())
+        rows = [list(map(int, line.split()[:4])) for line in table.splitlines()[1:]]
+        drops = [b for a, b in pairwise(rows) if b[1] < a[1] and b[3] >= 2048]
+        peak = max(drops, key=lambda row: row[3])
+        gaps = [(max(0, prompt - rows[step][2]), step) for step, prompt, _, _ in drops
+                if step < len(rows) and rows[step][1] >= prompt]
+        gap, step = max(gaps)
+        self.assertNotEqual(peak[0], step)
+        self.assertGreater(max(a[1] - b[2] for a, b in pairwise(rows) if b[1] >= a[1]), gap)
+        self.assertEqual(len(gaps), len(drops) - 1)
+        self.assertEqual(expected, (f"{peak[0]} {rows[peak[0]][2]} {len(gaps)} {gap} {step}",))
+        self.assertIn(f"next read {rows[peak[0]][2]:,}".encode(), summary)
+        self.assertIn(f"{len(gaps)}/{len(drops)} comparable; max gap {gap:,} after step {step}".encode(), summary)
+
     def test_continuation_requires_a_correct_tool_free_answer_after_the_lookup(self):
         visits = []
 

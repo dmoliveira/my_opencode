@@ -70,6 +70,8 @@ with matching lines alone when the task needs names and counts.
 session. `group` and `group-full` [vary the message boundary](#grouping-known-questions)
 while keeping the evidence fixed. `shrink` compares a step table with
 a [cache breakdown](#shrinking-requests-and-resumed-sessions).
+`shrink-recovery` checks [the very next read](#cache-reads-after-a-shrink)
+and distinguishes the worst subsequent gap from an unrelated one.
 `triage` compares two session diagnostics with a single combined call
 against the same [checkpoint counters](#one-snapshot-for-pressure-and-cache).
 `gap` checks whether the [largest individual gap](#locating-a-large-gap)
@@ -2064,6 +2066,49 @@ of the two subsequent requests per pair. Both baselines had cache reads
 on both requests. One focused run reported zero reads after the tool,
 the other on resumption. Neither resumed prompt shrank. A smaller input
 and a cache hit on the next message are separate outcomes.
+
+### Cache reads after a shrink
+
+An 82-step window spent 279,308 of 493,692 uncached tokens (56.6%) on
+two requests whose prompts shrank. Was reuse still low one request later?
+`make context CACHE=1` and `make context BRIEF=1 CACHE=1` now answer
+from the same text-free snapshot:
+
+```text
+Unpaired input: shrink 279,308 (2 steps); peak 162,557 at step 58 (chat), prompt 177,808 → 167,421, read 4,864; next read 167,418
+After shrinks (≥2,048 uncached): 2/2 comparable; max gap 3 after step 25
+```
+
+Step 25 read zero tokens; its successor read 116,748 of the prior
+116,751. Both next reads were just three tokens below the reduced
+prompt size. This describes timing, not the cause of the two drops.
+
+The denominator counts verified decreases costing at least 2,048
+uncached tokens. The numerator requires an immediate non-shrinking
+successor with valid counters and no checkpoint. A missing successor
+stays unknown. The largest positive shortfall points to the preceding
+shrink (first on ties). Reads above the reduced size give zero gap.
+These gaps are already in `Follow-ups`.
+
+Across seven saved snapshots, both cache views preserved all previous
+totals on every prefix. Of 642 outputs, 458 were byte-identical and
+184 added detail. In the three snapshots with costly decreases, full
+cache reports grew from 1,171 to 1,425 bytes combined. The corresponding
+step tables took 5,425 bytes.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case shrink-recovery --both-orders --model 'openai/gpt-6.3-astra#low' > recovery.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input recovery.json
+```
+
+The fixture keeps both measured drops and next reads, interpolates
+ordinary increases, then adds a continuing gap, a larger unrelated gap
+and a final shrink with no successor. With `handoff-reader` fixed,
+the table and report yielded four exact answers in one request each.
+Evidence fell from 1,772 to 530 bytes. Across both orders, uncached
+input fell from 2,624 to 1,482 tokens (43.5%) and elapsed time from
+9.397 to 6.483 s. Strict evaluation passed. Neither arm used tools or
+reported cache reads; the saving came from reading less evidence.
 
 ### Cache reads across user messages
 
