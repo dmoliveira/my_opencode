@@ -41,7 +41,7 @@ CASES = (
          "measured request or an unpaired reset/compaction from the reported total.", "836"),
     Case(861, "25cb53d7d5fd4663a6262079ae5d69d31789015c", 'next_page = f"; next: {command}"',
          "lean_review.py: new continuation text breaks benchmark_review.py's literal page check; "
-         "multi-page replays silently stop after the first page.", "037e2b3d"),
+         "multi-page replays silently stop after the first page.", "66422fa6"),
     Case(868, "87abc22cdeaa69ccfc760617dc295fb1c32d3dba"),
 )
 RULE = ("When the preview is partial, read the changed implementation most likely to affect callers "

@@ -304,6 +304,104 @@ The four-page run showed changed lines for all 160 eligible files in
 A disposable OpenCode 2.5.1 service with a local test provider also confirmed
 `/review staged page 2` returned only file 41 from a 41-file fixture.
 
+### Historical review pilot
+
+`benchmark_review.py` counts visible lines, not findings. After #861 changed
+the `next:` hint, its four-page example stopped at 40 files. Reading the
+page counters instead restored 160 files, 389 changed lines and 16 Git calls
+on `0629111ee`. The historical reviewer benchmark below measures whether the
+actual `/review` child diagnoses the introduced defect.
+
+Run from a full local clone with Python 3.11+ and OpenCode V2:
+
+```sh
+python3 -B tests/benchmark_review_history.py discover
+python3 -B tests/benchmark_review_history.py compare --model 'openai/gpt-6.3-astra#low'
+```
+
+`discover` lists curated cases and possible fixes from local first-parent
+history. For a replaced Python line it suggests the prior line owner and
+another same-file change. Neither is an automatic label: a consumer can
+break when a different file changes. Inspect the fix and verify the behavior
+on historical revisions before adding a `Case`. Never show the fix or the
+grading key to the reviewer. The pilot has one finding per positive:
+
+| PR | What qualifies | Verification |
+| --- | --- | --- |
+| #832 | Byte filtering drops equivalent Python imports from test selection | #876 identifier regression |
+| #834 | Uncached input omits the first or unpaired request | #836 window accounting regression |
+| #861 | Scoped continuation hints stop multi-page benchmark replay | Four-page example above |
+
+Controls #874, #860 and #868 cover check receipts, batched lookups and
+handoff configuration. They have no known introduced defect for this pilot.
+They are not guaranteed bug-free.
+
+`review` runs only the baseline. `compare` alternates which arm goes first,
+changing just one instruction: on partial previews, inspect changed code
+and check boundaries and consumers. The pilot costs **6 or 12 reviews**
+respectively, plus one tool-free parent per review. Repeat `--case 832`
+with other numbers for a subset. `compare --both-orders` doubles the calls;
+the two orders are repeated observations, not independent bugs.
+
+Each trial runs a private V2 server, the profile's `/review commit SHA`
+command and the current helper. The shallow local repository contains the
+merge and its parents. Only regular source/test context and approved changed
+files are checked out. Local edits, later history and historical OpenCode
+configuration stay out of the workspace. OpenCode uses its own live credential
+store; parent and reviewer sessions are archived. The benchmark times server
+startup through the parent response and counts both sessions once, including
+denied tool attempts. Snapshot construction and grading are outside the timer.
+
+The CLI prints a new `runtime/eval-ID` directory (or specify a fresh `--out`).
+Keep `reviews.json` private: answers can quote source. Grade the randomized
+entries **before** reading `key.json`. Set `caught` to a boolean: require the
+actual cause and impact, not just a matching path. Set `noise` to the number
+of unsupported findings on a control. Check unexpected findings against that
+revision; exclude real bugs and coverage notices. Leave unresolved grades
+null. Incomplete or mismatched sets cannot produce a verdict.
+
+```sh
+run=runtime/eval-ID  # substitute the printed directory
+python3 -B tests/benchmark_review_history.py report "$run"
+python3 -B tests/benchmark_review_history.py report "$run" --pairs > "$run/pairs.json"
+shared=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent)')
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --input "$run/pairs.json"
+```
+
+`--pairs` is for `compare` only. Add `--by-order` to the evaluator for
+both orders. A positive passes if caught; a control passes at zero noise.
+Report recall and noise separately: aggregate passes can hide lost bugs.
+`visible` means a specific changed line appeared in a successful tool result,
+not that the model understood it or saw all relevant context.
+
+This is a pilot, not a default-selection gate. Grow toward 20 verified
+introducing PRs and 20 comparable controls. Reserve about a third outside
+tuning, repeat the unchanged baseline to estimate variability, then compare
+on the held-out set before promoting a rule.
+
+#### First matched run (OpenCode 2.5.1, macOS, 2026-12-15)
+
+One alternating `compare` run on `openai/gpt-6.3-astra#low` with the six
+cases above. All twelve reviews reported no confirmed defect. Coverage notes
+were not counted as findings. Zero noise here is compatible with a reviewer
+that never flags anything.
+
+| Metric | Current | Extra instruction |
+| --- | ---: | ---: |
+| Known defects caught | 0/3 | 0/3 |
+| Defect lines seen | 0/3 | 2/3 |
+| Unsupported findings per control | 0 | 0 |
+| Model turns | 26 | 37 |
+| Tool calls (failed) | 14 (6) | 34 (6) |
+| Uncached input | 25,608 | 57,675 |
+| Total tokens | 60,788 | 166,924 |
+| Seconds | 97.141 | 142.443 |
+
+The candidate saw the target lines for #834 and #861 but missed both
+defects. Strict evaluation failed: 11 more turns, 20 more calls, 106,136
+more tokens and 45.302 more seconds at the same 3/6 passes. Uncached
+input rose on every case. Prices were unavailable. Keep the rule experimental.
+
 ### Local navigation
 
 Five alternating CLI runs per version on the same checkout, comparing the

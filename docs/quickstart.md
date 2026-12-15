@@ -144,6 +144,27 @@ selects full validation (1,200 files, 1 MiB each, 8 MiB total). Dynamic
 loading and subprocess calls without a matching test name may need additional checks.
 Unmerged index entries stop validation until the resolution is staged.
 
+### Historical review pilot
+
+Opt in **only in this checkout**. If there is no local `.opencode/opencode.json(c)`:
+
+```sh
+mkdir -p .opencode
+cp -n optional/eval-v2.json .opencode/opencode.json
+```
+
+Otherwise merge just `commands.eval` from `optional/eval-v2.json` into
+the existing `.opencode` config. Keep the template path relative to that
+directory. The CLI works without installing the command.
+
+`/eval discover` lists six pinned PRs and possible fixes
+to investigate. `/eval review` runs the current reviewer six times; `/eval compare`
+runs 12 reviews, alternating the current and experimental instructions. Each
+review also has a tool-free parent. Both commands use the connected
+`openai/gpt-6.3-astra#low` model and private local grading files. Use
+`/eval report ID` for an existing run. The [CLI and scoring guide](lean-harness.md#historical-review-pilot)
+covers other models, individual cases and offline reports.
+
 ### Filter large command results
 
 With the updated shared checkout, the portable runner supports opt-in
