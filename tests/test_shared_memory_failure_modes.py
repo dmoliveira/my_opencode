@@ -732,6 +732,47 @@ class SharedMemoryFailureModeTest(unittest.TestCase):
                 self.skipTest("host filesystem does not enforce chmod read denial")
             self.assertEqual(before, self._canonical_store(db_path))
 
+    def test_memory_commands_release_connections_before_the_next_snapshot(self) -> None:
+        runtime = self._runtime_module()
+        memory = importlib.import_module("memory_command")
+        lifecycle = importlib.import_module("memory_lifecycle_command")
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "memory.db"
+            for owner, args, status in (
+                (
+                    memory,
+                    ["add", "--title", "t", "--content", "note", "--scope", "shared"],
+                    0,
+                ),
+                (memory, ["find", "note"], 0),
+                (memory, ["recall"], 0),
+                (memory, ["summarize", "--query", "note"], 0),
+                (memory, ["pin", "unknown"], 1),
+                (lifecycle, ["export", "--path", str(Path(tmp) / "out.json")], 0),
+            ):
+                with self.subTest(command=args[0]), closing(runtime.connect(db)) as conn:
+                    # Keep a strong reference so collection cannot hide a leaked WAL reader.
+                    with patch.object(owner, "connect", return_value=conn), redirect_stdout(
+                        io.StringIO()
+                    ):
+                        self.assertEqual(status, owner.main([*args, "--json"]))
+                    with self.assertRaises(sqlite3.ProgrammingError):
+                        conn.execute("SELECT 1")
+
+    def test_failed_memory_read_releases_connection(self) -> None:
+        runtime = self._runtime_module()
+        memory = importlib.import_module("memory_command")
+        with tempfile.TemporaryDirectory() as tmp, closing(
+            runtime.connect(Path(tmp) / "memory.db")
+        ) as conn:
+            self._insert_memory(conn, "bad", tags_json="{bad")
+            conn.commit()
+            with patch.object(memory, "connect", return_value=conn):
+                with self.assertRaises(json.JSONDecodeError):
+                    memory.cmd_recall(["--json"])
+            with self.assertRaises(sqlite3.ProgrammingError):
+                conn.execute("SELECT 1")
+
     def test_invalid_imports_fail_before_connection_or_backup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

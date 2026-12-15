@@ -6,11 +6,13 @@ import os
 import sqlite3
 import stat
 import sys
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
+from operator import itemgetter
 from pathlib import Path
-from typing import Any
-from uuid import uuid4
+from typing import Any, NamedTuple
 
 from storage_defaults import shared_memory_path
 
@@ -1167,14 +1169,19 @@ def migrate_schema(
 
 
 def _next_memory_id(conn: sqlite3.Connection) -> str:
+    from uuid import uuid4
+
     del conn
     return f"mem-{uuid4().hex[:12]}"
 
 
+def _stored_links(items: Any) -> list[str]:
+    return [str(item) for item in items if str(item).strip()]
+
+
 def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
     tags = normalize_tags(json.loads(str(row["tags_json"] or "[]")))
-    links_raw = json.loads(str(row["links_json"] or "[]"))
-    links = [str(item) for item in links_raw if str(item).strip()]
+    links = _stored_links(json.loads(str(row["links_json"] or "[]")))
     return MemoryRecord(
         memory_id=str(row["id"]),
         kind=str(row["kind"]),
@@ -1243,10 +1250,16 @@ def update_memory_links(
     return record
 
 
+_ACTIVE_MEMORIES = "SELECT * FROM memories WHERE archived = 0"
+_MEMORY_ORDER = (
+    " ORDER BY julianday(updated_at) DESC, julianday(created_at) DESC, updated_at DESC"
+)
+
+
 def active_memory_records(
     conn: sqlite3.Connection, *, memory_ids: set[str] | None = None
 ) -> list[MemoryRecord]:
-    sql = "SELECT * FROM memories WHERE archived = 0"
+    sql = _ACTIVE_MEMORIES
     parameters: tuple[str, ...] = ()
     if memory_ids is not None:
         if not memory_ids:
@@ -1254,18 +1267,64 @@ def active_memory_records(
         if len(memory_ids) <= conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER):
             parameters = tuple(memory_ids)
             sql += " AND id IN (" + ",".join("?" for _ in parameters) + ")"
-    sql += " ORDER BY julianday(updated_at) DESC, julianday(created_at) DESC, updated_at DESC"
-    rows = conn.execute(sql, parameters).fetchall()
+    rows = conn.execute(sql + _MEMORY_ORDER, parameters).fetchall()
     # Keep one statement snapshot even for a promotion above SQLite's bind limit.
     if memory_ids is not None and not parameters:
         rows = [row for row in rows if row["id"] in memory_ids]
     return [_row_to_record(row) for row in rows]
 
 
+class _LinkRecord(NamedTuple):
+    memory_id: str
+    source_ref: str | None
+    session_id: str | None
+    cwd: str
+    links: list[str]
+
+
+def _link_records(conn: sqlite3.Connection) -> list[_LinkRecord]:
+    # Keep SELECT * so SQLite still rejects invalid text anywhere in an active
+    # row before JSON validation. Discard large bodies as each row is fetched.
+    fields = (
+        "id", "source_ref", "session_id", "cwd", "tags_json", "links_json", "confidence"
+    )
+    with closing(conn.execute(_ACTIVE_MEMORIES + _MEMORY_ORDER)) as cursor:
+        columns = [column[0] for column in cursor.description]
+        project = itemgetter(*(columns.index(name) for name in fields))
+        cursor.row_factory = lambda _, row: project(row)
+        rows = cursor.fetchall()
+
+    # Adjacent rows often have identical tags or links. Reuse only the last
+    # decoded value within this scan; link merging always creates a new list.
+    @lru_cache(maxsize=1)
+    def check_tags(raw: str) -> None:
+        normalize_tags(json.loads(raw))
+
+    @lru_cache(maxsize=1)
+    def decode_links(raw: str) -> list[str]:
+        return _stored_links(json.loads(raw))
+
+    records = []
+    for key, ref, session, cwd, tags, links, confidence in rows:
+        check_tags(str(tags or "[]"))
+        existing = decode_links(str(links or "[]"))
+        int(confidence or 0)  # Validate as in _row_to_record before any writes.
+        records.append(
+            _LinkRecord(
+                str(key),
+                str(ref) if ref else None,
+                str(session) if session else None,
+                str(cwd),
+                existing,
+            )
+        )
+    return records
+
+
 def _relationship_sources(
-    records: list[MemoryRecord],
+    records: list[_LinkRecord],
 ) -> dict[tuple[str, str], list[tuple[str, str]]]:
-    sessions: dict[str, list[MemoryRecord]] = {}
+    sessions: dict[str, list[_LinkRecord]] = {}
     for record in records:
         if record.session_id:
             sessions.setdefault(record.session_id, []).append(record)
@@ -1294,7 +1353,7 @@ def _relationship_sources(
 
 
 def derive_relationship_links(conn: sqlite3.Connection) -> int:
-    records = active_memory_records(conn)
+    records = _link_records(conn)
     if not any(record.source_ref and record.source_ref.strip() for record in records):
         return 0
     sources = _relationship_sources(records)
@@ -1304,6 +1363,8 @@ def derive_relationship_links(conn: sqlite3.Connection) -> int:
         if record.session_id:
             refs = sources.get((record.session_id, record.cwd), [])
             derived = [link for memory_id, link in refs if memory_id != record.memory_id]
+        if not derived and not record.links:
+            continue
         merged = normalize_links(record.links + derived)
         if merged != record.links:
             if update_memory_links(conn, record.memory_id, merged) is not None:
