@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sqlite3
 import sys
-import tempfile
-import uuid
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -68,29 +65,11 @@ def _query_counts(conn: sqlite3.Connection) -> tuple[int, int]:
     return active, archived
 
 
-def _write_atomic_json(path: Path, payload: dict[str, Any]) -> None:
-    temporary_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            "w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as stream:
-            temporary_path = Path(stream.name)
-            stream.write(json.dumps(payload, indent=2) + "\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary_path, path)
-        temporary_path = None
-    finally:
-        if temporary_path is not None:
-            try:
-                temporary_path.unlink()
-            except FileNotFoundError:
-                pass
+def _export_checksum(payload: dict[str, Any]) -> str:
+    import hashlib
+
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
 
 
 def _export_payload(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -131,8 +110,7 @@ def _export_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         "entries": entries,
         "archive": archive,
     }
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    payload["sha256"] = hashlib.sha256(canonical).hexdigest()
+    payload["sha256"] = _export_checksum(payload)
     return payload
 
 
@@ -1130,8 +1108,8 @@ def cmd_export(argv: list[str]) -> int:
     if not path_arg:
         return usage()
     target = Path(path_arg).expanduser()
-    conn = connect()
-    store = _export_payload(conn)
+    with closing(connect()) as conn:
+        store = _export_payload(conn)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(store, indent=2) + "\n", encoding="utf-8")
     return emit(
@@ -1179,8 +1157,7 @@ def cmd_import(argv: list[str]) -> int:
         )
     expected_digest = incoming.pop("sha256", None)
     if expected_digest is not None:
-        canonical = json.dumps(incoming, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        if not isinstance(expected_digest, str) or hashlib.sha256(canonical).hexdigest() != expected_digest:
+        if not isinstance(expected_digest, str) or _export_checksum(incoming) != expected_digest:
             return emit({"result": "FAIL", "command": "import", "error": "shared-memory export checksum mismatch"}, as_json)
     schema_version = incoming.get("schema_version")
     if schema_version is not None and (
@@ -1209,8 +1186,11 @@ def cmd_import(argv: list[str]) -> int:
             },
             as_json,
         )
+    # Load backup support before taking the write lock, only for real imports.
+    from memory_import_backup import pre_import_path, write_backup
+
     conn: sqlite3.Connection | None = None
-    backup_path = source.with_name(f"{source.stem}.pre-import-{uuid.uuid4().hex}.json")
+    backup_path = pre_import_path(source)
     backup_published = False
     phase = "open"
     commit_attempted = False
@@ -1219,7 +1199,7 @@ def cmd_import(argv: list[str]) -> int:
         phase = "begin"
         conn.execute("BEGIN IMMEDIATE")
         phase = "backup"
-        _write_atomic_json(backup_path, _export_payload(conn))
+        write_backup(backup_path, _export_payload(conn))
         backup_published = True
         skipped = 0
         phase = "import"

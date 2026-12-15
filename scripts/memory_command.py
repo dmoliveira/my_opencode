@@ -5,19 +5,11 @@ import json
 import os
 import sqlite3
 import sys
+from contextlib import closing
 from functools import cached_property
 from pathlib import Path
 from typing import Any
 
-from session_metadata_index import (  # type: ignore
-    SessionIndexError,
-    load_session_index,
-)
-from session_sidecar_security import (  # type: ignore
-    SidecarSecurityError,
-    assert_distinct_sidecars,
-    read_private_json,
-)
 from shared_memory_runtime import (  # type: ignore
     DEFAULT_DB_PATH,
     active_memory_records,
@@ -194,22 +186,22 @@ def cmd_add(argv: list[str]) -> int:
         return usage()
     cwd = Path.cwd()
     inferred_namespace = infer_namespace(cwd, scope, namespace)
-    conn = connect()
-    record = add_memory(
-        conn,
-        title=title,
-        content=content,
-        summary=summary,
-        kind=kind,
-        scope=scope,
-        namespace=inferred_namespace,
-        tags=tags,
-        source_type=source_type,
-        source_ref=source_ref,
-        confidence=confidence,
-        session_id=os.environ.get("OPENCODE_SESSION_ID", "").strip() or None,
-        cwd=str(cwd),
-    )
+    with closing(connect()) as conn:
+        record = add_memory(
+            conn,
+            title=title,
+            content=content,
+            summary=summary,
+            kind=kind,
+            scope=scope,
+            namespace=inferred_namespace,
+            tags=tags,
+            source_type=source_type,
+            source_ref=source_ref,
+            confidence=confidence,
+            session_id=os.environ.get("OPENCODE_SESSION_ID", "").strip() or None,
+            cwd=str(cwd),
+        )
     return emit(
         {
             "result": "PASS",
@@ -235,14 +227,14 @@ def cmd_find(argv: list[str]) -> int:
     query = " ".join(argv).strip()
     if not query:
         return usage()
-    conn = connect()
-    records = find_memories(
-        conn,
-        query=query,
-        limit=limit,
-        scope=normalize_scope(scope) if scope else None,
-        namespace=namespace,
-    )
+    with closing(connect()) as conn:
+        records = find_memories(
+            conn,
+            query=query,
+            limit=limit,
+            scope=normalize_scope(scope) if scope else None,
+            namespace=namespace,
+        )
     return emit(
         {
             "result": "PASS",
@@ -268,14 +260,14 @@ def cmd_recall(argv: list[str]) -> int:
         return usage()
     if argv:
         return usage()
-    conn = connect()
-    records = recall_memories(
-        conn,
-        limit=limit,
-        scope=normalize_scope(scope) if scope else None,
-        namespace=namespace,
-        pinned_only=pinned_only,
-    )
+    with closing(connect()) as conn:
+        records = recall_memories(
+            conn,
+            limit=limit,
+            scope=normalize_scope(scope) if scope else None,
+            namespace=namespace,
+            pinned_only=pinned_only,
+        )
     return emit(
         {
             "result": "PASS",
@@ -292,8 +284,8 @@ def cmd_pin(argv: list[str]) -> int:
     argv = [arg for arg in argv if arg != "--json"]
     if len(argv) != 1:
         return usage()
-    conn = connect()
-    record = pin_memory(conn, argv[0])
+    with closing(connect()) as conn:
+        record = pin_memory(conn, argv[0])
     if record is None:
         return emit(
             {
@@ -321,22 +313,22 @@ def cmd_summarize(argv: list[str]) -> int:
         return usage()
     if argv:
         return usage()
-    conn = connect()
-    if query:
-        records = find_memories(
-            conn,
-            query=query,
-            limit=limit,
-            scope=normalize_scope(scope) if scope else None,
-            namespace=namespace,
-        )
-    else:
-        records = recall_memories(
-            conn,
-            limit=limit,
-            scope=normalize_scope(scope) if scope else None,
-            namespace=namespace,
-        )
+    with closing(connect()) as conn:
+        if query:
+            records = find_memories(
+                conn,
+                query=query,
+                limit=limit,
+                scope=normalize_scope(scope) if scope else None,
+                namespace=namespace,
+            )
+        else:
+            records = recall_memories(
+                conn,
+                limit=limit,
+                scope=normalize_scope(scope) if scope else None,
+                namespace=namespace,
+            )
     lines = summarize_memories(records)
     return emit(
         {
@@ -675,6 +667,9 @@ def _promotion_alias_paths() -> dict[str, Path]:
 def _materialize_promotion_sidecars(
     selected: set[str],
 ) -> dict[str, dict[str, Any]]:
+    from session_metadata_index import load_session_index
+    from session_sidecar_security import assert_distinct_sidecars, read_private_json
+
     assert_distinct_sidecars(_promotion_alias_paths())
     materialized: dict[str, dict[str, Any]] = {}
     if "digest" in selected:
@@ -689,13 +684,7 @@ def _materialize_promotion_sidecars(
     return materialized
 
 
-def _promotion_sidecar_failure(exc: Exception) -> dict[str, Any]:
-    if isinstance(exc, SidecarSecurityError):
-        reason_code = exc.reason_code
-    elif isinstance(exc, SessionIndexError):
-        reason_code = exc.reason_code
-    else:
-        reason_code = "session_sidecar_unsafe_target"
+def _promotion_sidecar_failure(reason_code: str) -> dict[str, Any]:
     return {
         "result": "FAIL",
         "command": "promote",
@@ -717,6 +706,9 @@ def cmd_promote(argv: list[str]) -> int:
         return usage()
     if argv or source not in PROMOTION_SOURCES:
         return usage()
+    from session_metadata_index import SessionIndexError
+    from session_sidecar_security import SidecarSecurityError
+
     context = _PromotionContext()
     selected = (
         {source}
@@ -727,7 +719,7 @@ def cmd_promote(argv: list[str]) -> int:
         materialized = _materialize_promotion_sidecars(selected)
     except (SidecarSecurityError, SessionIndexError) as exc:
         return emit(
-            {"source": source, **_promotion_sidecar_failure(exc)},
+            {"source": source, **_promotion_sidecar_failure(exc.reason_code)},
             as_json,
         )
     conn = connect()

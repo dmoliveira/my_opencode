@@ -2557,8 +2557,8 @@
   },
   {
     "language": "python",
-    "file": "memory_lifecycle_command.py",
-    "function": "_write_atomic_json",
+    "file": "memory_import_backup.py",
+    "function": "write_backup",
     "kind": "os.replace",
     "destination": "path",
     "count": 1,
@@ -2566,8 +2566,8 @@
   },
   {
     "language": "python",
-    "file": "memory_lifecycle_command.py",
-    "function": "_write_atomic_json",
+    "file": "memory_import_backup.py",
+    "function": "write_backup",
     "kind": "path.unlink",
     "destination": "temporary_path",
     "count": 1,
@@ -2575,8 +2575,8 @@
   },
   {
     "language": "python",
-    "file": "memory_lifecycle_command.py",
-    "function": "_write_atomic_json",
+    "file": "memory_import_backup.py",
+    "function": "write_backup",
     "kind": "tempfile.NamedTemporaryFile",
     "destination": "path.parent",
     "count": 1,

@@ -2499,6 +2499,62 @@ session with a single link source took 206.04 → 19.41 ms to recheck
 in Python 3.12 (12 direct pairs, no writes). This measures the cost
 of scanning potential sources separately from launching Git.
 
+### Validated relationship scans and memory reads
+
+`/memory promote` still asks SQLite to decode every active column. A
+narrower query missed invalid UTF-8 in unused text. The cursor now
+discards large fields as it fetches each row, then validates tags, links
+and confidence before any link writes. It reuses only the last decoded
+tags check and links within one scan. Each merge builds its own list.
+
+Ordinary reads skip promotion sidecars and backup imports. A real import
+loads the backup writer after validating the input and before taking the
+write lock. Commands close their own SQLite connections on return or
+error. This matters when an agent runs multiple commands in one process:
+collection of a previous reader could remove WAL sidecars while Doctor
+was opening them. Forcing collection at that point changed Doctor success
+from 0/18 to 18/18. Without forced collection, the Python 3.14 reproducer
+went from 0/6 to 6/6.
+
+On macOS, Python 3.11, 3.12 and 3.14 ran both orders against `d6372add`
+in fresh processes, half from source and half with checked-hash bytecode.
+Each pair used the same paths and restored private SQLite files. The 72
+promotion pairs that wrote records used fixed timestamps and IDs. Exit
+codes, JSON and final database bytes matched in all 624 pairs. Times
+are medians; percentages are median paired changes. CPU includes Git.
+
+| Command and fixture | Faster pairs | Baseline → current, ms | Wall time | CPU time |
+| --- | ---: | ---: | ---: | ---: |
+| Promote, empty store | 16/36 | 52.29 → 52.44 | +0.5% | +0.3% |
+| Promote, 64 linked records | 19/36 | 53.24 → 52.91 | −0.7% | 0.0% |
+| Promote, 4,000 records without sessions | 36/36 | 75.92 → 63.88 | −16.3% | −18.5% |
+| Promote, 20,000 distinct tag and link lists | 34/36 | 236.39 → 192.81 | −15.3% | −21.4% |
+| Promote, 12,000 wide records | 29/36 | 335.31 → 300.61 | −11.3% | −14.9% |
+| Promote, 75,000 separate sessions | 34/36 | 697.55 → 384.97 | −42.5% | −45.9% |
+| Promote, 20,000 already linked records | 36/36 | 276.38 → 216.63 | −26.0% | −26.3% |
+| Digest and five sessions, 4,000 existing records | 36/36 | 100.79 → 88.45 | −14.5% | −15.2% |
+| All five sources, 75,000 existing records | 36/36 | 764.33 → 473.21 | −39.5% | −42.4% |
+| Recall, 400 records | 56/60 | 63.39 → 53.32 | −15.5% | −20.1% |
+| Find, 400 records | 55/60 | 53.63 → 41.44 | −18.7% | −19.9% |
+| Lifecycle stats, 400 records | 54/60 | 64.93 → 57.36 | −13.4% | −13.5% |
+| Memory Doctor, 400 records | 52/60 | 66.37 → 55.13 | −17.4% | −18.3% |
+| Lifecycle Doctor, 400 records | 57/60 | 63.11 → 55.18 | −12.7% | −13.6% |
+
+The 13 slowdowns over 10 ms spanned nine combinations of fixture,
+interpreter and bytecode. Separate repeats were faster in 101/108 pairs.
+In-process scans of an empty store added about 18 µs of setup.
+
+Separate Python 3.12 runs measured peak process RSS with `/usr/bin/time -l`
+(four pairs per fixture). The 75,000-session case used 169.91 → 81.69 MiB,
+the five-source case 168.48 → 81.52 MiB and wide records 98.15 → 39.73 MiB.
+The 64-record case was nearly flat at 29.59 → 29.62 MiB.
+
+In 162 separate transfer pairs, exports and dry runs improved by 5.5%
+and 6.7%. Committed imports initially took 1.1% longer with `skip` and
+0.8% longer with `overwrite`; 192 follow-ups across both policies and
+bytecode modes measured +0.1% overall. Backup bytes, checksums, database
+bytes and outcomes matched, including failed sync and rename operations.
+
 ### Doctor handoff evidence
 
 For a delivery handoff, ask for just the four checks behind `ops_readiness`:

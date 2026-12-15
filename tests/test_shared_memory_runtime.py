@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import sqlite3
 import sys
 import tempfile
@@ -65,6 +66,78 @@ class SharedMemoryRelationshipTest(unittest.TestCase):
         records = {r.memory_id: r for r in self.runtime.active_memory_records(self.conn)}
         self.assertEqual(
             ["manual", "memory-ref:new", "memory-ref:old"], records[target].links
+        )
+
+    def test_malformed_active_row_prevents_all_link_writes(self) -> None:
+        self.add("first", "/same")
+        self.add("second", "/same")
+        last = self.add(None, "/other", "unrelated")
+        for assignment, error in (
+            ("tags_json = '{bad'", json.JSONDecodeError),
+            ("links_json = '{bad'", json.JSONDecodeError),
+            ("links_json = 'null'", TypeError),
+            ("confidence = 'bad'", ValueError),
+            ("content = CAST(x'ff' AS TEXT)", sqlite3.OperationalError),
+        ):
+            with self.subTest(assignment=assignment):
+                self.conn.execute(
+                    f"UPDATE memories SET {assignment}, updated_at = '2000-01-01' WHERE id = ?",
+                    (last,),
+                )
+                before = self.conn.total_changes
+                with self.assertRaises(error):
+                    self.runtime.derive_relationship_links(self.conn)
+                self.assertEqual(before, self.conn.total_changes)
+                self.assertTrue(self.conn.in_transaction)
+                self.conn.rollback()
+
+    def test_link_scan_checks_unused_text_before_decoding_json(self) -> None:
+        first = self.add("first", "/same")
+        last = self.add("second", "/same")
+        self.conn.execute("UPDATE memories SET tags_json = '{bad' WHERE id = ?", (first,))
+        self.conn.execute(
+            "UPDATE memories SET title = CAST(x'ff' AS TEXT), "
+            "updated_at = '2000-01-01' WHERE id = ?",
+            (last,),
+        )
+        with self.assertRaises(sqlite3.OperationalError):
+            self.runtime.derive_relationship_links(self.conn)
+        self.conn.execute("UPDATE memories SET archived = 1 WHERE id = ?", (last,))
+        with self.assertRaises(json.JSONDecodeError):
+            self.runtime.derive_relationship_links(self.conn)
+
+    def test_shared_input_links_stay_independent_and_fresh(self) -> None:
+        first = self.add("first", "/same", links=["manual"])
+        second = self.add("second", "/same", links=["manual"])
+        third = self.add(None, "/same", "other", links=["manual"])
+        self.assertEqual(2, self.runtime.derive_relationship_links(self.conn))
+        records = {r.memory_id: r for r in self.runtime.active_memory_records(self.conn)}
+        self.assertEqual(["manual", "memory-ref:second"], records[first].links)
+        self.assertEqual(["manual", "memory-ref:first"], records[second].links)
+        self.assertEqual(["manual"], records[third].links)
+        self.conn.execute("UPDATE memories SET links_json = ?", ('[" x ", "x"]',))
+        self.conn.commit()
+        self.assertEqual(3, self.runtime.derive_relationship_links(self.conn))
+        records = {r.memory_id: r for r in self.runtime.active_memory_records(self.conn)}
+        self.assertEqual(["x", "memory-ref:second"], records[first].links)
+        self.assertEqual(["x", "memory-ref:first"], records[second].links)
+        self.assertEqual(["x"], records[third].links)
+
+    def test_link_scan_uses_column_names_and_preserves_reader_state(self) -> None:
+        self.add("first", "/same")
+        self.add("second", "/same")
+        columns = reversed(list(self.runtime.SCHEMA_COLUMNS["memories"]))
+        self.conn.execute(
+            f"CREATE TEMP TABLE memories AS SELECT {', '.join(columns)} FROM main.memories"
+        )
+        self.assertEqual(2, self.runtime.derive_relationship_links(self.conn))
+        self.conn.execute("BEGIN")
+        self.assertEqual(0, self.runtime.derive_relationship_links(self.conn))
+        self.assertTrue(self.conn.in_transaction)
+        rows = self.conn.execute("SELECT source_ref, links_json FROM memories")
+        self.assertEqual(
+            {"first": ["memory-ref:second"], "second": ["memory-ref:first"]},
+            {row["source_ref"]: json.loads(row["links_json"]) for row in rows},
         )
 
     def test_repository_identity_is_shared_only_within_one_promotion(self) -> None:
