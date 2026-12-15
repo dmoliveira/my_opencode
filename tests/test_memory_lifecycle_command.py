@@ -1364,7 +1364,7 @@ class MemoryLifecycleCommandTest(unittest.TestCase):
                 real_reader = runtime._read_fd_bytes
                 attempts: list[subprocess.CompletedProcess[str]] = []
 
-                def read_while_writer_contends(descriptor: int, size: int) -> bytes:
+                def read_while_writer_contends(descriptor: int, size: int) -> bytearray:
                     script = (
                         "import sqlite3, sys\n"
                         "connection = sqlite3.connect(sys.argv[1], timeout=0.1)\n"

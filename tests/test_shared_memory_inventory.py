@@ -333,6 +333,40 @@ class SharedMemoryInventoryTests(unittest.TestCase):
         self.assertEqual("", process.stderr)
         self.assertEqual(before, self.snapshot())
 
+    def test_checkpointed_preview_handles_short_reads_and_rejects_early_eof(self):
+        self.insert("large", content="x" * (1024 * 1024 + 1))
+        self.conn.close()
+        before = self.snapshot()
+        pread = os.pread
+
+        def short_read(fd, size, offset):
+            if truncate and offset:
+                return b""
+            return pread(fd, min(size, 65536), offset)
+
+        def short_read_into(fd, buffers, offset):
+            data = short_read(fd, len(buffers[0]), offset)
+            buffers[0][:len(data)] = data
+            return len(data)
+
+        for read_into in (short_read_into, None):
+            with (
+                self.subTest(vector=read_into is not None),
+                patch.object(os, "preadv", read_into, create=True),
+                patch.object(os, "pread", short_read),
+            ):
+                truncate = True
+                with self.assertRaisesRegex(RuntimeError, "changed while snapshotting"):
+                    runtime.connect_readonly(self.db)
+                truncate = False
+                reader = runtime.connect_readonly(self.db)
+                try:
+                    size = reader.execute("SELECT length(content) FROM memories").fetchone()
+                    self.assertEqual(1024 * 1024 + 1, size[0])
+                finally:
+                    reader.close()
+                self.assertEqual(before, self.snapshot())
+
     def test_malformed_wal_sidecars_fail_without_changing_sources(self):
         self.insert("checkpointed")
         self.conn.close()
