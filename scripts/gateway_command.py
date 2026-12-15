@@ -2638,20 +2638,22 @@ def mode_loop_state(
     return None, "state_missing"
 
 
-def plugin_status(config: dict[str, Any], home: Path) -> dict[str, Any]:
-    """Check the plugin and CLI without sampling unrelated system or session state."""
+def plugin_status(
+    config: dict[str, Any], home: Path, *, probe_when_disabled: bool = True
+) -> dict[str, Any]:
+    """Always verify enabled plugins. Only diagnostics need the CLI major when disabled."""
     pdir = plugin_dir(home)
-    enabled = plugin_enabled(config, home)
+    gateway_entries = gateway_plugin_entries(config, home)
+    enabled = bool(gateway_entries)
     bun_available = bun_runtime_available()
     hooks = hook_diagnostics(pdir)
-    opencode_major = opencode_major_version()
+    opencode_major = opencode_major_version() if enabled or probe_when_disabled else None
     runtime_mode = gateway_runtime_mode(
         enabled=enabled,
         bun_available=bun_available,
         hooks=hooks,
         opencode_major=opencode_major,
     )
-    gateway_entries = gateway_plugin_entries(config, home)
     return {
         "result": "FAIL"
         if runtime_mode["reason_code"]

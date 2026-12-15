@@ -2016,10 +2016,21 @@ and an unrelated 12 GiB process. Four alternating trials on macOS
 against `f6479539` took 12.104 → 2.405 s median for the three tests.
 All 32 CLI calls preserved the expected refusals, reasons and quick fixes.
 
-`make selftest` still exercises the host sampler on the first gateway
-status call. Seven later calls use the fixture, including a doctor check
-for a 1.5 GiB footprint warning. Two full Python 3.12 self-test pairs
-ran in opposite orders with the same eight gateway commands and exits:
+`make selftest` uses the fixture for all eight direct Gateway commands on
+POSIX. Status must resolve the parent session's working directory and
+Gateway doctor must warn about the 1.5 GiB footprint. The later full
+`/doctor run --json` exercises the host sampler and checks that Gateway
+reports whether sampling succeeded. Only the eight direct commands
+inherit the fixture path.
+
+Six alternating Python 3.14 pairs against `ba285fd8` used the same
+V2 version fixture and paths. Moving the first status check to synthetic
+processes reduced median time from 2.987 to 1.419 s. All 30 other status
+fields and exit codes matched.
+
+The earlier seven-call fixture measured below still sampled the host on
+the first status call. Two full Python 3.12 self-test pairs ran in
+opposite orders with the same eight gateway commands and exits:
 
 | Order | Gateway calls, seconds | Whole self-test, seconds |
 | --- | ---: | ---: |
@@ -2038,6 +2049,26 @@ between the plugin and Python bridge. It reads loop state after orphan
 cleanup and applies the same mode filter as `/gateway status`. Autopilot
 doctor uses the hook diagnostics from that routing decision. For process
 pressure, event counters or hook latency, use `/gateway status`.
+
+When Gateway is disabled, Autopilot selects the Python bridge without
+launching `opencode --version`. Enabled routing checks the CLI on each
+decision. Gateway diagnostics still report the installed major even
+when the plugin is off.
+
+Against `ba285fd8`, four paired replays of the 16 Autopilot commands
+used both orders on Python 3.12 and 3.14, OpenCode 2.5.1, fixed clocks
+and fresh state at the same paths. With Gateway disabled, version probes
+fell from 22 to zero per sequence. The 64 paired commands took
+69.709 → 31.208 s in total (−55.2%); 63 were faster. The one slower
+post-pause status call was faster in six isolated pairs. All replies,
+exits and 676 JSON file comparisons matched. Enabled V1 and V2 controls
+kept all 22 probes per sequence and matched another 64 replies.
+
+One instrumented Python 3.12 self-test pair with both changes took
+61.326 → 53.860 s. All 742 direct commands retained their exits and
+all 54 check verdicts across the ops, full and core Doctor calls matched.
+Host process samples fell from two to one. The 16 direct Autopilot
+commands took 7.697 → 1.373 s. These are local timings.
 
 One instrumented `scripts/selftest.py` pair on macOS/Python 3.12, against
 `2eda620b`, passed with the same 742 direct subprocess names and exits.

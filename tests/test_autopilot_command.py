@@ -33,6 +33,21 @@ class AutopilotGatewayTests(unittest.TestCase):
         for name in ("process_pressure", "gateway_event_counters", "gateway_hook_dispatch_latency_summary"):
             self.enterContext(patch.object(gateway, name, side_effect=AssertionError(f"unexpected {name}")))
 
+    def test_disabled_routing_skips_version_but_diagnostics_and_enable_still_probe(self) -> None:
+        snapshot = autopilot.gateway_state_snapshot(self.root, {})
+        self.assertEqual(snapshot["gateway_runtime_mode"], "python_command_bridge")
+        self.assertEqual(snapshot["gateway_runtime_reason_code"], "gateway_plugin_disabled")
+        self.version.assert_not_called()
+
+        # Gateway status reports the installed major even when the plugin is off.
+        self.assertEqual(gateway.plugin_status({}, self.root)["opencode_cli_major"], 2)
+        self.version.assert_called_once_with()
+        self.version.return_value = None
+        enabled = {"plugin": [gateway_plugin_spec(self.root)]}
+        snapshot = autopilot.gateway_state_snapshot(self.root, enabled)
+        self.assertEqual(snapshot["gateway_runtime_reason_code"], "gateway_plugin_runtime_unavailable")
+        self.assertEqual(self.version.call_count, 2)
+
     def test_snapshot_uses_post_cleanup_state_and_current_runtime(self) -> None:
         config = {"plugin": [gateway_plugin_spec(self.root)]}
         bridge_start_loop(self.root, {"run_id": "old", "started_at": "2000-01-01T00:00:00Z"})
@@ -72,6 +87,7 @@ class AutopilotGatewayTests(unittest.TestCase):
         ):
             self.assertEqual(0, autopilot.main(["doctor", "--json"]))
         report = json.loads(output.getvalue())
+        self.version.assert_not_called()
         hooks.assert_called_once_with(gateway.plugin_dir(self.root))
         self.assertFalse(report["gateway_hook_diagnostics"]["dist_index_exists"])
         self.assertEqual(report["gateway_runtime_reason_code"], "gateway_plugin_disabled")

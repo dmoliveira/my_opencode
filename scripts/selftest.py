@@ -13165,6 +13165,8 @@ exit 0
         gateway_env = os.environ.copy()
         gateway_env["OPENCODE_CONFIG_PATH"] = str(layered_cfg_path)
         gateway_env["HOME"] = str(home)
+        # Full Doctor exercises the host sampler. Keep the direct Gateway cases deterministic.
+        gateway_env["PATH"] = gateway_pressure_path(tmp, gateway_env.get("PATH", os.defpath))
         gateway_repo_link = home / ".config" / "opencode" / "my_opencode"
         if gateway_repo_link.is_symlink():
             gateway_repo_link.unlink()
@@ -13193,13 +13195,13 @@ exit 0
 
         result = run_gateway("status", "--json")
         gateway_status = parse_json_output(result.stdout)
-        # Exercise the host sampler once. The remaining checks need stable
-        # process input, independent of other sessions running on this host.
-        expect(
-            isinstance(gateway_status.get("process_pressure", {}).get("sampled"), bool),
-            "gateway status should report process sampling availability",
-        )
-        gateway_env["PATH"] = gateway_pressure_path(tmp, gateway_env.get("PATH", os.defpath))
+        if os.name == "posix":
+            pressure = gateway_status.get("process_pressure", {})
+            expect(
+                pressure.get("sampled") is True
+                and (pressure.get("self_session") or {}).get("cwd") == "/fixture/project",
+                "gateway status should resolve the sampled parent session",
+            )
         gateway_major = gateway_status.get("opencode_cli_major")
         gateway_cli_unsupported = gateway_major != 1
         expect(
@@ -24081,6 +24083,18 @@ exit 1
             "doctor summary should report failed_count as an integer",
         )
         doctor_checks = report.get("checks", [])
+        gateway_report = next(
+            (check.get("report") for check in doctor_checks if check["name"] == "gateway"),
+            None,
+        )
+        expect(
+            isinstance(gateway_report, dict)
+            and isinstance(
+                gateway_report.get("status", {}).get("process_pressure", {}).get("sampled"),
+                bool,
+            ),
+            "full doctor should report host process sampling availability through Gateway",
+        )
         expect(
             report.get("profile") == "full"
             and any(
