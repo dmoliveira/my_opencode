@@ -2260,6 +2260,33 @@ sequence. All 22 version checks still ran. The same comparison with a V1
 stub on Python 3.14 also preserved the results. Timing depends on the
 host; these are local measurements, not CI estimates.
 
+### Background command startup
+
+`scripts/background_task_manager.py` stays the entry point for workers and
+both admission gates. Install it with `background_task_runtime.py` and
+`background_paths.py`. Python can reuse compiled code across invocations;
+the manager still opens the selected job store for each operation. Workers
+and gates inherit the caller's absolute store path when changing directories.
+An imported workflow can switch stores between calls, and a write in progress
+stays with the directory it locked.
+
+On macOS against `6fe8af95`, 16 commands ran in both orders on Python 3.11,
+3.12 and 3.14. Each pair used the same paths and a reset synthetic store.
+Exits, normalized output, file modes and resulting state matched in all
+576 pairs, including 252 expected nonzero exits.
+
+| Project bytecode | Faster pairs | Median paired wall change | Median paired CPU change |
+| --- | ---: | ---: | ---: |
+| Warm | 384/384 | −25.0% | −25.8% |
+| Initially empty | 86/96 | −5.2% | −5.2% |
+| Empty, writes disabled | 82/96 | −5.6% | −5.8% |
+
+Warm wall time summed to 37.015 → 28.430 s. The warm median change was
+−24.3% for reads, status, list and doctor, and −10.6% for a worker running
+a short command through its gate. Cached bytecode grew by 154–185 KiB per
+interpreter. These fixtures used private directories under the
+[background safety hold](command-handbook.md).
+
 ### Background worker cancellation
 
 Linux can confirm a live process group from its leader's `/proc` record.

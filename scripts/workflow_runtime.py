@@ -6,7 +6,6 @@ import fnmatch
 import json
 import os
 import shlex
-import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -45,9 +44,6 @@ DEFAULT_RESERVATION_STATE_PATH = Path(
         "MY_OPENCODE_RESERVATION_STATE_PATH",
         ".opencode/reservation-state.json",
     )
-).expanduser()
-DEFAULT_BG_DIR = Path(
-    os.environ.get("MY_OPENCODE_BG_DIR", "~/.config/opencode/my_opencode/bg")
 ).expanduser()
 SWARM_ROLE_SEQUENCE = ["discover", "implement", "review", "verify", "release-prep"]
 ALLOWED_BG_PYTHON_SCRIPTS = {
@@ -519,9 +515,7 @@ def start_background_job(
     *, tokens: list[str], cwd_value: str, labels: list[str]
 ) -> dict[str, Any] | None:
     # Only approved background handoffs need the worker and lease machinery.
-    import subprocess
-
-    from background_task_manager import enqueue_job  # type: ignore
+    from background_task_manager import enqueue_job, start_worker
 
     job = enqueue_job(
         command_tokens=tokens,
@@ -532,27 +526,14 @@ def start_background_job(
     )
     if job is None:
         return None
-    worker = subprocess.Popen(
-        [
-            sys.executable,
-            str(Path(__file__).resolve().parent / "background_task_manager.py"),
-            "run",
-            "--id",
-            str(job["id"]),
-        ],
-        cwd=str(Path(job["cwd"])),
-        env=os.environ.copy(),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        stdin=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-    job["worker_pid"] = worker.pid
+    job["worker_pid"] = start_worker(job).pid
     return job
 
 
 def background_job_status(job_id: str) -> str | None:
-    jobs_path = DEFAULT_BG_DIR / "jobs.json"
+    from background_paths import background_root
+
+    jobs_path = background_root() / "jobs.json"
     payload = load_json_file(jobs_path)
     raw_jobs = payload.get("jobs")
     jobs: list[dict[str, Any]] = (

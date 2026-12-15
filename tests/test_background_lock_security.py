@@ -15,7 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import background_task_manager as bg
+import background_task_runtime as bg
 import session_sidecar_security as sidecar
 
 
@@ -37,13 +37,7 @@ class BackgroundLockSecurityTest(unittest.TestCase):
 
     @contextmanager
     def patched_store(self):
-        with patch.multiple(
-            bg,
-            BG_ROOT=self.store,
-            JOBS_PATH=self.store / "jobs.json",
-            LOCK_PATH=self.store / "jobs.lock",
-            RUNS_DIR=self.store / "runs",
-        ):
+        with patch.dict(os.environ, MY_OPENCODE_BG_DIR=str(self.store)):
             yield
 
     def assert_lock_refused(self) -> None:
