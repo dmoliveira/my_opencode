@@ -275,7 +275,9 @@ class MemoryRecord:
         return payload
 
 
-def _schema_inspection(conn: sqlite3.Connection) -> dict[str, Any]:
+def _schema_inspection(
+    conn: sqlite3.Connection, *, check_migration: bool = True
+) -> dict[str, Any]:
     tables = {
         str(row[0])
         for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -339,8 +341,10 @@ def _schema_inspection(conn: sqlite3.Connection) -> dict[str, Any]:
     incompatible_indexes = sorted(
         name for name, expected in OWNED_INDEXES.items() if name in indexes and indexes[name] != expected
     )
-    duplicate_source_keys = 0
-    if not missing_columns.get("memories") and "memories" in tables:
+    # Only reports and migration decisions need a count across all source keys.
+    # An ordinary open still checks the unique index and repairs it if absent.
+    duplicate_source_keys = 0 if check_migration else None
+    if check_migration and not missing_columns.get("memories") and "memories" in tables:
         duplicate_source_keys = int(
             conn.execute(
                 """
@@ -432,10 +436,15 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
     path = (db_path or DEFAULT_DB_PATH).expanduser()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA busy_timeout=5000")
-    initialize(conn)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA busy_timeout=5000")
+        initialize(conn)
+    except BaseException:
+        # A failed repair can still own the writer lock via the traceback.
+        conn.close()
+        raise
     return conn
 
 
@@ -853,7 +862,7 @@ def connect_readonly(
                 current_shm,
                 max_source_bytes=max_source_bytes,
             )
-        inspection = _schema_inspection(conn)
+        inspection = _schema_inspection(conn, check_migration=False)
         if allow_legacy:
             if not inspection["structure_ok"]:
                 raise RuntimeError("shared-memory schema structure is incompatible")
@@ -875,15 +884,22 @@ def connect_readonly(
 
 
 def initialize(conn: sqlite3.Connection) -> None:
-    inspection = _schema_inspection(conn)
+    inspection = _schema_inspection(conn, check_migration=False)
     if not inspection["fresh"]:
         _require_current_schema(inspection)
         conn.execute("PRAGMA journal_mode=WAL")
-        _ensure_owned_indexes(conn)
-        conn.execute(
-            "INSERT OR REPLACE INTO meta(key, value) VALUES ('fts_enabled', ?)",
-            ("1" if _ensure_fts(conn) else "0",),
-        )
+        if inspection["missing_indexes"]:
+            _ensure_owned_indexes(conn)
+        enabled = inspection["fts_exists"] or _ensure_fts(conn)
+        expected = "1" if enabled else "0"
+        marker = conn.execute(
+            "SELECT 1 FROM meta WHERE key = 'fts_enabled' AND value = ?", (expected,)
+        ).fetchone()
+        if marker is None:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES ('fts_enabled', ?)",
+                (expected,),
+            )
         _rebuild_fts(conn)
         conn.commit()
         return
@@ -984,10 +1000,18 @@ def fts_enabled(conn: sqlite3.Connection) -> bool:
 def _rebuild_fts(conn: sqlite3.Connection) -> None:
     if not fts_enabled(conn):
         return
-    count_row = conn.execute("SELECT COUNT(*) AS count FROM memory_fts").fetchone()
-    if count_row and int(count_row["count"] or 0) > 0:
+    has_entry = "SELECT 1 FROM memory_fts LIMIT 1"
+    if conn.execute(has_entry).fetchone() is not None:
         return
-    conn.execute("DELETE FROM memory_fts")
+    if conn.execute("SELECT 1 FROM memories LIMIT 1").fetchone() is None:
+        return
+    if not conn.in_transaction:
+        # A competing repair can finish while we wait. Recheck under the lock
+        # separately so SQLite can stream the INSERT without a temporary table.
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute(has_entry).fetchone() is not None:
+            conn.commit()
+            return
     conn.execute(
         """
         INSERT INTO memory_fts(rowid, id, title, summary, content, tags)

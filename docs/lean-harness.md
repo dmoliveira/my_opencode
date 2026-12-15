@@ -2291,6 +2291,39 @@ In two isolated Python 3.12 self-tests, all 742 exits matched. The 141
 affected calls loaded the writer 141 → 17 times and took 8.564 → 7.443 s.
 Whole-suite time was flat at 50.313 → 50.391 s.
 
+### Shared-memory reads during writes
+
+Opening a healthy shared-memory database no longer rewrites the search
+flag or scans all source keys and full-text rows. Schema reports and
+migrations still count duplicate keys. An empty search index with stored
+memories is checked again under the writer lock before repair, so two
+openers can share the result. A failed open closes its connection.
+
+On macOS, Python 3.11, 3.12 and 3.14 alternated both orders against
+`6949fe32`. Each pair used the same path and a fresh copy of the same
+synthetic database. The CLI mix covered recall, find, summarize, stats,
+doctor and migration preview. Times are medians per revision; percentages
+are the median of the paired changes.
+
+| Workload | Faster pairs | Baseline → current, ms | Paired change |
+| --- | ---: | ---: | ---: |
+| Open and close, 50 rows | 34/36 | 1.15 → 0.85 | −35.2% |
+| Open and close, 75,000 rows | 36/36 | 68.49 → 1.48 | −97.9% |
+| CLI, 50 rows | 47/90 | 58.60 → 58.66 | −0.2% |
+| CLI, 75,000 rows | 88/90 | 198.18 → 161.14 | −23.3% |
+| Open and pin, 20,000 rows | 24/24 | 16.94 → 2.23 | −86.8% |
+| Rebuild empty index, 20,000 rows | 18/24 | 121.69 → 119.47 | −7.0% |
+
+Small CLI times were effectively flat. The table includes one outlier
+over a second on each revision. In 20 separate pairs for those two cases
+all commands finished within 300 ms. Another 156 paired checks matched
+schema, repair and migration behavior, including 60 expected rejections.
+
+With a separate SQLite writer holding an uncommitted change, four real
+`recall` and `find` calls previously failed after the five-second busy
+timeout. All four returned the committed data in 52–56 ms on Python 3.12.
+The next read saw the update after commit.
+
 ### Doctor handoff evidence
 
 For a delivery handoff, ask for just the four checks behind `ops_readiness`:

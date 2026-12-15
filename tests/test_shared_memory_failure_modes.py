@@ -9,7 +9,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from contextlib import contextmanager, redirect_stdout
+from contextlib import closing, contextmanager, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -207,6 +207,110 @@ class SharedMemoryFailureModeTest(unittest.TestCase):
             json.dumps(self._with_checksum(payload), indent=2) + "\n",
             encoding="utf-8",
         )
+
+    def test_healthy_reopen_reads_committed_rows_while_writer_is_active(self) -> None:
+        runtime = self._runtime_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "shared-memory.db"
+            with closing(runtime.connect(db_path)) as writer:
+                for populated in (False, True):
+                    with self.subTest(populated=populated):
+                        if populated:
+                            self._insert_memory(writer, "visible")
+                            runtime._rebuild_fts(writer)
+                            writer.commit()
+                        writer.execute("BEGIN IMMEDIATE")
+                        try:
+                            self._insert_memory(writer, "uncommitted")
+                            with closing(sqlite3.connect(db_path, timeout=0)) as reader:
+                                reader.row_factory = sqlite3.Row
+                                runtime.initialize(reader)
+                                self.assertFalse(reader.in_transaction)
+                                self.assertEqual(0, reader.total_changes)
+                                records = runtime.recall_memories(reader, limit=5)
+                                self.assertEqual(
+                                    ["visible"] if populated else [],
+                                    [record.memory_id for record in records],
+                                )
+                                with self.assertRaises(sqlite3.OperationalError) as raised:
+                                    reader.execute("BEGIN IMMEDIATE")
+                                self.assertEqual(
+                                    sqlite3.SQLITE_BUSY, raised.exception.sqlite_errorcode
+                                )
+                        finally:
+                            writer.rollback()
+
+    def test_reopen_repairs_disabled_empty_search_index_once(self) -> None:
+        runtime = self._runtime_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "shared-memory.db"
+            with closing(runtime.connect(db_path)) as connection:
+                if not runtime.fts_enabled(connection):
+                    self.skipTest("SQLite FTS5 unavailable")
+                self._insert_memory(connection, "searchable")
+                connection.execute("UPDATE meta SET value = '0' WHERE key = 'fts_enabled'")
+                connection.commit()
+
+            for attempt in range(2):
+                with closing(runtime.connect(db_path)) as connection:
+                    self.assertTrue(runtime.fts_enabled(connection))
+                    matches = runtime.find_memories(connection, query="searchable", limit=5)
+                    self.assertEqual(["searchable"], [item.memory_id for item in matches])
+                    self.assertFalse(connection.in_transaction)
+                    if attempt:
+                        self.assertEqual(0, connection.total_changes)
+
+    def test_reopen_respects_another_connections_completed_search_repair(self) -> None:
+        runtime = self._runtime_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "shared-memory.db"
+            with closing(runtime.connect(db_path)) as connection:
+                if not runtime.fts_enabled(connection):
+                    self.skipTest("SQLite FTS5 unavailable")
+                self._insert_memory(connection, "first")
+                self._insert_memory(connection, "second")
+                connection.commit()
+
+            repaired = []
+
+            def finish_repair_before_write(statement: str) -> None:
+                if not repaired and statement.startswith("BEGIN"):
+                    with closing(runtime.connect(db_path)) as other:
+                        repaired.append(runtime.doctor_report(other, db_path)["fts_count"])
+
+            with closing(sqlite3.connect(db_path, timeout=0)) as contender:
+                contender.row_factory = sqlite3.Row
+                contender.set_trace_callback(finish_repair_before_write)
+                runtime.initialize(contender)
+                self.assertEqual([2], repaired)
+                self.assertEqual(0, contender.total_changes)
+                self.assertEqual(2, runtime.doctor_report(contender, db_path)["fts_count"])
+
+    def test_failed_search_repair_releases_writer_for_retry(self) -> None:
+        runtime = self._runtime_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "shared-memory.db"
+            with closing(runtime.connect(db_path)) as connection:
+                if not runtime.fts_enabled(connection):
+                    self.skipTest("SQLite FTS5 unavailable")
+                self._insert_memory(connection, "preserved")
+                connection.commit()
+
+            def deny_repair(action, table, *_):
+                if action == sqlite3.SQLITE_INSERT and table == "memory_fts":
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+
+            with closing(sqlite3.connect(db_path)) as denied:
+                denied.set_authorizer(deny_repair)
+                with patch.object(runtime.sqlite3, "connect", return_value=denied):
+                    with self.assertRaises(sqlite3.DatabaseError) as raised:
+                        runtime.connect(db_path)
+                self.assertEqual(sqlite3.SQLITE_AUTH, raised.exception.sqlite_errorcode)
+                with closing(sqlite3.connect(db_path, timeout=0)) as retry:
+                    retry.row_factory = sqlite3.Row
+                    runtime.initialize(retry)
+                    self.assertEqual(1, runtime.doctor_report(retry, db_path)["fts_count"])
 
     def test_real_wal_writer_contention_is_busy_and_commits_no_row(self) -> None:
         runtime = self._runtime_module()
@@ -414,6 +518,7 @@ class SharedMemoryFailureModeTest(unittest.TestCase):
             self.assertEqual(
                 "shared_memory_schema_migration_unsupported", report["reason_code"]
             )
+            self.assertEqual(1, runtime.inspect_schema(db_path)["duplicate_source_keys"])
 
     def test_schema_migration_rejects_expression_index_fingerprint(self) -> None:
         runtime = self._runtime_module()
