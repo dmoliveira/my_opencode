@@ -22,7 +22,7 @@ jobs:
           make validate PYTHON=python
           make selftest PYTHON=python
 
-  validate:
+  python-validation:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -36,6 +36,17 @@ jobs:
       - name: Validate scripts and generated agent contracts
         run: |
           make validate
+
+  gateway-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -83,6 +94,22 @@ jobs:
           trap 'rm -f scripts/.install-test-ci-untracked.py' EXIT
           printf '%s\n' '# disposable snapshot fixture' > scripts/.install-test-ci-untracked.py
           make install-test-full PYTHON=python
+
+  # Branch protection requires "validate". A skipped dependent job can pass
+  # that check, so always report the result and require two explicit successes.
+  validate:
+    needs: [python-validation, gateway-validation]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require both validation jobs to pass
+        env:
+          PYTHON_RESULT: ${{ needs.python-validation.result }}
+          GATEWAY_RESULT: ${{ needs.gateway-validation.result }}
+        run: |
+          echo "python-validation: $PYTHON_RESULT; gateway-validation: $GATEWAY_RESULT"
+          test "$PYTHON_RESULT" = success && test "$GATEWAY_RESULT" = success
 
   sidebar-v2:
     runs-on: ubuntu-latest
