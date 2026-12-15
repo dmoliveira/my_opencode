@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import sys
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -349,10 +350,19 @@ def cmd_summarize(argv: list[str]) -> int:
     )
 
 
+class _PromotionContext:
+    def __init__(self) -> None:
+        self.cwd = Path.cwd()
+
+    @cached_property
+    def repo_namespace(self) -> str:
+        return infer_namespace(self.cwd, "repo")
+
+
 def promote_digest(
     conn,
     *,
-    cwd: Path,
+    context: _PromotionContext,
     payload: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     digest = load_json_file(DEFAULT_DIGEST_PATH) if payload is None else payload
@@ -388,7 +398,7 @@ def promote_digest(
         ),
         kind="summary",
         scope="repo",
-        namespace=infer_namespace(cwd, "repo"),
+        namespace=context.repo_namespace,
         tags=["digest", reason, str(plan.get("status") or "idle")],
         links=[str(DEFAULT_DIGEST_PATH)],
         source_type="digest",
@@ -400,7 +410,7 @@ def promote_digest(
             or ""
         )
         or None,
-        cwd=str(digest.get("cwd") or cwd),
+        cwd=str(digest.get("cwd") or context.cwd),
     )
     return [record.to_payload()]
 
@@ -408,7 +418,7 @@ def promote_digest(
 def promote_sessions(
     conn,
     *,
-    cwd: Path,
+    context: _PromotionContext,
     limit: int,
     payload: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
@@ -456,13 +466,15 @@ def promote_sessions(
             source_ref=f"session:{session_id}",
             confidence=78,
             session_id=session_id,
-            cwd=str(row.get("cwd") or cwd),
+            cwd=str(row.get("cwd") or context.cwd),
         )
         promoted.append(record.to_payload())
     return promoted
 
 
-def promote_workflows(conn, *, cwd: Path, limit: int) -> list[dict[str, Any]]:
+def promote_workflows(
+    conn, *, context: _PromotionContext, limit: int
+) -> list[dict[str, Any]]:
     payload = load_json_file(DEFAULT_WORKFLOW_STATE_PATH)
     runs: list[dict[str, Any]] = []
     raw_active = payload.get("active")
@@ -505,20 +517,22 @@ def promote_workflows(conn, *, cwd: Path, limit: int) -> list[dict[str, Any]]:
             ),
             kind="blocker" if status == "failed" else "artifact",
             scope="repo",
-            namespace=infer_namespace(cwd, "repo"),
+            namespace=context.repo_namespace,
             tags=["workflow", status],
             links=[str(DEFAULT_WORKFLOW_STATE_PATH), str(row.get("path") or "")],
             source_type="workflow",
             source_ref=f"workflow:{run_id}",
             confidence=90 if status in {"passed", "completed"} else 82,
             session_id=None,
-            cwd=str(cwd),
+            cwd=str(context.cwd),
         )
         promoted.append(record.to_payload())
     return promoted
 
 
-def promote_claims(conn, *, cwd: Path, limit: int) -> list[dict[str, Any]]:
+def promote_claims(
+    conn, *, context: _PromotionContext, limit: int
+) -> list[dict[str, Any]]:
     payload = load_json_file(DEFAULT_CLAIMS_PATH)
     raw_claims = payload.get("claims")
     claims: dict[str, Any] = raw_claims if isinstance(raw_claims, dict) else {}
@@ -544,20 +558,22 @@ def promote_claims(conn, *, cwd: Path, limit: int) -> list[dict[str, Any]]:
             summary=f"issue={issue_id}; status={status}; owner={row.get('owner')}",
             kind="blocker" if status in {"blocked", "handoff-pending"} else "artifact",
             scope="repo",
-            namespace=infer_namespace(cwd, "repo"),
+            namespace=context.repo_namespace,
             tags=["claims", status],
             links=[str(DEFAULT_CLAIMS_PATH)],
             source_type="claims",
             source_ref=f"claims:{issue_id}",
             confidence=76,
             session_id=None,
-            cwd=str(cwd),
+            cwd=str(context.cwd),
         )
         promoted.append(record.to_payload())
     return promoted
 
 
-def promote_doctor(conn, *, cwd: Path, limit: int) -> list[dict[str, Any]]:
+def promote_doctor(
+    conn, *, context: _PromotionContext, limit: int
+) -> list[dict[str, Any]]:
     payload = load_doctor_report()
     if not payload:
         return []
@@ -604,14 +620,14 @@ def promote_doctor(conn, *, cwd: Path, limit: int) -> list[dict[str, Any]]:
             summary=f"doctor check={name}; report_result={check.get('report_result')}; exit={check.get('exit_code')}",
             kind="validation",
             scope="repo",
-            namespace=infer_namespace(cwd, "repo"),
+            namespace=context.repo_namespace,
             tags=["doctor", name, "failing-check"],
             links=[str(DEFAULT_DOCTOR_REPORT_PATH)],
             source_type="doctor",
             source_ref=f"doctor:check:{name}",
             confidence=92,
             session_id=None,
-            cwd=str(cwd),
+            cwd=str(context.cwd),
         )
         items.append(record.to_payload())
     for warning in warning_lines[: max(0, limit - len(items))]:
@@ -625,14 +641,14 @@ def promote_doctor(conn, *, cwd: Path, limit: int) -> list[dict[str, Any]]:
             summary=text,
             kind="validation",
             scope="repo",
-            namespace=infer_namespace(cwd, "repo"),
+            namespace=context.repo_namespace,
             tags=["doctor", "warning"],
             links=[str(DEFAULT_DOCTOR_REPORT_PATH)],
             source_type="doctor",
             source_ref=f"doctor:warning:{text}",
             confidence=80,
             session_id=None,
-            cwd=str(cwd),
+            cwd=str(context.cwd),
         )
         items.append(record.to_payload())
     return items
@@ -701,7 +717,7 @@ def cmd_promote(argv: list[str]) -> int:
         return usage()
     if argv or source not in PROMOTION_SOURCES:
         return usage()
-    cwd = Path.cwd()
+    context = _PromotionContext()
     selected = (
         {source}
         if source != "all"
@@ -719,35 +735,32 @@ def cmd_promote(argv: list[str]) -> int:
         promoted: list[dict[str, Any]] = []
         if "digest" in selected:
             promoted.extend(
-                promote_digest(conn, cwd=cwd, payload=materialized.get("digest", {}))
+                promote_digest(conn, context=context, payload=materialized.get("digest", {}))
             )
         if "session" in selected:
             promoted.extend(
                 promote_sessions(
                     conn,
-                    cwd=cwd,
+                    context=context,
                     limit=limit,
                     payload=materialized.get("session", {}),
                 )
             )
         if "workflow" in selected:
-            promoted.extend(promote_workflows(conn, cwd=cwd, limit=limit))
+            promoted.extend(promote_workflows(conn, context=context, limit=limit))
         if "claims" in selected:
-            promoted.extend(promote_claims(conn, cwd=cwd, limit=limit))
+            promoted.extend(promote_claims(conn, context=context, limit=limit))
         if "doctor" in selected:
-            promoted.extend(promote_doctor(conn, cwd=cwd, limit=limit))
+            promoted.extend(promote_doctor(conn, context=context, limit=limit))
         relationships_updated = derive_relationship_links(conn)
-        refreshed_records = active_memory_records(conn)
+        refreshed_records = active_memory_records(
+            conn, memory_ids={item["id"] for item in promoted}
+        )
         refreshed_by_id = {record.memory_id: record for record in refreshed_records}
-        promoted = [
-            refreshed_by_id.get(str(item.get("id") or ""), item).to_payload()
-            if hasattr(
-                refreshed_by_id.get(str(item.get("id") or ""), item),
-                "to_payload",
-            )
-            else item
-            for item in promoted
-        ]
+        for i, item in enumerate(promoted):
+            record = refreshed_by_id.get(item["id"])
+            if record is not None:
+                promoted[i] = record.to_payload()
         return emit(
             {
                 "result": "PASS",

@@ -1243,39 +1243,67 @@ def update_memory_links(
     return record
 
 
-def active_memory_records(conn: sqlite3.Connection) -> list[MemoryRecord]:
-    rows = conn.execute(
-        "SELECT * FROM memories WHERE archived = 0 ORDER BY julianday(updated_at) DESC, julianday(created_at) DESC, updated_at DESC"
-    ).fetchall()
+def active_memory_records(
+    conn: sqlite3.Connection, *, memory_ids: set[str] | None = None
+) -> list[MemoryRecord]:
+    sql = "SELECT * FROM memories WHERE archived = 0"
+    parameters: tuple[str, ...] = ()
+    if memory_ids is not None:
+        if not memory_ids:
+            return []
+        if len(memory_ids) <= conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER):
+            parameters = tuple(memory_ids)
+            sql += " AND id IN (" + ",".join("?" for _ in parameters) + ")"
+    sql += " ORDER BY julianday(updated_at) DESC, julianday(created_at) DESC, updated_at DESC"
+    rows = conn.execute(sql, parameters).fetchall()
+    # Keep one statement snapshot even for a promotion above SQLite's bind limit.
+    if memory_ids is not None and not parameters:
+        rows = [row for row in rows if row["id"] in memory_ids]
     return [_row_to_record(row) for row in rows]
+
+
+def _relationship_sources(
+    records: list[MemoryRecord],
+) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    sessions: dict[str, list[MemoryRecord]] = {}
+    for record in records:
+        if record.session_id:
+            sessions.setdefault(record.session_id, []).append(record)
+
+    repositories: dict[str, str] = {}
+    sources: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for session, members in sessions.items():
+        if len(members) < 2 or not any(member.source_ref for member in members):
+            continue
+        # Only different directories need Git to tell whether they share a repo.
+        same_dir = all(member.cwd == members[0].cwd for member in members)
+        by_repo: dict[str, list[tuple[str, str]]] = {}
+        for member in members:
+            repo = member.cwd
+            if not same_dir:
+                if member.cwd not in repositories:
+                    repositories[member.cwd] = _repo_identity(Path(member.cwd))
+                repo = repositories[member.cwd]
+            # Worktrees share one ordered list, including for recipients
+            # without a source of their own.
+            refs = by_repo.setdefault(repo, [])
+            sources[(session, member.cwd)] = refs
+            if member.source_ref:
+                refs.append((member.memory_id, internal_memory_link(member.source_ref)))
+    return sources
 
 
 def derive_relationship_links(conn: sqlite3.Connection) -> int:
     records = active_memory_records(conn)
-    by_source_ref = {
-        record.source_ref: record
-        for record in records
-        if isinstance(record.source_ref, str) and record.source_ref.strip()
-    }
-    if not by_source_ref:
+    if not any(record.source_ref and record.source_ref.strip() for record in records):
         return 0
-    records_by_session: dict[tuple[str, str], list[MemoryRecord]] = {}
-    for record in records:
-        if record.session_id:
-            records_by_session.setdefault(
-                (_repo_identity(Path(record.cwd)), record.session_id), []
-            ).append(record)
-
+    sources = _relationship_sources(records)
     updated = 0
     for record in records:
         derived: list[str] = []
         if record.session_id:
-            for related in records_by_session.get(
-                (_repo_identity(Path(record.cwd)), record.session_id), []
-            ):
-                if related.memory_id == record.memory_id or not related.source_ref:
-                    continue
-                derived.append(internal_memory_link(related.source_ref))
+            refs = sources.get((record.session_id, record.cwd), [])
+            derived = [link for memory_id, link in refs if memory_id != record.memory_id]
         merged = normalize_links(record.links + derived)
         if merged != record.links:
             if update_memory_links(conn, record.memory_id, merged) is not None:

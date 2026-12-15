@@ -2457,6 +2457,48 @@ At 400 rows, the median fell from 88.3 to 83.2 MiB for Doctor and from
 188.9 MiB and from 197.6 to 188.7 MiB, respectively. The sum can count
 shared pages more than once.
 
+### Memory promotion and relationship links
+
+`/memory promote` resolves the command's repository namespace on first
+use. Link generation only asks Git about sessions that span different
+directories and have a source to link to. Each directory is resolved once
+per pass, so linked worktrees can share links and later promotions see
+repository changes. The command refreshes the returned IDs in one query,
+falling back to filtering a single active-record snapshot above SQLite's
+bind limit.
+
+On macOS, Python 3.11, 3.12 and 3.14 ran both orders against `5939f141`
+in fresh processes at the same paths with restored private databases.
+Each row shows the two median times and the median paired changes.
+CPU includes Git. The 90 read-only pairs used the CLI directly; 108
+write pairs used the same entrypoint with fixed timestamps and IDs.
+Exit codes, JSON and final database bytes matched in all 198 pairs.
+
+| Promotion fixture | Faster pairs | Baseline → current, ms | Wall time | CPU time |
+| --- | ---: | ---: | ---: | ---: |
+| First links, 64 records in one directory | 18/18 | 993.36 → 89.26 | −90.1% | −90.0% |
+| Same records, links already present | 18/18 | 961.18 → 67.93 | −91.9% | −91.8% |
+| 64 separate sessions | 18/18 | 1053.08 → 69.88 | −91.7% | −91.7% |
+| Linked worktree, subdirectory and unrelated repo, 32 records | 18/18 | 556.26 → 114.29 | −76.8% | −76.5% |
+| Missing and non-Git directories, 12 records | 18/18 | 419.72 → 110.37 | −71.4% | −71.3% |
+| Digest and five sessions, 24 existing records | 18/18 | 419.93 → 98.45 | −75.6% | −75.4% |
+| Digest and five sessions, 4,000 existing records | 18/18 | 527.22 → 173.83 | −66.8% | −67.0% |
+| All five sources, 21 items | 18/18 | 360.90 → 143.29 | −61.1% | −61.4% |
+| 4,000 records without session IDs | 17/18 | 129.70 → 102.02 | −20.3% | −21.5% |
+| 32 records without source references | 11/18 | 79.80 → 78.11 | −0.4% | −0.3% |
+| Empty database | 11/18 | 84.46 → 83.18 | −1.1% | −0.7% |
+
+The single-directory repeat went from 128 Git probes to zero. The
+worktree fixture went from 64 probes to four, and the five-source
+command from 28 to three. The two slowdowns over 10 ms were in the last
+three control rows. Separate repeats favored the 4,000-record control
+in 16/16 pairs and split evenly for records without references.
+
+With Git identity held constant in both versions, one 4,000-record
+session with a single link source took 206.04 → 19.41 ms to recheck
+in Python 3.12 (12 direct pairs, no writes). This measures the cost
+of scanning potential sources separately from launching Git.
+
 ### Doctor handoff evidence
 
 For a delivery handoff, ask for just the four checks behind `ops_readiness`:

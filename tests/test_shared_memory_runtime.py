@@ -1,16 +1,123 @@
 from __future__ import annotations
 
 import importlib
+import sqlite3
 import sys
 import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
+
+
+class SharedMemoryRelationshipTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.runtime = importlib.import_module("shared_memory_runtime")
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.conn = self.runtime.connect(Path(temp.name) / "shared.db")
+        self.addCleanup(self.conn.close)
+
+    def add(
+        self,
+        ref: str | None,
+        cwd: str,
+        session: str = "shared",
+        *,
+        links: list[str] | None = None,
+    ) -> str:
+        return self.runtime.add_memory(
+            self.conn,
+            title="note",
+            content="content",
+            summary=None,
+            kind="note",
+            scope="repo",
+            namespace="test",
+            tags=[],
+            links=links,
+            source_type="digest",
+            source_ref=ref,
+            confidence=60,
+            session_id=session,
+            cwd=cwd,
+        ).memory_id
+
+    def test_one_directory_needs_no_git_and_keeps_link_order(self) -> None:
+        target = self.add(None, "/same", links=["manual"])
+        self.add(None, "/same")
+        old = self.add("old", "/same")
+        self.add("new", "/same")
+        self.conn.execute(
+            "UPDATE memories SET updated_at = '2001-01-01T00:00:00Z' WHERE id = ?",
+            (old,),
+        )
+        self.conn.commit()
+        with patch.object(self.runtime, "_repo_identity") as git:
+            self.assertEqual(4, self.runtime.derive_relationship_links(self.conn))
+            self.assertEqual(0, self.runtime.derive_relationship_links(self.conn))
+            git.assert_not_called()
+        records = {r.memory_id: r for r in self.runtime.active_memory_records(self.conn)}
+        self.assertEqual(
+            ["manual", "memory-ref:new", "memory-ref:old"], records[target].links
+        )
+
+    def test_repository_identity_is_shared_only_within_one_promotion(self) -> None:
+        paths = {Path("/one"): "repo", Path("/linked"): "repo", Path("/other"): "other"}
+        target = self.add(None, "/one", links=["manual", "memory-ref:old"])
+        self.add("old", "/one")
+        self.add("new", "/linked")
+        self.add("outside", "/other")
+        self.add("unique", "/singleton", "alone")
+        self.add(None, "/unreferenced", "empty")
+        self.add(None, "/unreferenced", "empty")
+        self.add("separate", "/one", "second")
+        self.add(None, "/linked", "second")
+        archived = self.add("archived", "/inactive")
+        self.conn.execute("UPDATE memories SET archived = 1 WHERE id = ?", (archived,))
+        self.conn.commit()
+
+        with patch.object(self.runtime, "_repo_identity", side_effect=paths.__getitem__) as git:
+            self.assertEqual(4, self.runtime.derive_relationship_links(self.conn))
+            self.assertCountEqual(paths, [call.args[0] for call in git.call_args_list])
+            records = {r.memory_id: r for r in self.runtime.active_memory_records(self.conn)}
+            self.assertEqual(
+                ["manual", "memory-ref:old", "memory-ref:new"], records[target].links
+            )
+            self.assertEqual(0, self.runtime.derive_relationship_links(self.conn))
+            paths[Path("/linked")] = "other"
+            git.reset_mock()
+            later = self.add(None, "/linked")
+            self.runtime.derive_relationship_links(self.conn)
+            self.assertCountEqual(paths, [call.args[0] for call in git.call_args_list])
+            records = {r.memory_id: r for r in self.runtime.active_memory_records(self.conn)}
+            self.assertCountEqual(["memory-ref:new", "memory-ref:outside"], records[later].links)
+
+    def test_refresh_respects_selection_and_sqlite_variable_limit(self) -> None:
+        selected = {self.add(str(i), "/one") for i in range(4)}
+        self.add("unrelated", "/one")
+        archived = self.add("inactive", "/one")
+        self.conn.execute("UPDATE memories SET archived = 1 WHERE id = ?", (archived,))
+        self.conn.commit()
+        expected = [
+            row for row in self.runtime.active_memory_records(self.conn)
+            if row.memory_id in selected
+        ]
+        for limit in (5, 2):
+            with self.subTest(limit=limit):
+                self.conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, limit)
+                self.assertCountEqual(
+                    expected,
+                    self.runtime.active_memory_records(
+                        self.conn, memory_ids=selected | {archived}
+                    ),
+                )
+        self.assertEqual([], self.runtime.active_memory_records(self.conn, memory_ids=set()))
 
 
 class SharedMemoryTimestampTest(unittest.TestCase):
