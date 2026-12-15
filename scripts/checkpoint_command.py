@@ -18,7 +18,7 @@ from checkpoint_snapshot_manager import (  # type: ignore
     show_snapshot,
     write_snapshot,
 )
-from config_layering import resolve_write_path  # type: ignore
+from config_reader import resolve_write_path  # type: ignore
 from plan_execution_runtime import (  # type: ignore
     load_plan_execution_state,
     save_plan_execution_state,

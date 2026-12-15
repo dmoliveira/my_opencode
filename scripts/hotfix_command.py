@@ -13,11 +13,8 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from bounded_subprocess import BoundedCommandError, run_bounded  # type: ignore
-from hotfix_runtime import (  # type: ignore
-    load_runtime,
-    resolve_write_path,
-    runtime_path,
-)
+from config_reader import resolve_write_path  # type: ignore
+from hotfix_runtime import load_runtime, runtime_path  # type: ignore
 
 HOTFIX_RUNTIME_SCRIPT = SCRIPT_DIR / "hotfix_runtime.py"
 

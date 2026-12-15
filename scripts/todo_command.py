@@ -11,7 +11,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from config_layering import load_layered_config, resolve_write_path  # type: ignore
+from config_reader import load_layered_config  # type: ignore
 from plan_execution_runtime import load_plan_execution_state  # type: ignore
 from todo_enforcement import (  # type: ignore
     normalize_todo_state,
@@ -27,8 +27,7 @@ def usage() -> int:
 
 
 def _load_runtime() -> tuple[dict[str, Any], Path]:
-    config, _ = load_layered_config()
-    write_path = resolve_write_path()
+    config, write_path = load_layered_config()
     runtime, _ = load_plan_execution_state(config, write_path)
     return runtime, write_path
 

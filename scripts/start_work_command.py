@@ -24,10 +24,7 @@ from completion_gates import (  # type: ignore
     evaluate_completion_gates,
     normalize_completion_gates,
 )
-from config_layering import (  # type: ignore
-    load_layered_config,
-    resolve_write_path,
-)
+from config_reader import load_layered_config  # type: ignore
 from execution_budget_runtime import (  # type: ignore
     build_budget_state,
     evaluate_budget,
@@ -337,8 +334,7 @@ def parse_plan(plan_path: Path) -> tuple[dict[str, Any] | None, list[dict[str, A
 
 
 def load_state() -> tuple[dict[str, Any], Path]:
-    config, _ = load_layered_config()
-    return config, resolve_write_path()
+    return load_layered_config()
 
 
 def save_state(

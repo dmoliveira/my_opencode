@@ -23,7 +23,7 @@ from codememory_task_graph_projection import (  # type: ignore
     make_oc_runner,
     projection_local_health,
 )
-from config_layering import resolve_write_path  # type: ignore
+from config_reader import resolve_write_path  # type: ignore
 from task_graph_runtime import (  # type: ignore
     TASK_STATUS,
     ManagedTaskMutationError,

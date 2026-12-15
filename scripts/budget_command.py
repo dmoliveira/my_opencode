@@ -12,11 +12,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from config_layering import (  # type: ignore
-    edit_layered_config,
-    load_layered_config,
-    resolve_write_path,
-)
+from config_reader import load_layered_config  # type: ignore
 from plan_execution_runtime import load_plan_execution_state  # type: ignore
 from execution_budget_runtime import (  # type: ignore
     DEFAULT_PROFILE,
@@ -44,8 +40,7 @@ def usage() -> int:
 
 
 def _load() -> tuple[dict[str, Any], Path]:
-    config, _ = load_layered_config()
-    return config, resolve_write_path()
+    return load_layered_config()
 
 
 def _section(config: dict[str, Any]) -> dict[str, Any]:
@@ -113,6 +108,8 @@ def command_profile(args: list[str]) -> int:
     if profile not in PROFILE_LIMITS:
         return usage()
 
+    from config_layering import edit_layered_config  # type: ignore
+
     def mutate(config: dict[str, Any]) -> None:
         section = _section(config)
         section["profile"] = profile
@@ -179,6 +176,8 @@ def command_override(args: list[str]) -> int:
 
     if not clear and not updates and reason is None:
         return usage()
+
+    from config_layering import edit_layered_config  # type: ignore
 
     section: dict[str, Any] = {}
 

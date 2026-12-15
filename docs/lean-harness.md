@@ -2260,6 +2260,37 @@ rejections. On Python 3.12 the median time to parse `opencode.json` fell
 from 1.647 to 0.063 ms. Adding a trailing comma to the same file exercised
 the JSONC fallback: 1.629 → 1.061 ms.
 
+### Task, plan and session startup
+
+Task and session commands use `config_reader` for lookups. Commands that
+load layered settings reuse the path returned with those settings. Plan
+saves, checkpoint restores and budget changes load the transaction writer
+when needed. Session index updates still lock the sidecar and read the
+current retention policy.
+
+On macOS, fresh Python 3.11, 3.12 and 3.14 processes alternated both orders
+against `123873b7`. Each pair used the same paths and input state, with
+either project JSONC over user settings or an explicit config file. Reads
+covered start-work, resume, todo, budget, checkpoints, health, task graph,
+digest, session, memory and both hotfix entrypoints. Times sum child wall
+time. Writes used a fixed clock and a restored fixture for each command.
+
+| Workload | Faster pairs | Baseline → current, s |
+| --- | ---: | ---: |
+| Reads, source only | 287/288 | 16.442 → 12.366 |
+| Reads, precompiled dependencies | 278/288 | 14.637 → 11.985 |
+| Plan and budget writes, serialized | 111/216 | 12.881 → 12.839 |
+
+Outputs and exits matched. Writes were effectively flat: the median paired
+difference was −0.03 ms. An earlier mixed-load run had 3.4% higher total
+write time. A separate replay of 264 commands matched 72 expected failures
+and 2,652 file content and mode comparisons, including duplicate JSON keys,
+restore confirmation and session retention.
+
+In two isolated Python 3.12 self-tests, all 742 exits matched. The 141
+affected calls loaded the writer 141 → 17 times and took 8.564 → 7.443 s.
+Whole-suite time was flat at 50.313 → 50.391 s.
+
 ### Doctor handoff evidence
 
 For a delivery handoff, ask for just the four checks behind `ops_readiness`:
