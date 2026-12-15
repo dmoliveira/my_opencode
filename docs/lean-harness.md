@@ -43,6 +43,8 @@ request](#one-request-handoffs) with a separate file read.
 with Git's file-by-file status for the same roots.
 `checkout-remote` compares [live tracking checks](#live-remote-handoffs)
 with a local summary and two lists of refs.
+`merge-check` compares [one verified merge receipt](#checking-an-activated-merge)
+with PR, Git and digest evidence for the same checkout.
 `ci-brief` holds the reader fixed and compares [two CI handoffs](#compact-ci-handoffs).
 `diff-index` compares all change samples with a [file index and one hunk](#indexed-git-diffs).
 `diff-hunk` compares [two replays from the same patch row](#reviewing-one-git-hunk).
@@ -1340,6 +1342,57 @@ requested values exactly in every run.
   total tokens from 5,620 to 2,986 and uncached input from 5,524 to 2,928.
   Initial prompts grew by 432 tokens in total; eliminating the follow-ups
   saved 3,028. Neither arm reported cache reads in this separate comparison.
+
+### Checking an activated merge
+
+Keep the raw JSON from the [open PR snapshot](quickstart.md#filter-large-command-results)
+with `changedFiles` and `files`. After a two-parent merge and local update,
+pass the full merge ID from the host to the shared checker from `aa42cdfe`:
+
+```sh
+python3 "$shared/scripts/check_merge.py" . before.json "$merge"
+```
+
+The checkout must be on the PR base branch, with HEAD and the local
+upstream at the merge. The stored parents must be the reviewed base and
+head, in order. The merge tree must match the head's tree, the changed
+paths must match the PR list, and the checkout must be clean. A rename
+counts as deletion and addition. A clipped or differently represented
+file list fails the check. Verify CI and review separately before merging.
+For live tracking use [the remote check](#live-remote-handoffs).
+
+Add `--digests tested.json` for one or more tested PR files and
+`--preserve kept.json` for the complete set of pre-existing non-ignored
+untracked files. Each JSON object maps repository-relative paths to
+lowercase SHA-256 hex digests recorded before activation. The checker
+reads regular files and reports counts without filenames.
+
+In disposable clones, 42 pre-merge snapshots from three repositories
+covered 174 changed paths. Nine had saved release digests; the others
+used digests from PR head blobs. Each of 13 shared-checkout cases also
+had 12 synthetic untracked files. All receipts matched on Python 3.12
+and 3.14. The same check against a live checkout rejected 30 mutated
+inputs without emitting a receipt.
+
+Compared with an inline Python verifier producing the same receipt,
+the command with both maps shrank from 1,595 to 153 bytes. Git calls
+fell from six to four. On macOS/Python 3.12 the median across 42
+alternating pairs fell from 70.88 to 55.52 ms (21.7%), with 39 faster.
+Baseline-first medians were 70.78 → 54.91 ms, candidate-first
+72.56 → 55.81 ms. These are local verification times.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case merge-check --both-orders --model 'openai/gpt-6.3-astra#low' > merge-check.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input merge-check.json
+```
+
+The reader fixture has four changed paths including a deletion, two
+tested files and three preserved drafts. OpenCode 2.5.1 returned all
+five requested values in each of four runs, one request each with no
+tools or cache reads. Evidence fell from 810 to 136 bytes, uncached
+input from 1,676 to 1,126 tokens (32.8%) and total tokens from 1,708
+to 1,158. **Strict evaluation failed on latency:** 5.359 → 5.483 s
+(+0.119 s baseline-first, +0.005 s candidate-first).
 
 ### Failed Actions steps
 

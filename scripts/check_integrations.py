@@ -61,6 +61,7 @@ def report_gaps(shared: Path) -> list[str]:
                            "--diff-hunk")),
         ("check_lanes.py", ("--lane", "--verify", "--tips")),
         ("checkout_summary.py", ("roots", "--remote")),
+        ("check_merge.py", ("root", "pr", "merge", "--digests", "--preserve")),
     ):
         declared = declared_options(shared / "scripts" / name)
         missing.extend(f"{name} {option}" for option in options if option not in declared)
@@ -145,7 +146,7 @@ def main() -> int:
         print("Optional tools: linked checkout missing " + ", ".join(missing)
               + ". Check an updated checkout with SHARED_TOOLS=/path/to/agents_md.")
     else:
-        print("OK: shared benchmark, V2 audit, output views, checkout summaries and lane checks")
+        print("OK: shared benchmark, V2 audit, output views, checkout summaries, lane and merge checks")
     return 0
 
 

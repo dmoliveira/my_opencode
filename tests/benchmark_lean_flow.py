@@ -32,8 +32,8 @@ TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "focus-owners", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
 READERS = {"reader": "handoff", "reader-pr": "pr-file"}
-READER_REPORTS = ("lane-tips", "checkout-summary", "checkout-remote", "ci-brief", "diff-index", "diff-hunk",
-                  "diff-sides", "shrink-recovery")
+READER_REPORTS = ("lane-tips", "checkout-summary", "checkout-remote", "merge-check", "ci-brief", "diff-index",
+                  "diff-hunk", "diff-sides", "shrink-recovery")
 BATCH_RECORDS = {
     "record-1.txt": (
         (b"task: demo/task_123\nbase: 302d4ec\nowned_paths: src/parse.py\nchanges: Reject blank records.\n"
@@ -929,6 +929,69 @@ def remote_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[st
     return local + b"Cached:\n" + refs + b"Advertised:\n" + tips, report, question, (f"3 {live['main'][:8]} 2 1",)
 
 
+def merge_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Compare PR, Git and digest evidence with the receipt for the same activated merge."""
+    from hashlib import sha256
+
+    repo = root / "checkout"
+    repo.mkdir()
+    dates = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+    git(repo, "init", "-q", "-b", "main", "--template=")
+    (repo / "old.md").write_text("Retired\n")
+    git(repo, "add", "--", "old.md")
+    git(repo, "commit", "-qm", "base", **dates)
+    base = git(repo, "rev-parse", "HEAD").decode().strip()
+    git(repo, "switch", "-qc", "topic")
+    git(repo, "rm", "-q", "--", "old.md")
+    tested = {"cli.py": b"limit = 3\n", "test_cli.py": b"from cli import limit\nassert limit == 3\n"}
+    for name, body in tested.items():
+        (repo / name).write_bytes(body)
+    (repo / "guide.md").write_text("Updated\n")
+    git(repo, "add", "--", *tested, "guide.md")
+    git(repo, "commit", "-qm", "topic", **dates)
+    head, tree = git(repo, "rev-parse", "HEAD", "HEAD^{tree}").decode().splitlines()
+    paths = sorted([*tested, "guide.md", "old.md"])
+    pr = {"number": 247, "state": "OPEN", "baseRefName": "main", "baseRefOid": base, "headRefOid": head,
+          "changedFiles": len(paths), "files": [{"path": p} for p in paths]}
+    snapshot = json.dumps(pr, separators=(",", ":")).encode()
+    (root / "before.json").write_bytes(snapshot)
+    git(repo, "switch", "-q", "main")
+    preserved = {f"draft-{i}.md": f"Local {i}\n".encode() for i in range(3)}
+    for name, body in preserved.items():
+        (repo / name).write_bytes(body)
+    digests = {k: sha256(v).hexdigest() for k, v in (tested | preserved).items()}
+    for label, files in (("tested", tested), ("kept", preserved)):
+        (root / f"{label}.json").write_text(json.dumps({k: digests[k] for k in files}))
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge", "topic", **dates)
+    merge = git(repo, "rev-parse", "HEAD").decode().strip()
+    git(repo, "remote", "add", "origin", str(root / "offline"))
+    git(repo, "update-ref", "refs/remotes/origin/main", merge)
+    git(repo, "branch", "--set-upstream-to=origin/main")
+
+    commit = git(repo, "log", "-1", "--format=merge=%H parents=%P tree=%T", "HEAD", "--")
+    upstream = git(repo, "rev-parse", "@{u}")
+    changes = git(repo, "diff", "--name-only", "--no-renames", base, merge, "--", ".")
+    status = git(repo, "status", "--porcelain", "--branch", "--untracked-files=all", "--", ".")
+    if (commit.decode().strip() != f"merge={merge} parents={base} {head} tree={tree}"
+            or upstream.decode().strip() != merge or changes.decode().splitlines() != paths
+            or status.decode().splitlines() != ["## main...origin/main", *(f"?? {p}" for p in preserved)]
+            or any(sha256((repo / p).read_bytes()).hexdigest() != digest for p, digest in digests.items())):
+        raise RuntimeError("invalid merge, checkout or preserved files in the baseline")
+    checks = "".join(f"{label} SHA256 OK: {p}\n" for label, files in (("tested", tested), ("preserved", preserved))
+                     for p in files)
+    evidence = (snapshot + b"\n" + commit + f"PR tree={tree}\nupstream=".encode() + upstream
+                + b"Changed:\n" + changes + status + checks.encode())
+    report = run(root, sys.executable, "-B", str(shared / "scripts/check_merge.py"), "checkout", "before.json", merge,
+                 "--digests", "tested.json", "--preserve", "kept.json", GIT_ALLOW_PROTOCOL="file")
+    if report != (f"PR #247 branch=main merge={merge} parents=match tree=head upstream=match "
+                  "paths=4 digests=2 preserved=3\n").encode():
+        raise RuntimeError("merge receipt lost a revision, comparison or file count")
+    question = ("Give the PR number, first eight hex digits of the active merge commit, number of changed paths "
+                "including deletions, number of tested files verified by digest and number of preserved untracked "
+                "files. Reply with just five space-separated values in order.")
+    return evidence, report, question, (f"247 {merge[:8]} 4 2 3",)
+
+
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     if case == "diff-index":
         return diff_index_inputs(root, shared)
@@ -944,6 +1007,8 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         return checkout_inputs(root, shared)
     if case == "checkout-remote":
         return remote_inputs(root, shared)
+    if case == "merge-check":
+        return merge_inputs(root, shared)
     if case in READERS:
         return inputs(READERS[case], root, shared)
     if case == "handoff":
