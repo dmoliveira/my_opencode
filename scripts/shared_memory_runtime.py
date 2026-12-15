@@ -1724,38 +1724,56 @@ def summarize_memories(records: list[MemoryRecord]) -> list[str]:
     return lines
 
 
+# SQLite added aggregate FILTER in 3.30. Keep the same single scan on older hosts.
+_DOCTOR_COUNTS_SQL = (
+    """
+    SELECT COUNT(*) FILTER (WHERE archived = 0),
+           COUNT(*),
+           COUNT(*) FILTER (WHERE pinned = 1 AND archived = 0)
+    FROM memories
+    """
+    if sqlite3.sqlite_version_info >= (3, 30, 0)
+    else """
+    SELECT COUNT(CASE WHEN archived = 0 THEN 1 END),
+           COUNT(*),
+           COUNT(CASE WHEN pinned = 1 AND archived = 0 THEN 1 END)
+    FROM memories
+    """
+)
+
+
 def doctor_report(
     conn: sqlite3.Connection, db_path: Path | None = None
 ) -> dict[str, Any]:
     path = str((db_path or DEFAULT_DB_PATH).expanduser())
     warnings: list[str] = []
-    row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
-    schema_version = int(row["value"] or 0) if row else 0
-    memory_count = int(
-        conn.execute(
-            "SELECT COUNT(*) AS count FROM memories WHERE archived = 0"
-        ).fetchone()["count"]
-    )
-    total_memory_count = int(
-        conn.execute("SELECT COUNT(*) AS count FROM memories").fetchone()["count"]
-    )
+    # Keep the metadata, memory rows and optional FTS table on the same WAL
+    # snapshot. The read-only dashboard already owns a transaction.
+    own_snapshot = not conn.in_transaction
+    if own_snapshot:
+        conn.execute("BEGIN")
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+        schema_version = int(row["value"] or 0) if row else 0
+        memory_count, total_memory_count, pinned_count = conn.execute(
+            _DOCTOR_COUNTS_SQL
+        ).fetchone()
+        fts_count = None
+        if fts_enabled(conn):
+            fts_count = conn.execute("SELECT COUNT(*) FROM memory_fts").fetchone()[0]
+    finally:
+        if own_snapshot and conn.in_transaction:
+            conn.execute("ROLLBACK")
+
     archive_count = total_memory_count - memory_count
-    pinned_count = int(
-        conn.execute(
-            "SELECT COUNT(*) AS count FROM memories WHERE pinned = 1 AND archived = 0"
-        ).fetchone()["count"]
-    )
-    fts_count: int | None = None
-    fts_status = "unavailable"
-    if not fts_enabled(conn):
+    if fts_count is None:
+        fts_status = "unavailable"
         warnings.append("fts5_unavailable_falling_back_to_like_search")
+    elif fts_count != total_memory_count:
+        fts_status = "stale"
+        warnings.append("fts_record_count_mismatch")
     else:
-        fts_count = int(conn.execute("SELECT COUNT(*) AS count FROM memory_fts").fetchone()["count"])
-        if fts_count != total_memory_count:
-            fts_status = "stale"
-            warnings.append("fts_record_count_mismatch")
-        else:
-            fts_status = "ready"
+        fts_status = "ready"
     if schema_version != SCHEMA_VERSION:
         warnings.append("schema_version_mismatch")
     return {

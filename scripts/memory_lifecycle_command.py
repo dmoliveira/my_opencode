@@ -9,6 +9,7 @@ import sqlite3
 import sys
 import tempfile
 import uuid
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -45,17 +46,24 @@ def runtime_path() -> Path:
     return DEFAULT_DB_PATH
 
 
+# Unlike Doctor's total, lifecycle counts include only the two recognized states.
+_LIFECYCLE_COUNTS_SQL = (
+    """
+    SELECT COUNT(*) FILTER (WHERE archived = 0),
+           COUNT(*) FILTER (WHERE archived = 1)
+    FROM memories
+    """
+    if sqlite3.sqlite_version_info >= (3, 30, 0)
+    else """
+    SELECT COUNT(CASE WHEN archived = 0 THEN 1 END),
+           COUNT(CASE WHEN archived = 1 THEN 1 END)
+    FROM memories
+    """
+)
+
+
 def _query_counts(conn: sqlite3.Connection) -> tuple[int, int]:
-    active = int(
-        conn.execute(
-            "SELECT COUNT(*) AS count FROM memories WHERE archived = 0"
-        ).fetchone()["count"]
-    )
-    archived = int(
-        conn.execute(
-            "SELECT COUNT(*) AS count FROM memories WHERE archived = 1"
-        ).fetchone()["count"]
-    )
+    active, archived = conn.execute(_LIFECYCLE_COUNTS_SQL).fetchone()
     return active, archived
 
 
@@ -606,8 +614,8 @@ def emit(payload: dict[str, Any], as_json: bool) -> int:
 
 def cmd_stats(argv: list[str]) -> int:
     as_json = "--json" in argv
-    conn = connect()
-    entry_count, archive_count = _query_counts(conn)
+    with closing(connect()) as conn:
+        entry_count, archive_count = _query_counts(conn)
     return emit(
         {
             "result": "PASS",
@@ -658,11 +666,6 @@ def _cleanup_candidates(
     where_sql, parameters = _cleanup_where(
         cutoff=cutoff, scope=scope, namespace=namespace
     )
-    candidate_count = int(
-        conn.execute(
-            f"SELECT COUNT(*) FROM memories WHERE {where_sql}", parameters
-        ).fetchone()[0]
-    )
     limit_sql = "" if all_rows else f" LIMIT {CANDIDATE_SAMPLE_LIMIT}"
     rows = conn.execute(
         f"""
@@ -676,6 +679,14 @@ def _cleanup_candidates(
         """,
         parameters,
     ).fetchall()
+    # Applied plans and short previews already contain every match.
+    candidate_count = len(rows)
+    if not all_rows and candidate_count == CANDIDATE_SAMPLE_LIMIT:
+        candidate_count = int(
+            conn.execute(
+                f"SELECT COUNT(*) FROM memories WHERE {where_sql}", parameters
+            ).fetchone()[0]
+        )
     return candidate_count, [
         {
             "rowid": int(row["rowid"]),
@@ -805,7 +816,8 @@ def cmd_cleanup(argv: list[str]) -> int:
                 phase = "begin"
                 conn.execute("BEGIN IMMEDIATE")
             phase = "plan"
-            entry_count, archive_count = _query_counts(conn)
+            if dry_run:
+                entry_count, archive_count = _query_counts(conn)
             candidate_count, candidates = _cleanup_candidates(
                 conn,
                 cutoff=cutoff_value,
@@ -1319,7 +1331,8 @@ def cmd_doctor(argv: list[str]) -> int:
             },
             as_json,
         )
-    report = doctor_report(conn, runtime_path())
+    with closing(conn):
+        report = doctor_report(conn, runtime_path())
     report["command"] = "doctor"
     report.setdefault(
         "quick_fixes",
