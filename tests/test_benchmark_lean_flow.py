@@ -391,12 +391,29 @@ class FlowBenchmarkTests(unittest.TestCase):
         ):
             flow.inputs("checkout-remote", Path(tmp), Path.cwd())
 
+    def test_capture_rejects_swapped_digest_maps_even_with_matching_counts(self):
+        from hashlib import sha256
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            maps = root / "maps"
+            maps.mkdir()
+            (maps / "tested.json").write_text(json.dumps({"cli": sha256(b"draft").hexdigest()}))
+            (maps / "kept.json").write_text(json.dumps({"note": sha256(b"code").hexdigest()}))
+            with (
+                patch.object(flow, "run", return_value=b"tested.json=1 kept.json=1\n"),
+                self.assertRaisesRegex(RuntimeError, "incorrect tested digests"),
+            ):
+                flow.capture_merge_maps(root, Path.cwd(), {"cli": b"code"}, {"note": b"draft"})
+
     def test_merge_handoff_checks_untracked_contents_not_just_the_file_count(self):
-        original = flow.git
+        original = flow.run
 
         def overwrite(project, *args, **env):
+            if args[0] != "git":
+                return b""
             result = original(project, *args, **env)
-            if args[0] == "merge":
+            if "merge" in args:
                 draft = project / "draft-0.md"
                 self.assertTrue(draft.is_file())
                 draft.write_bytes(b"changed\n")
@@ -404,7 +421,8 @@ class FlowBenchmarkTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch.object(flow, "git", overwrite),
+            patch.object(flow, "run", overwrite),
+            patch.object(flow, "capture_merge_maps"),
             self.assertRaisesRegex(RuntimeError, "preserved files in the baseline"),
         ):
             flow.inputs("merge-check", Path(tmp), Path.cwd())

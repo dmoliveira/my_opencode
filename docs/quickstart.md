@@ -266,16 +266,24 @@ replay with `--from-log "$log" --view pr` and a larger budget. The
 [snapshot](lean-harness.md#pull-request-snapshots) describes the returned
 checks. Refresh live facts before acting on them.
 
+For [file verification](lean-harness.md#capturing-file-digests), run this
+from the tested Git root before activation. Set `proof` to a new directory
+outside both checkouts. `../main` is the destination checkout.
+
+```sh
+python3 "${shared_scripts}/capture_digests.py" --preserve ../main "$proof" -- cli.py tests/test_cli.py
+```
+
 After a two-parent merge and local update, reuse the full JSON log from
 the open PR above and the host's merge ID for an [offline check](lean-harness.md#checking-an-activated-merge):
 
 ```sh
-python3 "${shared_scripts}/check_merge.py" . "$log" "$merge"
+python3 "${shared_scripts}/check_merge.py" ../main "$log" "$merge" --digests "$proof/tested.json" --preserve "$proof/kept.json"
 ```
 
 This checks the branch, local upstream, ordered parents, tree, changed
-paths and clean status. Add `--digests tested.json` for tested file bytes
-or `--preserve kept.json` to verify pre-existing untracked files.
+paths and file contents. Omit `--preserve` for a clean destination with
+no untracked files, and `--digests` if you didn't capture tested bytes.
 
 For a [local handoff across repositories](lean-harness.md#local-checkout-handoffs),
 give the shared helper up to eight Git roots:

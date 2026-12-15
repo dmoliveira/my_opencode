@@ -86,8 +86,10 @@ def run(root: Path, *cmd: str, **overrides: str) -> bytes:
 
 
 def git(root: Path, *args: str, **overrides: str) -> bytes:
+    # Disposable fixtures don't need a maintenance subprocess after each commit.
     return run(root, "git", "--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
-               "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args, **overrides)
+               "-c", "maintenance.auto=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+               *args, **overrides)
 
 
 def probe_outputs(project: Path, commands: tuple[str, ...] | list[str]) -> list[bytes]:
@@ -929,60 +931,72 @@ def remote_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[st
     return local + b"Cached:\n" + refs + b"Advertised:\n" + tips, report, question, (f"3 {live['main'][:8]} 2 1",)
 
 
-def merge_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
-    """Compare PR, Git and digest evidence with the receipt for the same activated merge."""
+def capture_merge_maps(root: Path, shared: Path, tested: dict[str, bytes], preserved: dict[str, bytes]) -> None:
+    """Check both captured maps against known fixture bytes before activation."""
     from hashlib import sha256
 
+    receipt = run(root, sys.executable, "-B", str(shared / "scripts/capture_digests.py"),
+                  "--root", "topic", "--preserve", "checkout", "maps", "--", *tested, GIT_ALLOW_PROTOCOL="file")
+    if receipt != f"tested.json={len(tested)} kept.json={len(preserved)}\n".encode():
+        raise RuntimeError("unexpected digest capture counts")
+    for label, files in (("tested", tested), ("kept", preserved)):
+        expected = {k: sha256(v).hexdigest() for k, v in files.items()}
+        if json.loads((root / "maps" / f"{label}.json").read_bytes()) != expected:
+            raise RuntimeError(f"incorrect {label} digests before the merge")
+
+
+def merge_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Compare PR, Git and digest evidence with the receipt for the same activated merge."""
     repo = root / "checkout"
+    topic = root / "topic"
     repo.mkdir()
     dates = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
     git(repo, "init", "-q", "-b", "main", "--template=")
     (repo / "old.md").write_text("Retired\n")
     git(repo, "add", "--", "old.md")
     git(repo, "commit", "-qm", "base", **dates)
-    base = git(repo, "rev-parse", "HEAD").decode().strip()
-    git(repo, "switch", "-qc", "topic")
-    git(repo, "rm", "-q", "--", "old.md")
+    git(repo, "worktree", "add", "-q", "-b", "topic", str(topic), "main")
+    (topic / "old.md").unlink()
     tested = {"cli.py": b"limit = 3\n", "test_cli.py": b"from cli import limit\nassert limit == 3\n"}
     for name, body in tested.items():
-        (repo / name).write_bytes(body)
-    (repo / "guide.md").write_text("Updated\n")
-    git(repo, "add", "--", *tested, "guide.md")
-    git(repo, "commit", "-qm", "topic", **dates)
-    head, tree = git(repo, "rev-parse", "HEAD", "HEAD^{tree}").decode().splitlines()
+        (topic / name).write_bytes(body)
+    (topic / "guide.md").write_text("Updated\n")
     paths = sorted([*tested, "guide.md", "old.md"])
+    git(topic, "add", "--", *paths)
+    git(topic, "commit", "-qm", "topic", **dates)
+    head, tree, base = git(topic, "rev-parse", "HEAD", "HEAD^{tree}", "refs/heads/main").decode().splitlines()
     pr = {"number": 247, "state": "OPEN", "baseRefName": "main", "baseRefOid": base, "headRefOid": head,
           "changedFiles": len(paths), "files": [{"path": p} for p in paths]}
     snapshot = json.dumps(pr, separators=(",", ":")).encode()
     (root / "before.json").write_bytes(snapshot)
-    git(repo, "switch", "-q", "main")
     preserved = {f"draft-{i}.md": f"Local {i}\n".encode() for i in range(3)}
     for name, body in preserved.items():
         (repo / name).write_bytes(body)
-    digests = {k: sha256(v).hexdigest() for k, v in (tested | preserved).items()}
-    for label, files in (("tested", tested), ("kept", preserved)):
-        (root / f"{label}.json").write_text(json.dumps({k: digests[k] for k in files}))
+    capture_merge_maps(root, shared, tested, preserved)
     git(repo, "merge", "-q", "--no-ff", "-m", "merge", "topic", **dates)
-    merge = git(repo, "rev-parse", "HEAD").decode().strip()
     git(repo, "remote", "add", "origin", str(root / "offline"))
-    git(repo, "update-ref", "refs/remotes/origin/main", merge)
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     git(repo, "branch", "--set-upstream-to=origin/main")
 
-    commit = git(repo, "log", "-1", "--format=merge=%H parents=%P tree=%T", "HEAD", "--")
-    upstream = git(repo, "rev-parse", "@{u}")
-    changes = git(repo, "diff", "--name-only", "--no-renames", base, merge, "--", ".")
-    status = git(repo, "status", "--porcelain", "--branch", "--untracked-files=all", "--", ".")
-    if (commit.decode().strip() != f"merge={merge} parents={base} {head} tree={tree}"
-            or upstream.decode().strip() != merge or changes.decode().splitlines() != paths
-            or status.decode().splitlines() != ["## main...origin/main", *(f"?? {p}" for p in preserved)]
-            or any(sha256((repo / p).read_bytes()).hexdigest() != digest for p, digest in digests.items())):
-        raise RuntimeError("invalid merge, checkout or preserved files in the baseline")
+    merge, upstream = git(repo, "rev-parse", "HEAD", "@{u}").decode().splitlines()
+    # Check the receipt and collect the independent Git evidence on the same idle checkout.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        check = pool.submit(run, root, sys.executable, "-B", str(shared / "scripts/check_merge.py"),
+                            "checkout", "before.json", merge, "--digests", "maps/tested.json",
+                            "--preserve", "maps/kept.json", GIT_ALLOW_PROTOCOL="file")
+        commit = git(repo, "log", "-1", "--format=merge=%H parents=%P tree=%T", "HEAD", "--")
+        changes = git(repo, "diff", "--name-only", "--no-renames", base, merge, "--", ".")
+        status = git(repo, "--no-optional-locks", "status", "--porcelain", "--branch", "--untracked-files=all", "--", ".")
+        if (commit.decode().strip() != f"merge={merge} parents={base} {head} tree={tree}"
+                or upstream != merge or changes.decode().splitlines() != paths
+                or status.decode().splitlines() != ["## main...origin/main", *(f"?? {p}" for p in preserved)]
+                or any((repo / p).read_bytes() != body for p, body in (tested | preserved).items())):
+            raise RuntimeError("invalid merge, checkout or preserved files in the baseline")
+        report = check.result()
     checks = "".join(f"{label} SHA256 OK: {p}\n" for label, files in (("tested", tested), ("preserved", preserved))
                      for p in files)
-    evidence = (snapshot + b"\n" + commit + f"PR tree={tree}\nupstream=".encode() + upstream
+    evidence = (snapshot + b"\n" + commit + f"PR tree={tree}\nupstream={upstream}\n".encode()
                 + b"Changed:\n" + changes + status + checks.encode())
-    report = run(root, sys.executable, "-B", str(shared / "scripts/check_merge.py"), "checkout", "before.json", merge,
-                 "--digests", "tested.json", "--preserve", "kept.json", GIT_ALLOW_PROTOCOL="file")
     if report != (f"PR #247 branch=main merge={merge} parents=match tree=head upstream=match "
                   "paths=4 digests=2 preserved=3\n").encode():
         raise RuntimeError("merge receipt lost a revision, comparison or file count")

@@ -62,6 +62,7 @@ def report_gaps(shared: Path) -> list[str]:
         ("check_lanes.py", ("--lane", "--verify", "--tips")),
         ("checkout_summary.py", ("roots", "--remote")),
         ("check_merge.py", ("root", "pr", "merge", "--digests", "--preserve")),
+        ("capture_digests.py", ("--root", "--preserve", "output", "paths")),
     ):
         declared = declared_options(shared / "scripts" / name)
         missing.extend(f"{name} {option}" for option in options if option not in declared)
