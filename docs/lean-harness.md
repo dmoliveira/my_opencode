@@ -2089,6 +2089,32 @@ sequence. All 22 version checks still ran. The same comparison with a V1
 stub on Python 3.14 also preserved the results. Timing depends on the
 host; these are local measurements, not CI estimates.
 
+### Background worker cancellation
+
+Linux can confirm a live process group from its leader's `/proc` record.
+An absent, unreadable, unrelated or zombie leader still requires the
+group scan. [Cancellation](command-handbook.md#claims-and-workflow-coordination-)
+checks again for a concurrent exit when identity verification fails,
+before either signal.
+
+In a private Linux arm64 container (Python 3.11), ten alternating pairs
+compared `2c8d535f` with the updated manager against the same live worker
+and 64 unrelated processes. Times are medians per 30 checks; record
+counts are per check.
+
+| Check | `/proc` records read | Elapsed |
+| --- | ---: | ---: |
+| Live group | 66 → 1 | 11.696 → 0.219 ms |
+| Reject a different start fingerprint | 133 → 4 | 23.750 → 0.878 ms |
+| Already absent group | 0 → 0 | 0.017 → 0.017 ms |
+
+The additional liveness check has a cost: on macOS (Python 3.12), six
+fingerprint rejections took 15.77 → 16.60 ms median. In a separate race
+test, a real leased worker reaped its child between the cancellation
+request's liveness and identity checks. Across four pairs per OS, the
+baseline left all eight jobs `reconciling`. The updated manager recorded
+all eight as `cancelled`. The worker released its lease once in each run.
+
 ### Workflow startup
 
 `/workflow swarm` uses lane state, including for custom lane graphs.
