@@ -195,6 +195,98 @@ class GatewayDoctorCacheTest(unittest.TestCase):
             self.assertEqual(7, module.main(["doctor", "--fresh", "--json"]))
         doctor.assert_called_once_with(True, fresh=True, deep=False)
 
+    def _doctor_fixture(self):
+        module = self._module()
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        root = Path(tmp)
+        binary = root / "opencode"
+        binary.touch(mode=0o700)
+        self.enterContext(
+            patch.dict(os.environ, HOME=tmp, XDG_CACHE_HOME=str(root / "cache"))
+        )
+        self.enterContext(patch.object(Path, "cwd", return_value=root))
+        self.enterContext(
+            patch.object(module, "load_config", return_value=({}, root / "config"))
+        )
+        self.enterContext(patch.object(module, "process_pressure", return_value={}))
+        self.enterContext(
+            patch.object(module, "runtime_session_health_summary", return_value={})
+        )
+        self.enterContext(
+            patch.object(module, "_gateway_smoke_fingerprint_files", return_value=[])
+        )
+        self.enterContext(patch.object(module.shutil, "which", return_value=str(binary)))
+        version = self.enterContext(
+            patch.object(module, "probe_opencode_version", return_value="1.18.18")
+        )
+        live = self.enterContext(
+            patch.object(
+                module,
+                "_run_local_plugin_runtime_smoke_live",
+                return_value=self._live_pass(),
+            )
+        )
+        emit = self.enterContext(patch.object(module, "emit"))
+
+        def report(*, fresh=False):
+            module.command_doctor(True, fresh=fresh)
+            return emit.call_args.args[0]
+
+        return binary, version, live, report
+
+    def test_doctor_samples_version_once_per_report_including_cache_hits(self) -> None:
+        _, version, live, report = self._doctor_fixture()
+        for index, (fresh, text, major, cached) in enumerate(
+            [
+                (False, "1.18.18", 1, False),
+                (False, "1.18.18", 1, True),
+                (True, "1.18.18", 1, False),
+                (False, "opencode v2.5.1", 2, False),
+            ],
+            start=1,
+        ):
+            version.return_value = text
+            result = report(fresh=fresh)
+            self.assertEqual(index, version.call_count)
+            self.assertEqual(cached, result["local_plugin_runtime_smoke"]["cached"])
+            self.assertEqual(major, result["status"]["opencode_cli_major"])
+        self.assertEqual(3, live.call_count)
+
+    def test_replaced_executable_invalidates_report_sample_and_cached_success(self) -> None:
+        binary, probe, live, report = self._doctor_fixture()
+        binary.write_bytes(b"old")
+        first = report()["local_plugin_runtime_smoke"]
+
+        def replace_after_status():
+            replacement = binary.with_name("replacement")
+            replacement.write_bytes(b"new")
+            stamp = binary.stat().st_mtime_ns
+            os.utime(replacement, ns=(stamp, stamp))
+            replacement.replace(binary)
+            return {}
+
+        with patch.object(
+            self._module(),
+            "runtime_session_health_summary",
+            side_effect=replace_after_status,
+        ):
+            second = report()["local_plugin_runtime_smoke"]
+        self.assertNotEqual(first["cache_fingerprint"], second["cache_fingerprint"])
+        self.assertFalse(second["cached"])
+        self.assertEqual(3, probe.call_count)
+        self.assertEqual(2, live.call_count)
+
+    @unittest.skipUnless(os.name == "posix", "requires a symlinked executable")
+    def test_fingerprint_probes_the_loader_alias_and_retries_unknown_version(self) -> None:
+        alias, probe, _, report = self._doctor_fixture()
+        target = alias.rename(alias.with_name("wrapper"))
+        alias.symlink_to(target)
+        probe.side_effect = ["?", "1.18.18"]
+        result = report()
+        self.assertIsNone(result["status"]["opencode_cli_major"])
+        self.assertTrue(result["local_plugin_runtime_smoke"]["cache_stored"])
+        self.assertEqual([(str(alias),)] * 2, [c.args for c in probe.call_args_list])
+
     def test_deep_cache_policy_never_reads_writes_or_invalidates_direct_cache(self) -> None:
         module = self._module()
         with tempfile.TemporaryDirectory() as tmp, patch.dict(

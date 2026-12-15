@@ -2061,6 +2061,32 @@ gateway commands. In the reverse pair, none of the 734 other subprocess
 calls per arm inherited the fixture path. The samples show less time in
 gateway checks, with inconsistent end-to-end timing.
 
+### Gateway Doctor version checks
+
+Normal and `--fresh` reports share one successful `opencode --version`
+observation between plugin status and the loader cache key. Each report
+starts over. After scanning the plugin files, Doctor checks the selected
+PATH entry, resolved target, device, inode, size and nanosecond change
+and modification times again. A different executable gets a fresh probe.
+Both consumers invoke the selected alias, since a wrapper can change
+behavior based on its name. `--fresh` still runs the loader. `--deep`
+skips the direct cache entirely.
+
+On macOS against `0344a4fe`, 90 paired CLI calls matched across Python
+3.11, 3.12 and 3.14 with both execution orders and fresh private homes.
+The 48 normal and refreshed calls with real version checks took
+68.930 → 53.469 s summed wall time and 52.539 → 37.883 s CPU. The median
+paired change was −33.0% (−35.2% and −31.8% by order), including −36.1%
+on cache hits. OpenCode 1.18.18 used the actual loader; 2.5.1 used a
+fixture loader and preserved the V2 incompatibility refusal. The 24
+fully synthetic normal and refreshed controls improved 16.6%.
+
+Deep checks still ran one version probe. The 18 deep pairs were 10.2%
+slower at the median. A separate 18-pair Python 3.12 run was 4.8% slower
+(CPU +0.9%), with the largest variation in the V2 fixture. Across 48
+additional wrapper checks, Doctor rejected six stale hits after changes
+to the alias-reported version or same-size, same-mtime replacements.
+
 ### Gateway loader scratch
 
 `/gateway doctor` runs its direct loader probe in a disposable private

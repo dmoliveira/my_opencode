@@ -20,7 +20,7 @@ from collections import Counter
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 UTC = getattr(datetime, "UTC", timezone.utc)
 RECOVERY_IDENTITY_UNVERIFIED = "recovery_process_identity_unverified"
@@ -494,11 +494,59 @@ def _gateway_smoke_fingerprint_files() -> list[Path]:
     return sorted(set(relevant_files), key=lambda item: str(item))
 
 
-def _gateway_smoke_fingerprint() -> str:
+class _CLIIdentity(NamedTuple):
+    selected: str
+    resolved: str
+    device: int
+    inode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+
+
+def _cli_identity() -> _CLIIdentity:
+    selected = shutil.which("opencode")
+    if not selected:
+        raise OpenCodeVersionProbeError("OpenCode executable unavailable")
+    selected = os.path.abspath(selected)
+    resolved = Path(selected).resolve(strict=True)
+    info = resolved.stat()
+    return _CLIIdentity(
+        selected,
+        str(resolved),
+        info.st_dev,
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+
+
+class _DoctorVersion:
+    """One report's status observation. Failed and unparseable probes are not reused."""
+
+    def __init__(self) -> None:
+        self.binary: _CLIIdentity | None = None
+        self.version: str | None = None
+
+    def sample_major(self) -> int | None:
+        self.binary = self.version = None
+        try:
+            binary = _cli_identity()
+            version = probe_opencode_version(binary.selected)
+        except (OSError, RuntimeError):
+            return None
+        major = _parse_opencode_major(version)
+        if major is not None:
+            self.binary, self.version = binary, version
+        return major
+
+
+def _gateway_smoke_fingerprint(sample: _DoctorVersion | None = None) -> str:
     digest = hashlib.sha256()
-    relevant_files = _gateway_smoke_fingerprint_files()
-    for path in sorted(set(relevant_files), key=lambda item: str(item)):
-        relative = str(path.resolve(strict=False).relative_to(REPO_ROOT.resolve()))
+    root = REPO_ROOT.resolve()
+    for path in _gateway_smoke_fingerprint_files():
+        relative = str(path.resolve(strict=False).relative_to(root))
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
         if path.is_symlink():
@@ -507,16 +555,17 @@ def _gateway_smoke_fingerprint() -> str:
             digest.update(path.read_bytes())
         digest.update(b"\0")
 
-    opencode_binary = shutil.which("opencode")
-    if not opencode_binary:
-        raise RuntimeError("opencode binary unavailable")
-    resolved_binary = Path(opencode_binary).resolve(strict=True)
-    binary_stat = resolved_binary.stat()
-    version = probe_opencode_version(str(resolved_binary))
+    # Re-resolve after the status checks and file scan. A PATH wrapper can
+    # depend on its invocation name, so probe the same entry the loader uses.
+    binary = _cli_identity()
+    if sample is not None and sample.binary == binary and sample.version is not None:
+        version = sample.version
+    else:
+        version = probe_opencode_version(binary.selected)
+        if _cli_identity() != binary:
+            raise OpenCodeVersionProbeError("OpenCode changed during version probe")
     material = {
-        "binary": str(resolved_binary),
-        "binary_size": binary_stat.st_size,
-        "binary_mtime_ns": binary_stat.st_mtime_ns,
+        "binary": binary._asdict(),
         "version": version,
         "platform": sys.platform,
         "machine": platform.machine(),
@@ -654,7 +703,10 @@ def _invalidate_gateway_smoke_cache(path: Path) -> None:
 
 
 def run_local_plugin_runtime_smoke(
-    *, cache_policy: str = "reuse", mode: str = "direct"
+    *,
+    cache_policy: str = "reuse",
+    mode: str = "direct",
+    sample: _DoctorVersion | None = None,
 ) -> dict[str, Any]:
     if cache_policy not in {"reuse", "refresh", "none"}:
         raise ValueError(f"unsupported gateway smoke cache policy: {cache_policy}")
@@ -675,7 +727,7 @@ def run_local_plugin_runtime_smoke(
     ttl_seconds = gateway_doctor_smoke_cache_ttl_seconds()
     fingerprint: str | None = None
     try:
-        fingerprint = _gateway_smoke_fingerprint()
+        fingerprint = _gateway_smoke_fingerprint(sample)
     except (OSError, RuntimeError, subprocess.SubprocessError):
         fingerprint = None
 
@@ -2626,9 +2678,12 @@ def bun_runtime_available() -> bool:
 def opencode_major_version() -> int | None:
     """Detect the CLI version without assuming an unavailable binary is V1."""
     try:
-        version = probe_opencode_version()
+        return _parse_opencode_major(probe_opencode_version())
     except OpenCodeVersionProbeError:
         return None
+
+
+def _parse_opencode_major(version: str) -> int | None:
     match = re.fullmatch(
         r"(?:opencode\s+)?v?(\d+)\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?",
         version,
@@ -2698,7 +2753,11 @@ def mode_loop_state(
 
 
 def plugin_status(
-    config: dict[str, Any], home: Path, *, probe_when_disabled: bool = True
+    config: dict[str, Any],
+    home: Path,
+    *,
+    probe_when_disabled: bool = True,
+    sample: _DoctorVersion | None = None,
 ) -> dict[str, Any]:
     """Always verify enabled plugins. Only diagnostics need the CLI major when disabled."""
     pdir = plugin_dir(home)
@@ -2706,7 +2765,11 @@ def plugin_status(
     enabled = bool(gateway_entries)
     bun_available = bun_runtime_available()
     hooks = hook_diagnostics(pdir)
-    opencode_major = opencode_major_version() if enabled or probe_when_disabled else None
+    opencode_major = None
+    if enabled or probe_when_disabled:
+        opencode_major = (
+            sample.sample_major() if sample is not None else opencode_major_version()
+        )
     runtime_mode = gateway_runtime_mode(
         enabled=enabled,
         bun_available=bun_available,
@@ -2746,6 +2809,7 @@ def status_payload(
     *,
     cleanup_orphans: bool = False,
     orphan_max_age_hours: int = 12,
+    sample: _DoctorVersion | None = None,
 ) -> dict[str, Any]:
     cleanup: dict[str, Any] | None = None
     state_protocol_errors: list[dict[str, Any]] = []
@@ -2774,7 +2838,7 @@ def status_payload(
     except GatewayStateProtocolError as error:
         state_protocol_errors.append(error.as_dict())
         loop_state = {}
-    plugin = plugin_status(config, home)
+    plugin = plugin_status(config, home, sample=sample)
     try:
         concise_mode = effective_concise_mode(cwd)
     except GatewayStateProtocolError as error:
@@ -2954,7 +3018,12 @@ def command_doctor(
 ) -> int:
     home = Path(os.environ.get("HOME") or str(Path.home())).expanduser()
     config, _ = load_config()
-    status = status_payload(config, home, Path.cwd(), cleanup_orphans=True)
+    # Deep mode has no fingerprint. For normal and fresh reports, take one
+    # isolated version sample, scoped to this call, for both consumers.
+    sample = None if deep else _DoctorVersion()
+    status = status_payload(
+        config, home, Path.cwd(), cleanup_orphans=True, sample=sample
+    )
     session_health = runtime_session_health_summary()
 
     problems: list[str] = []
@@ -3158,6 +3227,7 @@ def command_doctor(
     local_plugin_runtime_smoke = run_local_plugin_runtime_smoke(
         cache_policy="none" if deep else "refresh" if fresh else "reuse",
         mode="contract" if deep else "direct",
+        sample=sample,
     )
     smoke_result = str(local_plugin_runtime_smoke.get("result") or "").upper()
     if smoke_result == "FAIL" or (deep and smoke_result != "PASS"):
