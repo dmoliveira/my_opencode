@@ -6,22 +6,14 @@ import fnmatch
 import json
 import os
 import shlex
-import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from background_task_manager import enqueue_job  # type: ignore
 from governance_policy import check_operation  # type: ignore
 from model_routing_command import resolve_for_entrypoint  # type: ignore
 from runtime_audit import append_event  # type: ignore
-from task_graph_bridge import (  # type: ignore
-    sync_workflow_run_to_task_graph,
-    task_graph_runtime_path,
-    task_graph_status_snapshot,
-)
-from task_graph_runtime import TaskGraphStateError  # type: ignore
 
 DEFAULT_STATE_PATH = Path(
     os.environ.get(
@@ -526,6 +518,11 @@ def validate_background_tokens(
 def start_background_job(
     *, tokens: list[str], cwd_value: str, labels: list[str]
 ) -> dict[str, Any] | None:
+    # Only approved background handoffs need the worker and lease machinery.
+    import subprocess
+
+    from background_task_manager import enqueue_job  # type: ignore
+
     job = enqueue_job(
         command_tokens=tokens,
         cwd_value=cwd_value,
@@ -1602,6 +1599,8 @@ def run_command_step(step: dict[str, Any]) -> tuple[str, str | None, str, int | 
                 None,
             )
 
+    import subprocess
+
     completed = subprocess.run(
         tokens, capture_output=True, text=True, check=False, timeout=120000
     )
@@ -1903,6 +1902,8 @@ def cmd_validate(argv: list[str]) -> int:
 
 
 def cmd_run(argv: list[str]) -> int:
+    import task_graph_bridge as graph  # type: ignore
+
     routing = entrypoint_model_routing()
     as_json = "--json" in argv
     execute_commands = "--execute" in argv
@@ -1973,7 +1974,7 @@ def cmd_run(argv: list[str]) -> int:
         )
 
     if execute_commands:
-        task_graph_runtime_path()
+        graph.task_graph_runtime_path()
 
     run_id = next_run_id(state)
     started_at = now_iso()
@@ -2028,7 +2029,7 @@ def cmd_run(argv: list[str]) -> int:
         partial_state["active"] = partial_active
         save_json_file(DEFAULT_STATE_PATH, partial_state)
         if execute_commands:
-            sync_workflow_run_to_task_graph(
+            graph.sync_workflow_run_to_task_graph(
                 workflow_path=workflow_path,
                 workflow=workflow,
                 ordered_steps=ordered_steps,
@@ -2068,9 +2069,9 @@ def cmd_run(argv: list[str]) -> int:
         state["history"] = history[:50]
         state["active"] = {}
         save_json_file(DEFAULT_STATE_PATH, state)
-    task_graph_path = task_graph_runtime_path()
+    task_graph_path = graph.task_graph_runtime_path()
     if execute_commands:
-        task_graph_path = sync_workflow_run_to_task_graph(
+        task_graph_path = graph.sync_workflow_run_to_task_graph(
             workflow_path=workflow_path,
             workflow=workflow,
             ordered_steps=ordered_steps,
@@ -2087,7 +2088,7 @@ def cmd_run(argv: list[str]) -> int:
                     **run_record,
                     **(
                         {
-                            **task_graph_status_snapshot(),
+                            **graph.task_graph_status_snapshot(),
                             "task_graph_path": str(task_graph_path),
                         }
                         if execute_commands
@@ -2102,6 +2103,8 @@ def cmd_run(argv: list[str]) -> int:
 
 
 def cmd_resume(argv: list[str]) -> int:
+    import task_graph_bridge as graph  # type: ignore
+
     routing = entrypoint_model_routing()
     as_json = "--json" in argv
     execute_commands = "--execute" in argv
@@ -2241,7 +2244,7 @@ def cmd_resume(argv: list[str]) -> int:
             prior_step_statuses[prior_step_id] = prior_status
 
     if execute_commands:
-        task_graph_runtime_path()
+        graph.task_graph_runtime_path()
 
     started_at = now_iso()
     active_resume = {
@@ -2287,7 +2290,7 @@ def cmd_resume(argv: list[str]) -> int:
             merged_step_results = merge_step_results(
                 ordered_steps, previous_step_results, step_results
             )
-            sync_workflow_run_to_task_graph(
+            graph.sync_workflow_run_to_task_graph(
                 workflow_path=workflow_path,
                 workflow=workflow,
                 ordered_steps=ordered_steps,
@@ -2337,7 +2340,7 @@ def cmd_resume(argv: list[str]) -> int:
         state["history"] = history[:50]
         state["active"] = {}
         save_json_file(DEFAULT_STATE_PATH, state)
-    task_graph_path = task_graph_runtime_path()
+    task_graph_path = graph.task_graph_runtime_path()
     if execute_commands:
         previous_step_results = [
             item for item in source_run.get("steps", []) if isinstance(item, dict)
@@ -2345,7 +2348,7 @@ def cmd_resume(argv: list[str]) -> int:
         merged_step_results = merge_step_results(
             ordered_steps, previous_step_results, step_results
         )
-        task_graph_path = sync_workflow_run_to_task_graph(
+        task_graph_path = graph.sync_workflow_run_to_task_graph(
             workflow_path=workflow_path,
             workflow=workflow,
             ordered_steps=ordered_steps,
@@ -2367,7 +2370,7 @@ def cmd_resume(argv: list[str]) -> int:
                     **run_record,
                     **(
                         {
-                            **task_graph_status_snapshot(),
+                            **graph.task_graph_status_snapshot(),
                             "task_graph_path": str(task_graph_path),
                         }
                         if execute_commands
@@ -2382,6 +2385,8 @@ def cmd_resume(argv: list[str]) -> int:
 
 
 def cmd_status(argv: list[str]) -> int:
+    import task_graph_bridge as graph  # type: ignore
+
     routing = entrypoint_model_routing()
     as_json = "--json" in argv
     state = load_json_file(DEFAULT_STATE_PATH)
@@ -2397,7 +2402,7 @@ def cmd_status(argv: list[str]) -> int:
                     "status": "idle",
                     "warnings": ["no active workflow run"],
                     "latest": latest,
-                    **task_graph_status_snapshot(),
+                    **graph.task_graph_status_snapshot(),
                 },
                 routing,
             ),
@@ -2409,7 +2414,7 @@ def cmd_status(argv: list[str]) -> int:
                 "result": "PASS",
                 "command": "status",
                 **active,
-                **task_graph_status_snapshot(),
+                **graph.task_graph_status_snapshot(),
             },
             routing,
         ),
@@ -3703,21 +3708,12 @@ def cmd_doctor(argv: list[str]) -> int:
     )
 
 
-def _main(argv: list[str]) -> int:
+def main(argv: list[str]) -> int:
     if not argv:
         return usage()
-    command = argv[0]
-    rest = argv[1:]
-    if command in {"help", "-h", "--help"}:
-        return usage()
+    command, rest = argv[0], argv[1:]
     if command == "validate":
         return cmd_validate(rest)
-    if command == "run":
-        return cmd_run(rest)
-    if command == "status":
-        return cmd_status(rest)
-    if command == "resume":
-        return cmd_resume(rest)
     if command == "stop":
         return cmd_stop(rest)
     if command == "swarm":
@@ -3728,17 +3724,21 @@ def _main(argv: list[str]) -> int:
         return cmd_template(rest)
     if command == "doctor":
         return cmd_doctor(rest)
-    return usage()
 
+    # Swarm coordination uses its own state, including for custom lane graphs.
+    graph_commands = {"run": cmd_run, "resume": cmd_resume, "status": cmd_status}
+    if command not in graph_commands:
+        return usage()
 
-def main(argv: list[str]) -> int:
+    from task_graph_runtime import TaskGraphStateError  # type: ignore
+
     try:
-        return _main(argv)
+        return graph_commands[command](rest)
     except TaskGraphStateError as exc:
         return emit(
             {
                 "result": "FAIL",
-                "command": argv[0] if argv else "unknown",
+                "command": command,
                 "reason_code": "task_graph_state_invalid",
                 "error": "task graph state is invalid",
                 "detail": str(exc),

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -608,6 +609,9 @@ class TaskGraphProjectionTests(unittest.TestCase):
                 encoding="utf-8",
             )
             state_path = root / "workflow-state.json"
+            graph_path = root / "task-graph.json"
+            invalid_graph = b'{"tasks": "invalid"}'
+            graph_path.write_bytes(invalid_graph)
             execute_steps = Mock()
             output = io.StringIO()
             with (
@@ -617,10 +621,9 @@ class TaskGraphProjectionTests(unittest.TestCase):
                     "check_operation",
                     return_value={"allowed": True},
                 ),
-                patch.object(
-                    workflow_command,
-                    "task_graph_runtime_path",
-                    side_effect=task_graph_runtime.TaskGraphStateError("tampered"),
+                patch.dict(
+                    os.environ,
+                    {task_graph_runtime.RUNTIME_ENV_VAR: str(graph_path)},
                 ),
                 patch.object(workflow_command, "execute_steps", execute_steps),
                 patch.object(
@@ -642,6 +645,7 @@ class TaskGraphProjectionTests(unittest.TestCase):
                 )
             execute_steps.assert_not_called()
             self.assertFalse(state_path.exists())
+            self.assertEqual(invalid_graph, graph_path.read_bytes())
             self.assertEqual(
                 "task_graph_state_invalid",
                 json.loads(output.getvalue())["reason_code"],

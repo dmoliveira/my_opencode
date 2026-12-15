@@ -2056,6 +2056,33 @@ sequence. All 22 version checks still ran. The same comparison with a V1
 stub on Python 3.14 also preserved the results. Timing depends on the
 host; these are local measurements, not CI estimates.
 
+### Workflow startup
+
+`/workflow swarm` uses lane state, including for custom lane graphs.
+Only `run`, `resume` and `status` need the task graph runtime. A background
+handoff loads the job manager after command validation and authorization.
+
+On macOS, each workflow invocation in `scripts/selftest.py` ran twice in
+fresh interpreters against `926189b7` and the new code, alternating order.
+Each pair shared arguments, paths and a fixed foreground clock, with the
+input state restored between runs. These are summed CLI times:
+
+| Python | Commands | Baseline | On demand | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| 3.12 | 192 | 14.791 s | 11.891 s | 189 |
+| 3.14 | 192 | 15.452 s | 11.520 s | 188 |
+
+Per interpreter, manager imports fell from 192 to 2 and task graph imports
+from 192 to 25. All 32 expected failures matched. The 190 foreground
+responses matched byte for byte. Both worker jobs completed, with matching
+reports and state after normalizing job IDs and worker PIDs.
+
+The four worker launches were slower in this replay. In a separate native
+CLI check, only 12 of 24 background handoffs were faster, versus 24 of 24
+ordinary handoffs. Separate full self-tests passed but took 68.9 and
+117.3 s; other child commands alone went from 54.6 to 93.2 s. Use the
+paired measurements for CLI costs, not a prediction of suite wall time.
+
 ## Model routing
 
 To change only the model, use `--candidate-model` instead of `--baseline`.
