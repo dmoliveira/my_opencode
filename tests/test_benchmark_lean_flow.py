@@ -106,6 +106,26 @@ class FlowBenchmarkTests(unittest.TestCase):
         self.assertEqual([r["task_id"] for r in trials["baseline"]],
                          ["lookup:baseline-first", "lookup:candidate-first"])
 
+    def test_ci_brief_rejects_lost_history_even_if_pass_counts_match(self):
+        def replay(root, *args):
+            log = Path(args[args.index("--from-log") + 1])
+            brief = args[args.index("--view") + 1] == "ci-brief"
+            routine = b"" if brief else b"\npass build 1s"
+            if log.name == "pr-41.log":
+                return b"Last seen: 8 checks (8 pass)" + routine
+            self.assertIn("package\tcancel\t6s\thttps://example.test/job/206", log.read_text())
+            history = b"" if brief else b"\npass package 6s (earlier failure/cancel) https://example.test/job/206"
+            return (b"Last seen: 9 checks (1 fail, 1 pending, 7 pass)\n"
+                    b"fail package 5s https://example.test/job/205\n"
+                    b"pending windows 9s https://example.test/job/209" + history + routine)
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(flow, "run", replay),
+            self.assertRaisesRegex(RuntimeError, "lost required evidence"),
+        ):
+            flow.inputs("ci-brief", Path(tmp), Path.cwd())
+
     def test_pr_rejects_a_snapshot_pointing_to_the_passing_job_of_the_same_name(self):
         def replay(root, *args):
             data = (root / "results.log").read_bytes()
