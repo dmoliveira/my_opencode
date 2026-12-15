@@ -355,7 +355,7 @@ class RuntimeArtifactPermissionsTest(unittest.TestCase):
                     )
                 )
 
-                gateway = importlib.reload(importlib.import_module("gateway_command"))
+                gateway = importlib.reload(importlib.import_module("gateway_runtime"))
                 summary = gateway.runtime_session_health_summary(db_path=db_path)
                 self.assertEqual(
                     doctor["runtime_permission_status"],

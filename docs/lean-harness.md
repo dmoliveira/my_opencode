@@ -2061,6 +2061,39 @@ gateway commands. In the reverse pair, none of the 734 other subprocess
 calls per arm inherited the fixture path. The samples show less time in
 gateway checks, with inconsistent end-to-end timing.
 
+### Gateway command startup
+
+Install `scripts/gateway_command.py` and `scripts/gateway_runtime.py` together.
+The launcher keeps the installer and Autopilot imports and the public path
+used by recovery watchers. Python can reuse the compiled runtime between
+commands. Gateway still reads current settings and state. The version probe
+loads its subprocess runner only after selecting an executable. Doctor
+fingerprints both Python sources before reusing a successful loader check.
+
+On macOS against `f7722436`, 600 paired CLI calls used fresh Python 3.11,
+3.12 and 3.14 interpreters, both execution orders, matching paths and reset
+private homes. Normalized output, exits and resulting files matched,
+including 192 expected nonzero exits.
+
+| Project bytecode | Faster pairs | Median paired wall change | Median paired CPU change |
+| --- | ---: | ---: | ---: |
+| Warm | 395/420 | −26.9% | −28.7% |
+| Initially empty | 74/90 | −4.7% | −5.5% |
+| Empty, writes disabled | 73/90 | −4.9% | −5.7% |
+
+Warm local commands such as watchdog and concise status improved 27.9%
+at the median. The 60 warm status, enable, disable, tune and watch pairs
+with fixture processes improved 5.6%. Warm wall time summed to
+124.056 → 107.346 s. With cache writes disabled, summed wall time rose
+13.757 → 13.804 s. Project bytecode grew by 205–239 KiB per interpreter.
+
+Separate Python 3.12 Doctor checks ran the actual OpenCode 1.18.18 and
+2.5.1 loaders. All 36 pairs matched, including 18 V2 refusals. Timing was
+mixed: median paired wall time fell 1.5%, but summed time rose
+31.053 → 34.167 s. The first 12 `--fresh` pairs were 6.1% slower at the
+median. In 40 more refresh pairs, first and repeated calls improved 3.9%
+and 5.9% respectively. Treat refresh latency as inconclusive.
+
 ### Gateway deep diagnostics
 
 `/gateway doctor --deep` samples process pressure once before starting

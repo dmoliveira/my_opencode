@@ -16,7 +16,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import doctor_command  # type: ignore
-import gateway_command  # type: ignore
+import gateway_runtime  # type: ignore
 
 
 class DoctorCommandTest(unittest.TestCase):
@@ -179,12 +179,12 @@ class DoctorCommandTest(unittest.TestCase):
 
         smoke_wrapper_timeout = max(
             120,
-            gateway_command.DEFAULT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS + 30,
+            gateway_runtime.DEFAULT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS + 30,
         )
         contract_wrapper_timeout = max(
             120,
-            gateway_command.CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS + 30,
-            gateway_command.CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS
+            gateway_runtime.CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS + 30,
+            gateway_runtime.CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS
             + 30,
         )
         self.assertGreaterEqual(

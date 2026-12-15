@@ -25,7 +25,7 @@ from selftest_gateway import gateway_pressure_path
 
 class PluginConfigEntriesTest(unittest.TestCase):
     def test_watchdog_requires_opt_in_and_honors_hook_selection(self) -> None:
-        gateway = importlib.import_module("gateway_command")
+        gateway = importlib.import_module("gateway_runtime")
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             global_path = home / "global.json"
@@ -50,7 +50,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
                 self.assertFalse(gateway.watchdog_settings()[0]["enabled"])
 
     def test_gateway_status_failure_uses_nonzero_exit(self) -> None:
-        module = importlib.import_module("gateway_command")
+        module = importlib.import_module("gateway_runtime")
         with (
             patch.object(module, "load_config", return_value=({}, Path("test"))),
             patch.object(module, "status_payload", return_value={"result": "FAIL"}),
@@ -59,7 +59,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
             self.assertEqual(1, module.command_status(True))
 
     def test_gateway_v2_is_not_reported_as_ready(self) -> None:
-        module = importlib.import_module("gateway_command")
+        module = importlib.import_module("gateway_runtime")
         result = module.gateway_runtime_mode(
             enabled=True,
             bun_available=True,
@@ -79,7 +79,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
         self.assertTrue(any("security hooks are not active" in problem for problem in problems))
 
     def test_opencode_version_detection(self) -> None:
-        module = importlib.import_module("gateway_command")
+        module = importlib.import_module("gateway_runtime")
         with patch.object(module, "probe_opencode_version") as probe:
             probe.return_value = "opencode v2.2.5"
             self.assertEqual(2, module.opencode_major_version())
@@ -89,7 +89,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
             self.assertIsNone(module.opencode_major_version())
 
     def test_unknown_opencode_runtime_is_not_reported_as_ready(self) -> None:
-        module = importlib.import_module("gateway_command")
+        module = importlib.import_module("gateway_runtime")
         hooks = {name: True for name in (
             "dist_index_exists", "dist_exposes_tool_execute_before",
             "dist_exposes_command_execute_before", "dist_exposes_command_execute_after",
@@ -200,7 +200,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
             self.assertEqual([external], config["plugin"])
 
     def test_gateway_runtime_mode_uses_direct_entry_without_bun(self) -> None:
-        module = importlib.import_module("gateway_command")
+        module = importlib.import_module("gateway_runtime")
         hooks = {
             "dist_index_exists": True,
             "dist_exposes_tool_execute_before": True,
@@ -836,7 +836,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
             writable_run.assert_not_called()
 
     def test_blocked_gateway_enable_skips_compatibility_mutation(self) -> None:
-        module = importlib.import_module("gateway_command")
+        module = importlib.import_module("gateway_runtime")
         with tempfile.TemporaryDirectory() as tmp:
             config_path = Path(tmp) / "opencode.json"
             config = {"plugin": [["@scope/external", {"mode": "safe"}]]}
@@ -856,7 +856,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
             save.assert_not_called()
 
     def test_enable_samples_pressure_only_after_commit_and_reports_current_runtime(self) -> None:
-        module = importlib.import_module("gateway_command")
+        module = importlib.import_module("gateway_runtime")
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             config_path = home / "opencode.json"

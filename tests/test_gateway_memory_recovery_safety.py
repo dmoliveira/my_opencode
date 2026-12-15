@@ -15,7 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-gateway = importlib.import_module("gateway_command")
+gateway = importlib.import_module("gateway_runtime")
 
 
 class GatewayMemoryRecoverySafetyTest(unittest.TestCase):
@@ -109,7 +109,10 @@ class GatewayMemoryRecoverySafetyTest(unittest.TestCase):
             self.assertEqual(report["cycles"][0]["reason_code"], gateway.RECOVERY_IDENTITY_UNVERIFIED)
             self.assertIn("diagnostic-only", stderr.getvalue())
             command = child.call_args.args[0]
-            self.assertEqual(command[2:], ["recover", "memory", "--json"])
+            self.assertEqual(
+                command,
+                [sys.executable, str(ROOT / "scripts/gateway_command.py"), "recover", "memory", "--json"],
+            )
             self.assertEqual(len(child.call_args_list), 1)
             rows = json.loads(state.read_text(encoding="utf-8"))["runs"]
             self.assertEqual(rows[0], {"synthetic": "preserve"})

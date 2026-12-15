@@ -2739,7 +2739,7 @@ class RuntimeDatabaseConnectionTest(unittest.TestCase):
     def test_gateway_summary_ignores_additive_pagination_metadata(self) -> None:
         if str(SCRIPTS_DIR) not in sys.path:
             sys.path.insert(0, str(SCRIPTS_DIR))
-        gateway = importlib.reload(importlib.import_module("gateway_command"))
+        gateway = importlib.reload(importlib.import_module("gateway_runtime"))
         session = importlib.import_module("session_runtime")
         runtime = {
             "stuck_findings": [

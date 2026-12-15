@@ -17,6 +17,17 @@ import opencode_version_probe
 
 
 class OpenCodeVersionProbeTest(unittest.TestCase):
+    def test_disabled_gateway_can_report_routing_without_the_version_runner(self) -> None:
+        with tempfile.TemporaryDirectory() as home, patch.dict(
+            sys.modules, {"bounded_subprocess": None}
+        ):
+            for name in ("gateway_command", "gateway_runtime", "opencode_version_probe"):
+                sys.modules.pop(name, None)
+            gateway = importlib.import_module("gateway_command")
+            status = gateway.plugin_status({}, Path(home), probe_when_disabled=False)
+            self.assertEqual("gateway_plugin_disabled", status["runtime_reason_code"])
+            self.assertIsNone(status["opencode_cli_major"])
+
     def test_child_environment_is_isolated_and_scrubbed(self) -> None:
         completed = subprocess.CompletedProcess([], 0, b"opencode v2.2.5\n", b"")
         with tempfile.TemporaryDirectory() as raw:
@@ -34,9 +45,7 @@ class OpenCodeVersionProbeTest(unittest.TestCase):
                     },
                     clear=False,
                 ),
-                patch.object(
-                    opencode_version_probe, "run_bounded", return_value=completed
-                ) as run,
+                patch("bounded_subprocess.run_bounded", return_value=completed) as run,
             ):
                 version = opencode_version_probe.probe_opencode_version(
                     "opencode-fixture"
@@ -60,7 +69,7 @@ class OpenCodeVersionProbeTest(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "fixture executable requires POSIX")
     def test_gateway_status_and_fingerprint_do_not_touch_user_home(self) -> None:
-        module = importlib.import_module("gateway_command")
+        module = importlib.import_module("gateway_runtime")
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             home = root / "home"

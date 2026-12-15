@@ -17,7 +17,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 class GatewayMistakeLedgerTest(unittest.TestCase):
     def _module(self):
-        return importlib.reload(importlib.import_module("gateway_command"))
+        return importlib.reload(importlib.import_module("gateway_runtime"))
 
     def _ledger_path(self, root: Path) -> Path:
         directory = root / ".opencode"
