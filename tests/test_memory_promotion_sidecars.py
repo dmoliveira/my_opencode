@@ -121,6 +121,28 @@ class MemoryPromotionSidecarsTest(unittest.TestCase):
             connect_mock.assert_not_called()
             self.assertEqual({"timestamp": "digest"}, json.loads(shared.read_text()))
 
+    def test_repository_namespace_is_lazy_and_fresh_for_each_promotion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            module, env, digest, _, _ = self._module(root)
+            self._write_json(digest, {"timestamp": "example", "cwd": "/original"})
+            self._write_json(root / "workflow.json", {"active": {"run_id": "one"}})
+            self._write_json(root / "claims.json", {"claims": {"two": {"issue_id": "two"}}})
+            self._write_json(root / "doctor.json", {"warnings": ["first", "second"]})
+            with patch.object(
+                module, "infer_namespace", side_effect=["before", "after"]
+            ) as root_lookup:
+                self.assertEqual(0, self._run(module, env, ["--source", "session"])[0])
+                root_lookup.assert_not_called()
+                for name in ("before", "after"):
+                    code, payload = self._run(module, env, ["--source", "all"])
+                    self.assertEqual(0, code)
+                    self.assertEqual(5, payload["count"])
+                    self.assertEqual({name}, {m["namespace"] for m in payload["memories"]})
+                    self.assertEqual("/original", payload["memories"][0]["cwd"])
+                    root_lookup.assert_called_once_with(Path.cwd(), "repo")
+                    root_lookup.reset_mock()
+
     def test_safe_digest_and_index_are_materialized_then_promoted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -161,6 +183,15 @@ class MemoryPromotionSidecarsTest(unittest.TestCase):
             self.assertEqual(0, code)
             self.assertEqual("PASS", payload["result"])
             self.assertEqual(2, payload["count"])
+            self.assertEqual(2, payload["relationships_updated"])
+            digest_record, session_record = payload["memories"]
+            self.assertEqual(
+                [str(digest), "memory-ref:session:safe-session"], digest_record["links"]
+            )
+            self.assertEqual(
+                [str(index), "memory-ref:digest:2026-07-30T00:00:00Z:manual"],
+                session_record["links"],
+            )
             self.assertTrue(database.exists())
 
     def test_unselected_malformed_digest_is_not_parsed(self) -> None:
