@@ -41,6 +41,7 @@ request](#one-request-handoffs) with a separate file read.
 `lane-tips` compares [two reports about the same four writers](#verified-writer-tips).
 `checkout-summary` compares [three local checkout reports](#local-checkout-handoffs)
 with Git's file-by-file status for the same roots.
+`ci-brief` holds the reader fixed and compares [two CI handoffs](#compact-ci-handoffs).
 `--case ci`, `--case actions`, `--case actions-report` and `--case matches`
 replay an entire saved log versus a job summary, [failed step excerpts](#failed-actions-steps)
 or a file index. `--case pr` and `--case pr-file` measure
@@ -989,6 +990,34 @@ reads, leaving a 4.8% uncached saving. Both cases **failed strict latency
 checks**. A generic `checks` view also found both failures in this fixture
 in 118 bytes; use `ci` when the status of each job matters. The old
 1,200-byte search preview missed both requested files.
+
+### Compact CI handoffs
+
+Use `--view ci-brief` for counts and exceptions. It keeps previously failed
+or cancelled jobs that later passed. For all job names and durations, replay
+the same log with `--from-log PATH --view ci`. A snapshot reports observed
+rows; check the command exit code separately.
+
+At 1,200 bytes per watch, 79 saved `gh pr checks` logs (890,577 bytes)
+used 19,433 bytes with `ci` and 3,692 with `ci-brief` (−81.0%, excluding
+replay paths). Of 536 observed jobs, 523 routine passes were counted without
+individual rows. All 13 failed or pending rows remained. At 160 bytes per
+watch the number of complete failed-job links rose from zero to six of six.
+Seven pending rows needed replay at that budget; `...` marks omitted rows.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case ci-brief --both-orders --model 'openai/gpt-6.3-astra#low' > ci-brief.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input ci-brief.json
+```
+
+The benchmark attaches one reviewed record covering two synthetic PRs.
+Both arms use `handoff-reader` with one request and no tools per run. All
+four answers gave both pass counts and the failed, pending and recovered
+job IDs, including two jobs named `package`. Evidence fell from 529 to
+277 bytes. Across both orders, uncached input fell from 1,520 to 1,298
+tokens (−14.6%) and total tokens from 1,546 to 1,324. Neither arm reported
+cache reads. Strict evaluation **flagged latency**: elapsed time rose from
+6.034 to 6.758 s (−0.266 s baseline-first, +0.990 s candidate-first).
 
 ### Pull request snapshots
 

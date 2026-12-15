@@ -32,7 +32,7 @@ TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "focus-owners", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
 READERS = {"reader": "handoff", "reader-pr": "pr-file"}
-GIT_REPORTS = ("lane-tips", "checkout-summary")
+READER_REPORTS = ("lane-tips", "checkout-summary", "ci-brief")
 BATCH_RECORDS = {
     "record-1.txt": (
         (b"task: demo/task_123\nbase: 302d4ec\nowned_paths: src/parse.py\nchanges: Reject blank records.\n"
@@ -59,7 +59,7 @@ LOOKUPS = {"related", "symbols", "resolve", *FOCUS, *TRIAGE, "receipt", *GUIDES}
 SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", *REPORTS, "traceback", "outline", "definition", "sections", "related", "resolve",
          "callers", "together", "cache", "reuse", "turn-cache", *TRIAGE, "shrink", "ci", "matches",
-         "symbols", *FOCUS, "receipt", *FRESH, *INLINE, *READERS, "reader-batch", *GIT_REPORTS, *GUIDES, "skills", "parallel")
+         "symbols", *FOCUS, "receipt", *FRESH, *INLINE, *READERS, "reader-batch", *READER_REPORTS, *GUIDES, "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
                  *REPORTS, *FRESH, *INLINE}
 SOURCE = {
@@ -542,6 +542,39 @@ def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, 
     return old, new, question, (expected,)
 
 
+def ci_brief_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Hand off two completed watch logs, changing only the presentation."""
+    names = ("build", "unit (3.12)", "unit (3.14)", "integration (linux)", "package", "package",
+             "integration (macos)", "docs", "windows")
+    reports = {"ci": [], "ci-brief": []}
+    for pr, jobs in ((41, names[:-1]), (42, names)):
+        log = root / f"pr-{pr}.log"
+        rows = []
+        for default, changes in (("pending", {206: "cancel"}), ("pass", {205: "fail", 209: "pending"})):
+            for index, name in enumerate(jobs, 1):
+                job = (pr - 40) * 100 + index
+                state = changes.get(job, default)
+                rows.append(f"{name}\t{state}\t{index}s\thttps://example.test/job/{job}\t\n")
+        raw = "".join(rows).encode()
+        log.write_bytes(raw)
+        required = (b"8 checks (8 pass)",) if pr == 41 else (
+            b"9 checks (1 fail, 1 pending, 7 pass)", b"fail package 5s https://example.test/job/205",
+            b"pending windows 9s https://example.test/job/209",
+            b"pass package 6s (earlier failure/cancel) https://example.test/job/206",
+        )
+        for view, records in reports.items():
+            data = run(root, sys.executable, "-B", str(shared / "scripts/agent_bash.py"),
+                       "--from-log", str(log), "--view", view, "--max-bytes", "1200")
+            if (log.read_bytes() != raw or not all(marker in data for marker in required)
+                    or (b"pass build " in data) != (view == "ci")):
+                raise RuntimeError("CI handoff lost required evidence or did not suppress routine passes")
+            records.append(f"PR {pr}\n".encode() + data)
+    question = ("Give the number of checks currently passing on PR 41 then PR 42. For PR 42 also give "
+                "the numeric job IDs for the failed check, the pending check, and the passing check with an "
+                "earlier failure or cancellation, in that order. Reply with just five space-separated integers.")
+    return b"\n".join(reports["ci"]), b"\n".join(reports["ci-brief"]), question, ("8 7 205 209 206",)
+
+
 def section_inputs(root: Path, *, jobs: int | None = None) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     """Find two retry policies, ignoring a fenced example that reuses a title."""
     path = root / "operations.md"
@@ -676,6 +709,8 @@ def checkout_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[
 
 
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    if case == "ci-brief":
+        return ci_brief_inputs(root, shared)
     if case == "lane-tips":
         return lane_inputs(root, shared)
     if case == "checkout-summary":
@@ -877,7 +912,7 @@ def reader_pair(case: str, model: str, root: Path, records: dict[str, tuple[byte
 def observe(case: str, model: str, root: Path, evidence: tuple[bytes, bytes, str, tuple[str, ...]],
             order: list[str]) -> dict:
     old, new, question, required = evidence
-    if case in READERS or case in GIT_REPORTS:
+    if case in READERS or case in READER_REPORTS:
         if (case in READERS and old != new) or len(required) != 1:
             raise ValueError("reader comparison requires matched records and one answer")
         return reader_pair(case, model, root, {"evidence.txt": (new, required[0])}, question, order, baseline_record=old)

@@ -154,7 +154,7 @@ to the `scripts` directory of a trusted checkout. Keep the cwd in the working re
 shared_scripts=$(python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve(strict=True).parent / "scripts")')
 python3 "${shared_scripts}/agent_bash.py" --view checks --max-bytes 2400 -- make validate
 python3 "${shared_scripts}/agent_bash.py" --view matches --max-bytes 1200 -- rg --sort path -n --with-filename --no-heading --color never 'changed_files' scripts tests
-python3 "${shared_scripts}/agent_bash.py" --view ci --timeout 900 -- gh pr checks 42 --watch --interval 20
+python3 "${shared_scripts}/agent_bash.py" --view ci-brief --timeout 900 -- gh pr checks 42 --watch --interval 20
 ```
 
 Views preserve the exit code. A successful `checks` view that shows
@@ -201,9 +201,10 @@ python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --match-file 2 --mat
 
 Follow the `--match-start` hint to continue by hit, or omit `--match-file`
 to continue by file. Replay reads only the local log. For a saved GitHub
-watch, `--from-log "$log" --view ci` shows the last status per check name
-and job URL, with failures first. Inspect the original exit code before
-acting on a snapshot.
+watch, `ci-brief` shows counts and exceptions, including jobs that passed
+after failing or being cancelled. `...` marks rows that did not fit.
+Use `--from-log "$log" --view ci` for all observed job names and durations,
+with failures first. Inspect the original exit code before acting on a snapshot.
 
 For a single PR handoff with exact revisions and review state:
 
