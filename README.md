@@ -36,6 +36,8 @@ checkout on `main` for inspection and sync. See the [worktree guide](docs/parall
 - [Codememory](docs/codememory-workflow.md) — `/pickup` shows the current
   binding. Use `/pickup next`, `/pickup task_123` or `/pickup session_123`
   for one other read. `/handoff` uses the chat; `/handoff task_123` adds task context.
+- [Historical review pilot](docs/quickstart.md#historical-review-pilot) — opt in
+  to `/eval` in this checkout to compare bug detection, noise and review cost.
 - [Code navigation](docs/quickstart.md#on-demand-code-navigation) — `make code-context`
   for an outline, `make code-context MODE=symbol QUERY=changed_files` for
   references or `python3 scripts/code_context.py show scripts/selftest.py run_script run_script_layered`

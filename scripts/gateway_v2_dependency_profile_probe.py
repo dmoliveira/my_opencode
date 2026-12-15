@@ -275,6 +275,8 @@ class ProfileHandler(BaseHTTPRequestHandler):
 class PrivateRuntime:
     """Authenticated, PID-checked private server with continuously bounded pipes."""
 
+    wait_timeout = 5
+
     def __init__(self, binary: str, root: Path, deadline: float):
         self.root, self.deadline = root, deadline
         self.binary = binary
@@ -295,10 +297,13 @@ class PrivateRuntime:
         self.verified = False
         self.api_count = 0
 
+    def environment(self) -> dict[str, str]:
+        return child_env(self.root)
+
     def start(self) -> None:
         # The caller already owns this object, including the handle if a later
         # thread fails to start. Never spawn inside a fallible constructor.
-        env = child_env(self.root)
+        env = self.environment()
         env["OPENCODE_PASSWORD"] = self.password
         if self.cancelled.is_set() or time.monotonic() >= self.deadline:
             raise ProbeFailure("case_timeout")
@@ -338,7 +343,8 @@ class PrivateRuntime:
         remaining = self.deadline - time.monotonic()
         if remaining <= 0 or self.cancelled.is_set():
             raise ProbeFailure("case_timeout")
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=min(5, remaining))
+        timeout = self.wait_timeout if path.endswith("/wait") else 5
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=min(timeout, remaining))
         try:
             connection.connect()
             self.api_count += 1

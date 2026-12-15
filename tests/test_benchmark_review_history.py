@@ -1,0 +1,114 @@
+"""Exercise historical review isolation and grading without credentials or models."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import benchmark_review_history as history
+from benchmark_lean_flow import git
+
+
+class HistoricalReviewTests(unittest.TestCase):
+    def test_snapshot_excludes_the_fix_runtime_config_and_untracked_context(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source, target = root / "source", root / "fixture"
+            source.mkdir()
+            git(source, "init", "-q", "-b", "main")
+            (source / "opencode.json").write_text("do not load")
+            (source / "AGENTS.md").write_text("not our rubric")
+            (source / "scripts").mkdir()
+            script = source / "scripts/limits.py"
+            script.write_text("LIMIT = 10\n")
+            git(source, "add", "--", ".")
+            git(source, "commit", "-qm", "base")
+            script.write_text("LIMIT = 11\n")
+            git(source, "commit", "-qam", "change")
+            revision = git(source, "rev-parse", "HEAD").decode().strip()
+            script.write_text("LIMIT = 10\n")
+            git(source, "commit", "-qam", "fix")
+            fix = git(source, "rev-parse", "HEAD").decode().strip()
+            self.assertIn(f"prior={revision[:10]}", history.lead(source, fix, set()))
+            (source / "scripts/answers.py").write_text("labels")
+            history.snapshot(source, target, revision)
+            self.assertEqual((target / "scripts/limits.py").read_text(), "LIMIT = 11\n")
+            self.assertEqual(git(target, "remote"), b"")
+            for path in ("AGENTS.md", "opencode.json", "scripts/answers.py"):
+                self.assertFalse((target / path).exists())
+            with self.assertRaises(subprocess.CalledProcessError):
+                git(target, "cat-file", "-e", fix)
+            self.assertIn(b"-LIMIT = 10", git(target, "diff", "HEAD^1", "HEAD", "--"))
+
+    def test_score_the_child_and_charge_both_sessions_once(self):
+        case = history.CASES[0]
+        step = {"agent": "reviewer", "finish": "tool-calls", "cost": 0,
+                "tokens": {"input": 11, "cache": {"read": 20, "write": 3}, "output": 2, "reasoning": 1}}
+        state = {"input": {"command": history.HELPER}, "status": "completed",
+                 "content": [{"type": "text", "text": case.revision + ": patch"}]}
+        tool = {"type": "tool", "name": "shell", "state": state}
+        read = {"type": "tool", "name": "read", "state": {
+            "status": "completed", "content": [{"type": "text", "text": case.marker}]}}
+        final = dict(step, finish="stop", content=[{"type": "text", "text": "Specific defect"}])
+        parent = [dict(final, agent="handoff-reader", content=[{"type": "text", "text": "No findings"}])]
+        review = [dict(step, content=[tool, read]), final]
+        row, answer = history.observation(case, "demo/mock", 1.25, review, parent)
+        self.assertEqual(answer, "Specific defect")
+        self.assertTrue(row["visible"])
+        self.assertEqual((row["turns"], row["tools"], row["elapsed_seconds"]), (3, ["shell", "read"], 1.25))
+        self.assertEqual((row["prompt_tokens"], row["cached_prompt_tokens"], row["completion_tokens"]), (102, 60, 9))
+        self.assertEqual(row["session_prompts"], [[[34, 20], [34, 20]], [[34, 20]]])
+        self.assertNotIn(case.marker, str(row))
+        denied = {"type": "tool", "name": "shell", "state": {"status": "error"}}
+        review[0]["content"].append(denied)
+        row, _ = history.observation(case, "demo/mock", 1, review, parent)
+        self.assertEqual((row["failed_tools"], row["tools"]), (1, ["shell", "read", "shell"]))
+        state["content"][0]["text"] = "Review unavailable"
+        with self.assertRaisesRegex(RuntimeError, "revision"):
+            history.observation(case, "demo/mock", 1, review, parent)
+
+    def test_blind_grading_requires_complete_matched_trials_and_keeps_answers_private(self):
+        cases = history.CASES[:2]
+        calls = []
+
+        def snapshot(source, project, revision):
+            project.mkdir()
+
+        def trial(case, model, root, candidate):
+            self.assertFalse((root / "prior").exists())
+            (root / "prior").touch()
+            calls.append((case.pr, candidate))
+            row = {"model": model, "turns": 3, "prompt_tokens": 120, "cached_prompt_tokens": 50, "failed_tools": 0}
+            if case.marker:
+                row["visible"] = candidate
+            return row, "PRIVATE"
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(history, "snapshot", snapshot), \
+                patch.object(history, "trial", trial), patch.object(history.shutil, "which", return_value="/mock"), \
+                patch.object(history, "run", return_value=b"v2"):
+            out = Path(tmp) / "run"
+            history.collect(list(cases), "demo/mock", out, compare=True, both_orders=True)
+            self.assertFalse(out.stat().st_mode & 0o077)
+            key, grades = [json.loads((out / f"{name}.json").read_text()) for name in ("key", "reviews")]
+        self.assertEqual(calls[:4], [(832, False), (832, True), (832, True), (832, False)])
+        self.assertNotIn("PRIVATE", str(key))
+        self.assertTrue(all("arm" not in g and "visible" not in g for g in grades.values()))
+        with self.assertRaises(ValueError):
+            history.score(key, grades)
+        for code, grade in grades.items():
+            candidate = key["key"][code]["arm"] == "candidate"
+            grade.update({"caught": candidate} if "caught" in grade else {"noise": 2 if candidate else 0})
+        pairs = history.score(key, grades)
+        self.assertNotIn("PRIVATE", str(pairs))
+        self.assertEqual(history.summarize(pairs["baseline"])["caught"], 0)
+        self.assertEqual(history.summarize(pairs["candidate"])["caught"], 2)
+        self.assertEqual(history.summarize(pairs["candidate"])["noise_per_control"], 2)
+        self.assertEqual(sum(r["passed"] for r in pairs["candidate"]), 2)
+        code, _ = grades.popitem()
+        del key["key"][code]
+        with self.assertRaisesRegex(ValueError, "missing trial"):
+            history.score(key, grades)

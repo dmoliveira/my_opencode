@@ -49,7 +49,9 @@ def replay(tip: str, count: int, pages: int) -> dict:
             files += shown
             lines += changed
             size += length
-            if not text.startswith("[page ") or "; next: page " not in text.splitlines()[0]:
+            # The continuation hint is a user command, not a pagination API.
+            header = re.match(r"^\[page (\d+)/(\d+) per section[;\]]", text)
+            if not header or int(header[1]) >= int(header[2]):
                 break
     if not calls:
         raise ValueError("No commits to replay")

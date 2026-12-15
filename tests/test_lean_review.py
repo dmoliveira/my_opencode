@@ -1,3 +1,4 @@
+import json
 import os
 import runpy
 import subprocess
@@ -262,6 +263,11 @@ class ReviewTest(unittest.TestCase):
         sha = self.git("rev-parse", "HEAD")
         self.assertIn(f"next: /review commit {sha[:9]} page 2", self.view("commit", sha[:9]))
         self.assertIn("+change 40", self.view("commit", sha, "page", "2"))
+        report = json.loads(subprocess.check_output(
+            [sys.executable, "-I", str(Path(__file__).with_name("benchmark_review.py")),
+             "--tip", sha, "--count", "1", "--pages", "4"], cwd=self.repo, timeout=15,
+        ))
+        self.assertEqual((report["previews"], report["files_with_changes"]), (2, 43))
 
     def test_batches_follow_git_path_order_and_survive_an_oversized_first_patch(self):
         (self.repo / "a").write_text("very large\n" * 60000)
