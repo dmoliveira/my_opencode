@@ -2638,7 +2638,7 @@ def mode_loop_state(
     return None, "state_missing"
 
 
-def _plugin_status(config: dict[str, Any], home: Path) -> dict[str, Any]:
+def plugin_status(config: dict[str, Any], home: Path) -> dict[str, Any]:
     """Check the plugin and CLI without sampling unrelated system or session state."""
     pdir = plugin_dir(home)
     enabled = plugin_enabled(config, home)
@@ -2713,7 +2713,7 @@ def status_payload(
     except GatewayStateProtocolError as error:
         state_protocol_errors.append(error.as_dict())
         loop_state = {}
-    plugin = _plugin_status(config, home)
+    plugin = plugin_status(config, home)
     try:
         concise_mode = effective_concise_mode(cwd)
     except GatewayStateProtocolError as error:
@@ -2810,7 +2810,7 @@ def command_enable(as_json: bool, *, force: bool = False) -> int:
     set_plugin_enabled(config, home, True)
     # A full status (including process pressure) is only emitted for the
     # original or committed config. Always probe that final state afresh.
-    staged = _plugin_status(config, home)
+    staged = plugin_status(config, home)
     problems = enable_safety_problems(staged)
     incompatible = staged.get("runtime_reason_code") in {
         GATEWAY_PLUGIN_INCOMPATIBLE_V2,

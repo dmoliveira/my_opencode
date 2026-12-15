@@ -24,12 +24,13 @@ from autopilot_runtime import (  # type: ignore
     save_runtime,
 )
 from config_layering import load_layered_config, resolve_write_path  # type: ignore
-from gateway_command import hook_diagnostics, plugin_dir, status_payload  # type: ignore
+from gateway_command import mode_loop_state, plugin_status  # type: ignore
 from gateway_plugin_bridge import (  # type: ignore
     bridge_start_loop,
     bridge_stop_loop,
     cleanup_orphan_loop,
     gateway_loop_state_path,
+    load_gateway_loop_state,
 )
 from gateway_state_protocol import GatewayStateProtocolError  # type: ignore
 from model_routing_command import resolve_for_entrypoint  # type: ignore
@@ -160,10 +161,10 @@ def print_debug_command(argv: list[str]) -> None:
     print(f"[autopilot debug] command: {rendered}", file=sys.stderr)
 
 
-def gateway_runtime_status(cwd: Path, config: dict[str, Any]) -> dict[str, Any]:
+def gateway_plugin_status(config: dict[str, Any]) -> dict[str, Any]:
+    """Route using current plugin capabilities, without sampling host pressure or event logs."""
     home = Path(os.environ.get("HOME") or str(Path.home())).expanduser()
-    status = status_payload(config, home, cwd, cleanup_orphans=False)
-    return status if isinstance(status, dict) else {}
+    return plugin_status(config, home)
 
 
 def gateway_state_snapshot(cwd: Path, config: dict[str, Any]) -> dict[str, Any]:
@@ -173,7 +174,14 @@ def gateway_state_snapshot(cwd: Path, config: dict[str, Any]) -> dict[str, Any]:
     except GatewayStateProtocolError as error:
         cleanup_path, changed, reason = None, False, error.reason_code
         cleanup_error = error.as_dict()
-    gateway_status = gateway_runtime_status(cwd, config)
+    # Read after cleanup: the loop may just have been deactivated. As in
+    # /gateway status, unreadable state cannot supply an active loop.
+    try:
+        state = load_gateway_loop_state(cwd)
+    except GatewayStateProtocolError:
+        state = {}
+    gateway_status = gateway_plugin_status(config)
+    loop, reason_code = mode_loop_state(gateway_status["runtime_mode"], state)
     return {
         "gateway_runtime_mode": gateway_status.get("runtime_mode"),
         "gateway_runtime_reason_code": gateway_status.get("runtime_reason_code"),
@@ -182,8 +190,8 @@ def gateway_state_snapshot(cwd: Path, config: dict[str, Any]) -> dict[str, Any]:
         "gateway_missing_hook_capabilities": gateway_status.get(
             "missing_hook_capabilities", []
         ),
-        "gateway_loop_state": gateway_status.get("loop_state"),
-        "gateway_loop_state_reason_code": gateway_status.get("loop_state_reason_code"),
+        "gateway_loop_state": loop,
+        "gateway_loop_state_reason_code": reason_code,
         "gateway_orphan_cleanup": {
             "attempted": True,
             "changed": changed,
@@ -383,7 +391,7 @@ def command_start(args: list[str]) -> int:
     run_any = initialized.get("run")
     if isinstance(run_any, dict):
         attach_model_routing(run_any, routing)
-        runtime_status = gateway_runtime_status(Path.cwd(), config)
+        runtime_status = gateway_plugin_status(config)
         runtime_mode = str(
             runtime_status.get("runtime_mode") or "python_command_bridge"
         )
@@ -592,7 +600,7 @@ def command_go(args: list[str]) -> int:
         runtime = run_any if isinstance(run_any, dict) else {}
         started_new_run = True
         if runtime:
-            runtime_status = gateway_runtime_status(Path.cwd(), config)
+            runtime_status = gateway_plugin_status(config)
             runtime_mode = str(
                 runtime_status.get("runtime_mode") or "python_command_bridge"
             )
@@ -795,7 +803,7 @@ def command_pause(args: list[str]) -> int:
         "run /autopilot resume when safe to continue",
     ]
     path = save_runtime(write_path, runtime)
-    runtime_status = gateway_runtime_status(Path.cwd(), config)
+    runtime_status = gateway_plugin_status(config)
     bridge_state_path = None
     if runtime_status.get("runtime_mode") == "python_command_bridge":
         bridge_state_path = bridge_stop_loop(Path.cwd())
@@ -894,7 +902,7 @@ def command_resume(args: list[str]) -> int:
         assistant_text=assistant_text,
         directory=Path.cwd(),
     )
-    runtime_status = gateway_runtime_status(Path.cwd(), config)
+    runtime_status = gateway_plugin_status(config)
     if runtime_status.get("runtime_mode") == "python_command_bridge":
         run_any = resumed.get("run")
         run = run_any if isinstance(run_any, dict) else None
@@ -936,7 +944,7 @@ def command_stop(args: list[str]) -> int:
         "use /autopilot start to begin a new objective run",
     ]
     path = save_runtime(write_path, runtime)
-    runtime_status = gateway_runtime_status(Path.cwd(), config)
+    runtime_status = gateway_plugin_status(config)
     bridge_state_path = None
     if runtime_status.get("runtime_mode") == "python_command_bridge":
         bridge_state_path = bridge_stop_loop(Path.cwd())
@@ -1013,10 +1021,8 @@ def command_doctor(args: list[str]) -> int:
         return usage()
     as_json = "--json" in args
     config, _ = load_layered_config()
-    home = Path(os.environ.get("HOME") or str(Path.home())).expanduser()
-    gateway_root = plugin_dir(home)
-    gateway_hooks = hook_diagnostics(gateway_root)
-    gateway_status = status_payload(config, home, Path.cwd(), cleanup_orphans=False)
+    gateway_status = gateway_plugin_status(config)
+    gateway_hooks = gateway_status["hook_diagnostics"]
     report = {
         "result": "PASS",
         "runtime_exists": (SCRIPT_DIR / "autopilot_runtime.py").exists(),
@@ -1024,7 +1030,7 @@ def command_doctor(args: list[str]) -> int:
         "contract_exists": (
             SCRIPT_DIR.parent / "instructions" / "autopilot_command_contract.md"
         ).exists(),
-        "gateway_plugin_dir": str(gateway_root),
+        "gateway_plugin_dir": gateway_status["plugin_dir"],
         "gateway_hook_diagnostics": gateway_hooks,
         "gateway_runtime_mode": gateway_status.get("runtime_mode"),
         "gateway_runtime_reason_code": gateway_status.get("runtime_reason_code"),
