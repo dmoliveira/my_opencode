@@ -14,77 +14,44 @@ If your shell/runtime currently exposes `PORTKEYAI_API_KEY`, map it once before 
 export PORTKEY_API_KEY="$PORTKEYAI_API_KEY"
 ```
 
-## Required Portkey route selection (virtual key)
+## Routing and current verified model set
+
+The configured catalog routes use the full provider-qualified model IDs from
+Portkey's `/v1/models` endpoint and `PORTKEY_API_KEY`; the configured providers
+do not need `x-portkey-virtual-key` or family-specific virtual-key environment
+variables. `x-portkey-config: pc-...` is also not used because this workspace
+returns zero saved config routes from `/v1/configs`.
+
+To discover the current catalog:
 
 ```bash
-export PORTKEY_OPENAI_VIRTUAL_KEY="<virtual-key-id>"
-export PORTKEY_OPENAI_DIRECT_VIRTUAL_KEY="<virtual-key-id>"
-export PORTKEY_OPENAI_FOUNDRY_VIRTUAL_KEY="<virtual-key-id>"
-export PORTKEY_CLAUDE_VIRTUAL_KEY="<virtual-key-id>"
-export PORTKEY_BEDROCK_VIRTUAL_KEY="<virtual-key-id>"
-export PORTKEY_GEMINI_VIRTUAL_KEY="<virtual-key-id>"
-```
-
-The current workspace returns zero **saved config routes** (`/v1/configs`), so `x-portkey-config: pc-...` ids are not usable here. Use `x-portkey-virtual-key` for routing.
-
-Quick discovery command:
-
-```bash
-curl -fsS "https://api.portkey.ai/v1/virtual-keys" \
+curl -fsS "https://api.portkey.ai/v1/models" \
   -H "x-portkey-api-key: ${PORTKEY_API_KEY}" \
   -H "accept: application/json" \
   -H "user-agent: Mozilla/5.0"
 ```
 
-Pick active virtual key ids by family (OpenAI, Claude/Bedrock, Gemini/Vertex).
+Configured model sets:
 
-## Configured model sets
+- OpenAI / Azure OpenAI: `gpt-5-mini`, `gpt-5.5` (US East 2).
+- OpenAI catalog (Australia East): `gpt-5.6-luna`, `gpt-5.6-sol`,
+  `gpt-5.6-terra`, `gpt-6-astra`, `gpt-6-luna`, `gpt-6-sol`,
+  `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6.2-astra`, `gpt-6.2-sol`.
+- Azure Foundry: `gpt-5-mini`, `gpt-5.4`.
+- Foundry-compatible: DeepSeek V4.1 Flash, DeepSeek V4 Pro, Kimi K2.6.
+- Claude on Bedrock: Opus 5.5, Sonnet 5.5, Haiku 5.5, Opus 4.8/4.7/4.6,
+  Sonnet 4.6/4.5, and Haiku 4.5.
+- Bedrock: GLM 5.3.
+- Gemini on Vertex: Gemini 4 Argon/Neon/Carbon/Hydrogen, 3.8 Flash,
+  3.5 Flash, 3.1 Pro Preview, and 2.5 Pro.
 
-- OpenAI / Azure OpenAI (reliability-curated)
-  - `portkey-openai/@azure-openai-useast2-nonprod/gpt-5-mini`
-  - `portkey-openai/@azure-openai-useast2-nonprod/gpt-5.3-codex`
-- OpenAI Direct (Portkey OpenAI integration; Responses API tested)
-  - `portkey-openai-direct/@ws-xp-ai-experimentation-openai/gpt-6-luna`
-  - `portkey-openai-direct/@ws-xp-ai-experimentation-openai/gpt-6.1-terra`
-  - `portkey-openai-direct/@ws-xp-ai-experimentation-openai/gpt-6.1-sol`
-  - `portkey-openai-direct/@ws-xp-ai-experimentation-openai/gpt-6.2-astra`
-  - `portkey-openai-direct/@ws-xp-ai-experimentation-openai/gpt-6.2-sol`
-- OpenAI Foundry (alternative route, reliability-curated)
-  - `portkey-openai-foundry/@azure-foundry-useast2-nonprod/gpt-5-mini`
-- Foundry OpenAI-compatible
-  - `portkey-foundry-compatible/@azure-foundry-useast2-nonprod/DeepSeek-V4.1-Flash`
-  - `portkey-foundry-compatible/@azure-foundry-useast2-nonprod/DeepSeek-V4-Pro`
-  - `portkey-foundry-compatible/@azure-foundry-useast2-nonprod/Kimi-K2.6`
-- Claude
-  - `portkey-claude/@bedrock-use1-nonprod/global.anthropic.claude-opus-5-5`
-  - `portkey-claude/@bedrock-use1-nonprod/global.anthropic.claude-sonnet-5-5`
-  - `portkey-claude/@bedrock-use1-nonprod/global.anthropic.claude-haiku-5-5`
-  - `portkey-claude/@bedrock-use1-nonprod/global.anthropic.claude-opus-4-8`
-  - `portkey-claude/@bedrock-use1-nonprod/global.anthropic.claude-opus-4-7`
-  - `portkey-claude/@bedrock-use1-nonprod/global.anthropic.claude-opus-4-6-v1`
-  - `portkey-claude/@bedrock-use1-nonprod/global.anthropic.claude-sonnet-4-6`
-  - `portkey-claude/@bedrock-use1-nonprod/global.anthropic.claude-sonnet-4-5-20250929-v1:0`
-  - `portkey-claude/@bedrock-use1-nonprod/global.anthropic.claude-haiku-4-5-20251001-v1:0`
-- Bedrock non-Claude
-  - `portkey-bedrock/@bedrock-use1-nonprod/global.zai.glm-5.3`
-- Gemini
-  - `portkey-gemini/@vertex-ai-global-nonprod/gemini-4-argon`
-  - `portkey-gemini/@vertex-ai-global-nonprod/gemini-3.8-flash`
-  - `portkey-gemini/@vertex-ai-global-nonprod/gemini-3.5-flash`
-  - `portkey-gemini/@vertex-ai-global-nonprod/gemini-3.1-pro-preview`
-  - `portkey-gemini/@vertex-ai-global-nonprod/gemini-3.1-flash-lite-preview`
-  - `portkey-gemini/@vertex-ai-global-nonprod/gemini-2.5-pro`
-  - `portkey-gemini/@vertex-ai-global-nonprod/gemini-2.5-flash`
-  - `portkey-gemini/@vertex-ai-global-nonprod/gemini-2.5-flash-lite`
-
-GPT-6 Luna, GPT-6.1 Terra/Sol, and GPT-6.2 Astra/Sol use the separate
-`PORTKEY_OPENAI_DIRECT_VIRTUAL_KEY`; the Azure OpenAI route returned a different
-model for GPT-6.2 aliases. The active Portkey model catalog exposes Gemini 4
-Argon but not Carbon or Hydrogen; live requests to all active Vertex routes
-rejected Carbon and Hydrogen as `model_not_allowed`. Claude Fable 5.2 is also
-`model_not_allowed` on the active Bedrock route. Kimi K3 is listed by Portkey,
-but timed out on Bedrock US East 1 and returned a gateway error on AP Southeast
-2, so Kimi K2.6 is the verified Kimi route included here.
+On 2026-12-15, all 35 configured model routes returned a successful completion
+using the API key and their exact catalog IDs; the latest route from each
+provider family was also exercised through `opencode run`. GPT-5.3 Codex is
+intentionally not listed in the chat provider: Portkey accepts it on the
+Responses API, but not on the Chat Completions endpoint used by this provider.
+Gemini 3.1 Flash Lite Preview, Gemini 2.5 Flash, and Gemini 2.5 Flash Lite were
+removed because the active integration rejects them with `model_not_allowed`.
 
 ## Response caching and provider prompt caching
 
