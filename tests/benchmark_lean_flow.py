@@ -32,7 +32,7 @@ TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "focus-owners", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
 READERS = {"reader": "handoff", "reader-pr": "pr-file"}
-READER_REPORTS = ("lane-tips", "checkout-summary", "ci-brief")
+READER_REPORTS = ("lane-tips", "checkout-summary", "ci-brief", "diff-index")
 BATCH_RECORDS = {
     "record-1.txt": (
         (b"task: demo/task_123\nbase: 302d4ec\nowned_paths: src/parse.py\nchanges: Reject blank records.\n"
@@ -542,6 +542,51 @@ def log_inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, 
     return old, new, question, (expected,)
 
 
+def diff_index_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Compare all hunk samples with an index and one exact jump in the same saved patch."""
+    git(root, "init", "-q", "-b", "main", "--template=")
+    profiles = root / "profiles"
+    profiles.mkdir()
+    names = ("billing", "dispatch", "export", "index", "queue", "reports", "search", "sync")
+    for i, name in enumerate(names):
+        lines = [f"[worker.{name}]", f"threads = {2 + i}", f"batch = {10 * i + 5}", "enabled = true", "",
+                 "[sources]", *(f"{source} = true" for source in names[:i + 1]), "",
+                 "[retry]", f"seconds = {40 + 2 * i}", f"attempts = {1 + i}"]
+        (profiles / f"{name}.toml").write_text("\n".join(lines) + "\n")
+    git(root, "add", "--", "profiles")
+    for i, name in enumerate(names):
+        path = profiles / f"{name}.toml"
+        lines = path.read_text().splitlines()
+        lines[1:2] = [f"threads = {4 + i}", f"priority = {10 + i}", f"limit = {i + 5}"]
+        lines[-2] = f"seconds = {20 + 3 * i}"
+        path.write_text("\n".join(lines) + "\n")
+    patch = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=1", "--", "profiles")
+    log = root / "patch.log"
+    log.write_bytes(patch)
+    replay = (sys.executable, "-B", str(shared / "scripts/agent_bash.py"), "--from-log", str(log))
+    full = run(root, *replay, "--view", "diff", "--max-bytes", "12000")
+    index = run(root, *replay, "--view", "diff", "--max-bytes", "1200")
+    target = re.search(rb"(?m)^#(\d+) profiles/queue\.toml .*; (\d+):-13,3 \+15,3$", index)
+    if not target or not index.startswith(b"Files: 8, hunks: 16 "):
+        raise RuntimeError("missing queue hunk in diff index; check the shared runner")
+    detail = run(root, *replay, "--diff-file", target[1].decode(), "--diff-start", target[2].decode(),
+                 "--max-bytes", "1200")
+    queue = b"diff --git a/profiles/queue.toml b/profiles/queue.toml\n"
+    sample = full.partition(queue)[2].partition(b"\ndiff --git ")[0]
+    section = patch.partition(queue)[2].partition(b"\ndiff --git ")[0]
+    hunk = detail.partition(b"\n")[2]
+    header = b"@@ -13,3 +15,3 @@"
+    changes = b"-seconds = 48\n+seconds = 32"
+    if (log.read_bytes() != patch or full.count(b"diff --git ") != 8 or full.count(b"\n@@ ") != 16
+            or changes not in sample.partition(header)[2] or changes not in hunk
+            or not hunk.startswith(header) or not section.endswith(hunk)):
+        raise RuntimeError("diff replay lost required evidence")
+    question = ("Give the total file and hunk counts. For the second hunk of profiles/queue.toml, give "
+                "the old and new starting line numbers from the @@ header, then the old and new seconds values. "
+                "Reply with just these six space-separated integers in order.")
+    return full, index + b"\n" + detail, question, ("8 16 13 15 48 32",)
+
+
 def ci_brief_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     """Hand off two completed watch logs, changing only the presentation."""
     names = ("build", "unit (3.12)", "unit (3.14)", "integration (linux)", "package", "package",
@@ -709,6 +754,8 @@ def checkout_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[
 
 
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    if case == "diff-index":
+        return diff_index_inputs(root, shared)
     if case == "ci-brief":
         return ci_brief_inputs(root, shared)
     if case == "lane-tips":

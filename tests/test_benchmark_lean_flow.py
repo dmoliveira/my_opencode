@@ -106,6 +106,29 @@ class FlowBenchmarkTests(unittest.TestCase):
         self.assertEqual([r["task_id"] for r in trials["baseline"]],
                          ["lookup:baseline-first", "lookup:candidate-first"])
 
+    def test_diff_index_rejects_a_stale_jump_even_when_the_setting_values_match(self):
+        original = flow.run
+        jumps = []
+
+        def replay(root, *args):
+            if args[0] == "git":
+                return original(root, *args)
+            if "--diff-file" in args:
+                jumps.append((args[args.index("--diff-file") + 1], args[args.index("--diff-start") + 1]))
+                return b"Diff #5/8, row 12\n@@ -14,3 +16,3 @@\n-seconds = 48\n+seconds = 32"
+            if args[args.index("--max-bytes") + 1] == "12000":
+                return (root / "patch.log").read_bytes()
+            return (b"Files: 8, hunks: 16 (row:-old +new); --diff-file N\n"
+                    b"#5 profiles/queue.toml +4 -2 | 5:-1,3 +1,5; 12:-13,3 +15,3")
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(flow, "run", replay),
+            self.assertRaisesRegex(RuntimeError, "lost required evidence"),
+        ):
+            flow.inputs("diff-index", Path(tmp), Path.cwd())
+        self.assertEqual(jumps, [("5", "12")])
+
     def test_ci_brief_rejects_lost_history_even_if_pass_counts_match(self):
         def replay(root, *args):
             log = Path(args[args.index("--from-log") + 1])

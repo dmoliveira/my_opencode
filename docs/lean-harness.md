@@ -42,6 +42,7 @@ request](#one-request-handoffs) with a separate file read.
 `checkout-summary` compares [three local checkout reports](#local-checkout-handoffs)
 with Git's file-by-file status for the same roots.
 `ci-brief` holds the reader fixed and compares [two CI handoffs](#compact-ci-handoffs).
+`diff-index` compares all change samples with a [file index and one hunk](#indexed-git-diffs).
 `--case ci`, `--case actions`, `--case actions-report` and `--case matches`
 replay an entire saved log versus a job summary, [failed step excerpts](#failed-actions-steps)
 or a file index. `--case pr` and `--case pr-file` measure
@@ -990,6 +991,41 @@ reads, leaving a 4.8% uncached saving. Both cases **failed strict latency
 checks**. A generic `checks` view also found both failures in this fixture
 in 118 bytes; use `ci` when the status of each job matters. The old
 1,200-byte search preview missed both requested files.
+
+### Indexed Git diffs
+
+For a multi-file or multi-hunk Git patch, `--view diff` keeps change
+samples when they fit and switches to an index when they would be clipped.
+Each hunk has a patch row followed by its old and new Git ranges.
+Use [the file number and patch row](quickstart.md#filter-large-command-results)
+to inspect a change in the saved log, even after the checkout moves on.
+
+On the last 20 first-parent merges through `0e266501`, the same 1,200-byte
+budget per patch showed 95 instead of 38 file names and 242 instead of 75
+hunk locations. Preview size fell from 22,205 to 10,502 bytes (−52.7%).
+The three fitting previews were identical. The other 17 listed ranges
+instead of sample lines. All 242 jumps reached the corresponding Git
+header, and paging each file recovered all 5,059 normalized patch lines.
+Median in-process rendering time for the 20 patches rose from 0.86 to
+1.75 ms on Python 3.12.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case diff-index --both-orders --model 'openai/gpt-6.3-astra#low' > diff-index.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input diff-index.json
+```
+
+The benchmark changes two settings groups in each of eight profiles.
+The old clipped preview missed both requested values. For an answerable
+baseline, the reader gets all hunk samples. The candidate combines the
+index with the requested hunk from a second local replay of the same log.
+Preparing the evidence took 35.48 versus 70.95 ms median in eight
+alternating pairs on macOS, outside the model timer.
+
+Both orders returned all six facts exactly with one `handoff-reader`
+request per arm and no tool calls. The attachment shrank from 1,483 to
+629 bytes. Across both orders, uncached input fell from 2,362 to 1,780
+tokens (−24.6%), total tokens from 2,392 to 1,810 and elapsed time from
+4.710 to 4.201 s. Neither arm reported cache reads. Strict evaluation passed.
 
 ### Compact CI handoffs
 
