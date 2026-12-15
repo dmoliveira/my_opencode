@@ -46,6 +46,8 @@ with a local summary and two lists of refs.
 `merge-check` compares [one verified merge receipt](#checking-an-activated-merge)
 with PR, Git and digest evidence for the same checkout.
 `ci-brief` holds the reader fixed and compares [two CI handoffs](#compact-ci-handoffs).
+`doctor-brief` compares [detailed and brief readiness JSON](#doctor-handoff-evidence)
+with the same four checks and reader.
 `diff-index` compares all change samples with a [file index and one hunk](#indexed-git-diffs).
 `diff-hunk` compares [two replays from the same patch row](#reviewing-one-git-hunk).
 `diff-sides` compares a full patch with [two-sided samples](#two-sided-git-samples).
@@ -2109,6 +2111,24 @@ For the same 44 checks, full JSON with `--brief` took 8,117 bytes instead
 of 443,729 in the fixture. The detailed report includes the release draft
 in child stdout, the parsed report and the readiness summary. Brief output
 keeps its base, head and entry count. These are CLI bytes, not model tokens.
+
+For a model comparison, `doctor-brief` runs both JSON modes of the real
+Doctor CLI on four synthetic backends. Both use `--profile ops`. The
+fixture has a failed delivery check, a pending handoff, 24 older release
+entries naming a different recipient, and a hotfix follow-up.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case doctor-brief --both-orders --model 'openai/gpt-6.3-astra#low' > doctor-brief.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input doctor-brief.json
+```
+
+OpenCode 2.5.1, `handoff-reader`, one attachment and one turn per run.
+All four responses matched all six requested values, with no tool calls.
+Detailed → brief: 8,583 → 1,180 bytes and 2,799 → 812 uncached prompt
+tokens per request (−71.0%). Neither arm recorded cache reads. Elapsed
+time was 3.478 → 2.589 s baseline-first and 3.364 → 2.625 s candidate-first.
+The strict comparison passed; pricing was unavailable. This measures
+reading the reports, excluding their generation.
 
 ## Model routing
 

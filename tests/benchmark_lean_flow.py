@@ -33,8 +33,8 @@ TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "focus-owners", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
 READERS = {"reader": "handoff", "reader-pr": "pr-file"}
-READER_REPORTS = ("lane-tips", "checkout-summary", "checkout-remote", "merge-check", "ci-brief", "diff-index",
-                  "diff-hunk", "diff-sides", "shrink-recovery")
+READER_REPORTS = ("lane-tips", "checkout-summary", "checkout-remote", "merge-check", "ci-brief",
+                  "doctor-brief", "diff-index", "diff-hunk", "diff-sides", "shrink-recovery")
 BATCH_RECORDS = {
     "record-1.txt": (
         (b"task: demo/task_123\nbase: 302d4ec\nowned_paths: src/parse.py\nchanges: Reject blank records.\n"
@@ -1008,7 +1008,60 @@ def merge_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str
     return evidence, report, question, (f"247 {merge[:8]} 4 2 3",)
 
 
+def doctor_inputs(root: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Render the same four synthetic child reports through both real Doctor JSON modes."""
+    delivery = {"run_id": "run-708", "issue_id": "issue-304", "status": "handoff-pending", "final_step": "handoff"}
+    entries = [f"Close issue-{n} after handoff to human:lee" for n in range(303, 279, -1)]
+    reports = {
+        "delivery": {"result": "FAIL", "latest_run": delivery, "problems": ["missing scripts/workflow_command.py"]},
+        "ship": {"result": "PASS", "latest_delivery": {**delivery, "handoff_to": "human:alex"},
+                 "release_train_ready": True, "release_context": {
+                     "head": "HEAD", "base_tag": "v1.4.0", "entry_count": len(entries), "entries": entries,
+                 }},
+        "release_train": {"result": "PASS", "plan_hygiene_pass": True, "wave_closure_recommended": False},
+        "hotfix": {"result": "PASS", "latest_followup": {"linkage_complete": False, "followup_reference": "ops-43"},
+                   "warnings": ["latest hotfix closure is missing follow-up linkage evidence"]},
+    }
+    # No live checkout, background store or user configuration is needed by these backends.
+    scripts = root / "scripts"
+    scripts.mkdir()
+    cli = scripts / "doctor_command.py"
+    shutil.copyfile(ROOT / "scripts" / cli.name, cli)
+    for name, report in reports.items():
+        (scripts / f"{name}_command.py").write_text(
+            f"print({json.dumps(report, indent=2)!r})\nraise SystemExit({int(report['result'] == 'FAIL')})\n"
+        )
+    records = []
+    for flags in ([], ["--brief"]):
+        proc = subprocess.run(
+            [sys.executable, "-I", str(cli), "run", "--profile", "ops", "--json", *flags],
+            cwd=root, env={"HOME": str(root), "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=20, check=False,
+        )
+        data = json.loads(proc.stdout)
+        ready = data["ops_readiness"]
+        latest = ready["latest"]
+        ship = latest["ship"]
+        verdicts = [(c["name"], c["normalized_result"]) for c in data["checks"]]
+        if (proc.returncode != 1 or proc.stderr or data["result"] != "FAIL" or data["profile"] != "ops"
+                or data.get("brief", False) != bool(flags) or ready["failing"] != ["delivery"]
+                or verdicts != [(k.replace("_", "-"), v["result"]) for k, v in reports.items()]
+                or data["problems"] != ["delivery: missing scripts/workflow_command.py"]
+                or any(("stdout" in c or "report" in c) == bool(flags) for c in data["checks"])
+                or latest["delivery"] != delivery or ship["latest_delivery"] != reports["ship"]["latest_delivery"]
+                or latest["hotfix"] != reports["hotfix"]["latest_followup"]
+                or ship["release_context"]["entry_count"] != len(entries)
+                or ship["release_context"].get("entries") != (None if flags else entries)):
+            raise RuntimeError("Doctor handoff changed required evidence")
+        records.append(proc.stdout)
+    question = ("Give the failing check name, latest delivery issue ID, delivery status, handoff recipient, "
+                "release entry count and hotfix followup reference, in order. Reply with only six space-separated values.")
+    return records[0], records[1], question, ("delivery issue-304 handoff-pending human:alex 24 ops-43",)
+
+
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    if case == "doctor-brief":
+        return doctor_inputs(root)
     if case == "diff-index":
         return diff_index_inputs(root, shared)
     if case == "diff-hunk":

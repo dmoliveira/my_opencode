@@ -222,6 +222,31 @@ class FlowBenchmarkTests(unittest.TestCase):
         ):
             flow.inputs("ci-brief", Path(tmp), Path.cwd())
 
+    def test_doctor_reader_holds_the_four_verdicts_fixed_and_grades_the_current_handoff(self):
+        visits = []
+
+        def simulate(task, project, home, model, prompt, *, evidence_via, agent):
+            record = (project / "evidence.txt").read_bytes()
+            data = json.loads(record)
+            self.assertEqual((agent, evidence_via, data["profile"]), ("handoff-reader", "file", "ops"))
+            self.assertEqual(data["failed_count"], 1)
+            self.assertEqual(data["ops_readiness"]["failing"], ["delivery"])
+            self.assertEqual(len(data["checks"]), 4)
+            visits.append((project, home, prompt, record))
+            # A historical release entry names a different owner.
+            owner = "human:lee" if len(visits) == 3 else "human:alex"
+            return {"task_id": task, "turns": 1}, f"delivery issue-304 handoff-pending {owner} 24 ops-43", []
+
+        with patch.object(flow, "measure", simulate):
+            result = flow.compare(["doctor-brief"], "fixture", Path.cwd(), both_orders=True)
+        self.assertEqual(len({v[:3] for v in visits}), 1)
+        self.assertEqual(visits[0], visits[3])
+        self.assertEqual(visits[1], visits[2])
+        self.assertIn(b"human:lee", visits[0][-1])
+        self.assertNotIn(b"human:lee", visits[1][-1])
+        self.assertEqual([r["passed"] for r in result["baseline"]], [True, True])
+        self.assertEqual([r["passed"] for r in result["candidate"]], [True, False])
+
     def test_pr_rejects_a_snapshot_pointing_to_the_passing_job_of_the_same_name(self):
         def replay(root, *args):
             data = (root / "results.log").read_bytes()
