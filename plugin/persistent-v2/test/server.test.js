@@ -15,6 +15,7 @@ async function fixture(storage = new Map(), now = start, directory = "/work", pr
   const events = new EventEmitter()
   const hooks = {}
   const notices = []
+  const changes = []
   const permissions = []
   const calls = []
   const automation = { list: async () => [] }
@@ -49,6 +50,7 @@ async function fixture(storage = new Map(), now = start, directory = "/work", pr
     rpc: { register: async (_, handlers) => {
       rpc = handlers
       return { events: { emit: async (name, data) => {
+        if (name === "changed") changes.push(data.sessionID)
         if (name === "notice") notices.push(data)
         if (name === "permissions") permissions.push(data)
       } } }
@@ -73,7 +75,7 @@ async function fixture(storage = new Map(), now = start, directory = "/work", pr
     },
   })
   return {
-    unload, storage, store, timers, notices, calls, info, session, automation, permissions,
+    unload, storage, store, timers, notices, changes, calls, info, session, automation, permissions,
     access: (text = "", sessionID = "a") =>
       commands.get("permissions")({ sessionID, prompt: { text }, delivery: "steer" }),
     async evaluate(action, resource = "*", effect = "ask", sessionID = "a") {
@@ -526,6 +528,26 @@ test("a paused window cannot be revived after undoing the goal", async () => {
   await f.command("resume")
   expect(f.calls.map(([kind]) => kind)).toEqual(["prompt", "interrupt"])
   f.unload()
+})
+
+test("one status change per rest, wake or continuation, even when activity is unchanged", async () => {
+  const f = await fixture()
+  async function transition(action, state, iteration) {
+    await action()
+    expect(f.changes.splice(0)).toEqual(["a"])
+    expect(await f.status()).toMatchObject({ state, iteration })
+  }
+  await transition(() => f.command("4h check"), "active", 1)
+  await transition(() => f.reply("Progress.\n[persistent:continue]"), "active", 2)
+  await transition(() => f.reply("Waiting.\n[persistent:wait 15m]"), "resting", 2)
+  await transition(() => f.command("wake"), "active", 3)
+  await transition(() => f.reply("Waiting.\n[persistent:wait 5m]"), "resting", 3)
+  await transition(() => f.advance(5 * minute), "active", 4)
+  await transition(() => f.command("pause"), "paused", 4)
+  await transition(() => f.command("resume"), "active", 5)
+  await transition(() => f.reply("Finished.\n[persistent:done]"), "active", 6)
+  expect((await f.status()).activity).toBe("Verifying")
+  await f.unload()
 })
 
 test("the status API reports timing and progress without leaking session content", async () => {

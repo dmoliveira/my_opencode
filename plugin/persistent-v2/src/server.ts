@@ -237,11 +237,15 @@ export async function setup(ctx: Plugin.Context, time = clock) {
       run.publishedAt = run.window.lastActivity
       changed(id)
     }
+    return publish
   }
 
-  async function save(id: string, run: Run) {
+  async function save(id: string, run: Run, label?: string) {
+    // Status reads the live run. An activity update already includes the
+    // new iteration or wake time, even while the storage write is pending.
+    const published = label !== undefined && activity(id, run, label)
     await ctx.storage.set(key(id), { ...run.window })
-    if (live(id, run)) changed(id)
+    if (!published && live(id, run)) changed(id)
   }
 
   // Some hosts suspend their relative timers during sleep. Reconcile against
@@ -285,8 +289,7 @@ export async function setup(ctx: Plugin.Context, time = clock) {
     const { mode, preset } = run.window
     const revision = run.revision
     run.window.iteration++
-    activity(id, run, action === "Verify" ? "Verifying" : action === "Check" ? "Checking" : "Working")
-    await save(id, run)
+    await save(id, run, action === "Verify" ? "Verifying" : action === "Check" ? "Checking" : "Working")
     if (!live(id, run) || revision !== run.revision) return
     let instruction = "Continue the existing timed goal from the last verified work. Verify the entire objective before finishing."
     if (action === "Verify") {
@@ -315,7 +318,6 @@ export async function setup(ctx: Plugin.Context, time = clock) {
       }
       alarm.cancel()
       run.rest = undefined
-      changed(id)
       await continueGoal(id, run, run.unverified ? "Verify" : "Check")
     }, run)
   }
@@ -343,8 +345,7 @@ export async function setup(ctx: Plugin.Context, time = clock) {
     const limit = deadline(run.window)
     const until = Math.min(time.now() + minutes * 60_000, limit)
     scheduleWake(id, run, until)
-    activity(id, run, label)
-    await save(id, run)
+    await save(id, run, label)
     if (!live(id, run) || !run.rest) return
     return notice(id, until < limit ? `Resting until ${utc(until)}.` : "No more checks before the deadline.")
   }
@@ -418,7 +419,7 @@ export async function setup(ctx: Plugin.Context, time = clock) {
         }
       } else await continueGoal(id, active)
       if (!live(id, active)) return
-      changed(id)
+      if (task) changed(id) // Resume already published the new iteration.
       notice(id, `${modes[window.mode]} · ${window.preset} · active · ends ${utc(deadline(window))}`)
     })
   }
