@@ -62,6 +62,11 @@ def parse_args() -> argparse.Namespace:
         help="Output format.",
     )
     parser.add_argument(
+        "--ephemeral",
+        action="store_true",
+        help="For direct mode, report only the loader verdict and remove probe files.",
+    )
+    parser.add_argument(
         "--run-timeout-seconds",
         type=int,
         default=DEFAULT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS,
@@ -73,7 +78,10 @@ def parse_args() -> argparse.Namespace:
         default=CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS,
         help="Shared deadline for contract-mode probes.",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.ephemeral and args.mode != "direct":
+        parser.error("--ephemeral requires --mode direct")
+    return args
 
 
 def reserve_port() -> int:
@@ -235,7 +243,11 @@ def isolated_probe_env(
 
 
 def collect_direct_result(
-    work_dir: Path, run_timeout: int, *, loader_only: bool = False
+    work_dir: Path,
+    run_timeout: int,
+    *,
+    loader_only: bool = False,
+    retain_logs: bool = True,
 ) -> dict[str, Any]:
     ensure_private_directory(work_dir)
     home_dir = work_dir / "home"
@@ -286,8 +298,9 @@ def collect_direct_result(
         stdout = coerce_text(error.stdout)
         stderr = coerce_text(error.stderr)
         run_result = subprocess.CompletedProcess(error.cmd, 124, stdout, stderr)
-    run_log.write_text(coerce_text(run_result.stdout), encoding="utf-8")
-    log_path.write_text(coerce_text(run_result.stderr), encoding="utf-8")
+    if retain_logs:
+        run_log.write_text(coerce_text(run_result.stdout), encoding="utf-8")
+        log_path.write_text(coerce_text(run_result.stderr), encoding="utf-8")
     audit_log = (
         audit_path.read_text(encoding="utf-8", errors="replace")
         if audit_path.exists()
@@ -330,9 +343,9 @@ def collect_direct_result(
         "llm_continuation_seen": False,
         "plugin_install_failed": False,
         "plugin_resolve_failed": not bootstrap_seen and "Cannot find module" in coerce_text(run_result.stderr),
-        "server_log": str(log_path),
+        "server_log": str(log_path) if retain_logs else "",
         "audit_log": str(audit_path),
-        "run_log": str(run_log),
+        "run_log": str(run_log) if retain_logs else "",
         "result": "PASS" if passed else "FAIL",
         "reason": (
             "runtime_bootstrap_seen"
@@ -347,6 +360,15 @@ def collect_direct_result(
         ),
     }
 
+
+def collect_ephemeral_direct_result(run_timeout: int) -> dict[str, Any]:
+    # Doctor needs the normal direct probe, not the contract's disabled hooks.
+    with tempfile.TemporaryDirectory(prefix="my-opencode-gateway-direct-") as tmp:
+        result = collect_direct_result(
+            Path(tmp).resolve(), run_timeout, retain_logs=False
+        )
+    # A cleanup error exits the probe before Doctor can cache a successful result.
+    return project_contract_result(result, mode="direct", artifacts_cleaned=True)
 
 
 def collect_tuple_result(work_dir: Path, run_timeout: int) -> dict[str, Any]:
@@ -478,7 +500,10 @@ def collect_contract_results(
                 try:
                     if mode == "direct":
                         return collect_direct_result(
-                            outer_root / mode, timeout, loader_only=True
+                            outer_root / mode,
+                            timeout,
+                            loader_only=True,
+                            retain_logs=False,
                         )
                     return collect_tuple_result(outer_root / mode, timeout)
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
@@ -772,17 +797,24 @@ def main() -> int:
             print_text(results)
         return 1 if any(item.get("result") != "PASS" for item in results) else 0
 
-    RUNTIME_ROOT.mkdir(parents=True, exist_ok=True)
-    work_dir = Path(tempfile.mkdtemp(prefix="smoke-", dir=RUNTIME_ROOT))
     if args.mode == "both":
         modes = ["path", "tarball"]
     elif args.mode == "all":
         modes = ["direct", "tuple", "path", "tarball"]
     else:
         modes = [args.mode]
+    # Preflight a shared workspace only for attached server probes. In "all"
+    # mode this must succeed before the direct probe creates retained logs.
+    work_dir: Path | None = None
+    if "path" in modes or "tarball" in modes:
+        RUNTIME_ROOT.mkdir(parents=True, exist_ok=True)
+        work_dir = Path(tempfile.mkdtemp(prefix="smoke-", dir=RUNTIME_ROOT))
     results: list[dict[str, Any]] = []
     for index, mode in enumerate(modes):
         if mode == "direct":
+            if args.ephemeral:
+                results.append(collect_ephemeral_direct_result(args.run_timeout_seconds))
+                continue
             direct_work_dir = Path(
                 tempfile.mkdtemp(prefix="my-opencode-gateway-direct-")
             ).resolve()
@@ -798,6 +830,7 @@ def main() -> int:
                 collect_tuple_result(tuple_work_dir, args.run_timeout_seconds)
             )
             continue
+        assert work_dir is not None
         results.append(
             collect_result(
                 mode,

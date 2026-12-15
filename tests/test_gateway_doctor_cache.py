@@ -280,6 +280,7 @@ class GatewayDoctorCacheTest(unittest.TestCase):
         self.assertNotIn(canary, json.dumps(result))
         command = run.call_args.args[0]
         self.assertIn("contract", command)
+        self.assertNotIn("--ephemeral", command)
         run_timeout_index = command.index("--run-timeout-seconds") + 1
         aggregate_timeout_index = command.index("--aggregate-timeout-seconds") + 1
         self.assertEqual(
@@ -311,6 +312,7 @@ class GatewayDoctorCacheTest(unittest.TestCase):
 
         self.assertEqual("PASS", result["result"])
         command = run.call_args.args[0]
+        self.assertIn("--ephemeral", command)
         timeout_index = command.index("--run-timeout-seconds") + 1
         self.assertEqual("180", command[timeout_index])
         self.assertEqual(210, run.call_args.kwargs["timeout"])
