@@ -2260,6 +2260,43 @@ rejections. On Python 3.12 the median time to parse `opencode.json` fell
 from 1.647 to 0.063 ms. Adding a trailing comma to the same file exercised
 the JSONC fallback: 1.629 → 1.061 ms.
 
+#### Workflow bytecode reuse
+
+`scripts/workflow_command.py` still accepts the same arguments and returns
+the workflow exit code. It imports `main` from `scripts/workflow_runtime.py`,
+so Python can reuse bytecode instead of compiling the full entry script at
+every launch. Each invocation still starts a new interpreter and reads the
+current routing, claims and workflow state. Install both files together:
+`/delivery doctor` reports a missing backend and `/delivery start` checks
+for it before taking a claim.
+
+On macOS against `9cd53826`, each of the 192 self-test workflow commands
+ran in both versions with the same paths, restored inputs and a fixed
+foreground clock. Half ran the baseline first. With warm bytecode:
+
+| Python | Original, summed | Launcher, summed | Median paired change |
+| --- | ---: | ---: | ---: |
+| 3.11 | 6.208 s | 4.468 s | −29.2% |
+| 3.12 | 7.223 s | 5.131 s | −30.4% |
+| 3.14 | 7.490 s | 5.187 s | −32.0% |
+
+All 576 pairs were faster. Exits, output and workflow, graph and audit
+state matched, including 96 expected refusals. The six background pairs
+normalized job IDs and worker PIDs and checked completed jobs and logs.
+In separate native CLI pairs, foreground handoffs took 3.888 → 2.659 s
+in total (96/96 faster); background acceptances took 3.483 → 2.888 s
+(46/48 faster).
+
+With empty caches, writes disabled and no cache, or a blocked cache
+directory, the median paired change was within 1% of zero in each group
+of 72 native calls. A warm cache saved about 33% with or without `-B`.
+The additional `.pyc` occupied 134–169 KiB, depending on Python version.
+
+In two opposite-order Python 3.12 self-test pairs, workflow children took
+7.822 → 6.668 s and 9.787 → 5.816 s. Whole-suite time was mixed:
+48.844 → 55.874 s and 60.048 → 54.119 s. All four runs passed with
+the same 742 child exits; the timings measure a workflow improvement.
+
 ### Task, plan and session startup
 
 Task and session commands use `config_reader` for lookups. Commands that

@@ -3448,7 +3448,7 @@
   },
   {
     "language": "python",
-    "file": "workflow_command.py",
+    "file": "workflow_runtime.py",
     "function": "cmd_template",
     "kind": "path.mkdir",
     "destination": "DEFAULT_TEMPLATE_DIR",
@@ -3457,7 +3457,7 @@
   },
   {
     "language": "python",
-    "file": "workflow_command.py",
+    "file": "workflow_runtime.py",
     "function": "save_json_file",
     "kind": "path.mkdir",
     "destination": "path.parent",
@@ -3466,7 +3466,7 @@
   },
   {
     "language": "python",
-    "file": "workflow_command.py",
+    "file": "workflow_runtime.py",
     "function": "save_json_file",
     "kind": "path.write_text",
     "destination": "path",

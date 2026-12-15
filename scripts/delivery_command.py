@@ -106,6 +106,13 @@ def run_json(command: list[str]) -> tuple[int, dict[str, Any]]:
     return completed.returncode, payload
 
 
+def missing_workflow_backend() -> str | None:
+    for path in (WORKFLOW_SCRIPT, WORKFLOW_SCRIPT.with_name("workflow_runtime.py")):
+        if not path.is_file():
+            return f"missing scripts/{path.name}"
+    return None
+
+
 def emit(payload: dict[str, Any], as_json: bool) -> int:
     attach_model_routing(payload, entrypoint_model_routing())
     if as_json:
@@ -163,6 +170,20 @@ def cmd_start(argv: list[str]) -> int:
     else:
         return usage()
     claim_cmd.append("--json")
+
+    # A workflow error normally keeps the claim for remediation. Don't take
+    # one in the first place if this installation can't launch workflows.
+    missing = missing_workflow_backend()
+    if missing:
+        return emit(
+            {
+                "result": "FAIL",
+                "command": "start",
+                "error": missing,
+                "reason_code": "workflow_backend_missing",
+            },
+            as_json,
+        )
 
     claim_code, claim_payload = run_json(claim_cmd)
     if claim_code != 0 or claim_payload.get("result") != "PASS":
@@ -419,8 +440,11 @@ def cmd_doctor(argv: list[str]) -> int:
     problems: list[str] = []
     if not CLAIMS_SCRIPT.exists():
         warnings.append("claims command backend missing")
-    if not WORKFLOW_SCRIPT.exists():
+        problems.append("missing scripts/claims_command.py")
+    missing = missing_workflow_backend()
+    if missing:
         warnings.append("workflow command backend missing")
+        problems.append(missing)
     state = load_state(DEFAULT_STATE_PATH)
     raw_runs = state.get("runs")
     runs = (
@@ -455,10 +479,6 @@ def cmd_doctor(argv: list[str]) -> int:
         warnings.append(
             "latest delivery run is waiting on an accept-handoff or close action"
         )
-    if not CLAIMS_SCRIPT.exists():
-        problems.append("missing scripts/claims_command.py")
-    if not WORKFLOW_SCRIPT.exists():
-        problems.append("missing scripts/workflow_command.py")
     return emit(
         {
             "result": "PASS" if not problems else "FAIL",

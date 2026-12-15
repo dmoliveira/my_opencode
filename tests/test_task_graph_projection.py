@@ -20,7 +20,7 @@ import codememory_task_graph_projection as projection
 import start_work_command
 import task_graph_command
 import task_graph_runtime
-import workflow_command
+import workflow_runtime
 
 
 class FakeCodememoryRunner:
@@ -615,9 +615,9 @@ class TaskGraphProjectionTests(unittest.TestCase):
             execute_steps = Mock()
             output = io.StringIO()
             with (
-                patch.object(workflow_command, "DEFAULT_STATE_PATH", state_path),
+                patch.object(workflow_runtime, "DEFAULT_STATE_PATH", state_path),
                 patch.object(
-                    workflow_command,
+                    workflow_runtime,
                     "check_operation",
                     return_value={"allowed": True},
                 ),
@@ -625,15 +625,15 @@ class TaskGraphProjectionTests(unittest.TestCase):
                     os.environ,
                     {task_graph_runtime.RUNTIME_ENV_VAR: str(graph_path)},
                 ),
-                patch.object(workflow_command, "execute_steps", execute_steps),
+                patch.object(workflow_runtime, "execute_steps", execute_steps),
                 patch.object(
-                    workflow_command, "entrypoint_model_routing", return_value={}
+                    workflow_runtime, "entrypoint_model_routing", return_value={}
                 ),
                 contextlib.redirect_stdout(output),
             ):
                 self.assertEqual(
                     1,
-                    workflow_command.main(
+                    workflow_runtime.main(
                         [
                             "run",
                             "--file",
