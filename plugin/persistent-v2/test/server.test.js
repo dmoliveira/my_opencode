@@ -174,6 +174,36 @@ test("Read-only blocks previously advertised tools, including nested and custom 
   await f.unload()
 })
 
+test("only decisions that access mode can change read storage", async () => {
+  const f = await fixture()
+  const inspect = ["read", "glob", "grep", "webfetch", "websearch", "question"]
+  const get = f.store.get
+  let reads = 0
+  f.store.get = async key => { reads++; return get(key) }
+  await f.access("full")
+  expect(await f.tools([])).toEqual([])
+  expect(await f.tools(inspect)).toEqual(inspect)
+  for (const action of [...inspect, "external_directory"]) {
+    expect(await f.evaluate(action, "file", "allow")).toBe("allow")
+  }
+  expect(await f.evaluate("edit", "file", "deny")).toBe("deny")
+  expect(reads).toBe(0)
+
+  // Approval prompts and pre-approved mutations still need the latest mode.
+  expect(await f.evaluate("external_directory")).toBe("allow")
+  expect(await f.evaluate("read", ".env")).toBe("allow")
+  expect(await f.evaluate("shell", "*", "allow")).toBe("allow")
+  await f.access("read-only")
+  expect(await f.evaluate("external_directory")).toBe("ask")
+  expect(await f.evaluate("read", ".env")).toBe("ask")
+  expect(await f.evaluate("shell", "*", "allow")).toBe("deny")
+  expect(await f.tools([...inspect, "edit"])).toEqual(inspect)
+  f.store.get = async () => { throw new Error("unavailable") }
+  expect(await f.evaluate("custom_tool", "*", "allow")).toBe("deny")
+  expect(await f.evaluate("read")).toBe("ask")
+  await f.unload()
+})
+
 test("permission grants follow the session in its repository but do not cross projects or outlive deletion", async () => {
   const f = await fixture(new Map(), start, "/one", "access-repo")
   await f.access("full")
