@@ -80,7 +80,7 @@ class SetupFixture:
         binary.write_text("#!/bin/sh\n" + script + "\n", encoding="utf-8")
         binary.chmod(0o700)
 
-    def run(self, name: str, *, timeout: int = 12) -> subprocess.CompletedProcess[str]:
+    def run(self, name: str, *, timeout: int = 12, clock: Path | None = None) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()
         env.update(
             HOME=str(self.home),
@@ -93,6 +93,8 @@ class SetupFixture:
             OPENCODE_DB=str(self.root / "user-runtime.sqlite"),
             PYTHONDONTWRITEBYTECODE="1",
         )
+        if clock is not None:
+            env["PYTHONPATH"] = str(clock)
         return subprocess.run(
             ["/bin/bash", str(ROOT / "scripts" / name)],
             env=env,
@@ -108,11 +110,11 @@ class SetupV2SafetyTest(unittest.TestCase):
     scripts = ("setup_local_dev_symlinks.sh", "setup_dual_opencode.sh")
 
     def check_refused_probes(
-        self, cases: dict[str, str | None], message: str, *, timeout: int = 12
+        self, cases: dict[str, str | None], message: str, *, timeout: int = 12, near_deadline: bool = False
     ) -> None:
         # Each process has its own home, PATH and config. Overlap their real
         # deadlines, keeping assertions and subtest reporting on this thread.
-        with ExitStack() as fixtures, ThreadPoolExecutor(max_workers=4) as pool:
+        with ExitStack() as fixtures, ThreadPoolExecutor(max_workers=6 if near_deadline else 4) as pool:
             pending = []
             for name in self.scripts:
                 for label, runtime in cases.items():
@@ -120,14 +122,20 @@ class SetupV2SafetyTest(unittest.TestCase):
                     fixture = SetupFixture(root)
                     if runtime is not None:
                         fixture.runtime(runtime)
+                    clock = None
+                    if near_deadline:
+                        clock = Path(fixtures.enter_context(tempfile.TemporaryDirectory()))
+                        (clock / "sitecustomize.py").symlink_to(ROOT / "tests/fixtures/probe_clock.py")
                     before = snapshot(root)
-                    run = pool.submit(fixture.run, name, timeout=timeout)
-                    pending.append((name, label, root, before, run))
-            for name, label, root, before, run in pending:
+                    run = pool.submit(fixture.run, name, timeout=timeout, clock=clock)
+                    pending.append((name, label, root, before, clock, run))
+            for name, label, root, before, clock, run in pending:
                 with self.subTest(script=name, runtime=label):
                     result = run.result()
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertIn(message, result.stderr)
+                    if clock is not None:
+                        self.assertTrue((clock / "expired-and-closed").is_file(), result.stderr)
                     self.assertEqual(snapshot(root), before)
 
     def test_unverified_and_incompatible_runtimes_refuse_without_writes(self) -> None:
@@ -176,9 +184,14 @@ class SetupV2SafetyTest(unittest.TestCase):
 
     def test_hung_probe_and_inherited_stdout_are_bounded_without_writes(self) -> None:
         self.check_refused_probes(
-            {"hung": "exec /bin/sleep 30", "inherited_stdout": "/bin/sleep 30 & wait"},
+            {
+                "hung": "printf '!'; exec /bin/sleep 30",
+                "inherited_stdout": "/bin/sleep 30 & printf '!'; wait",
+                "leader_exited": "/bin/sleep 30 & printf '!2.2.5\\n'",
+            },
             "version probe timed out",
             timeout=9,
+            near_deadline=True,
         )
 
     def test_probe_timeout_also_covers_processes_that_close_stdout(self) -> None:
