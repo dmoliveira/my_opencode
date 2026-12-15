@@ -3,13 +3,15 @@
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 
-from live_smoke import PLUGIN, PrivateRuntime, ProfileProvider, ProfileState, preflight, terminal
-from rolling_decomposition_qualification import NativeScope
+from live_smoke import (
+    PLUGIN, PrivateRuntime, ProfileProvider, ProfileState, child_env, make_worktree, preflight, terminal,
+)
 
 sys.path.insert(0, str(PLUGIN.parents[1] / "tests"))
 from benchmark_lean_prompt import capture
@@ -45,16 +47,21 @@ def response(text):
 
 
 def exercise(root):
-    for name in ("home", "tmp", "bin", "project/.codememory", "project/.opencode/plugins"):
+    for name in ("home", "tmp", "bin", "owner"):
         (root / name).mkdir(parents=True)
     binary = shutil.which("oc")
     if not binary:
         raise RuntimeError("The standalone oc CLI is required.")
-    db = NativeScope(root / "project/.codememory", binary)
-    db.config = db.config.rename(db.root / "config.yaml")
     (root / "bin/oc").symlink_to(binary)
     (root / "bin/python3").symlink_to(sys.executable)
-    (root / "project/.opencode/plugins/idea").symlink_to(PLUGIN / "idea", target_is_directory=True)
+    store = root / "owner/.codememory"
+
+    def owner(*args):
+        return subprocess.run(
+            args, cwd=root / "owner", env=child_env(root), stdin=subprocess.DEVNULL,
+            timeout=5, capture_output=True, check=True,
+        ).stdout
+
     side = []
     state = Main("ideas", root, time.monotonic() + 50)
 
@@ -72,7 +79,8 @@ def exercise(root):
 
     with ProfileProvider(state) as provider, capture("/v1/responses", respond) as port:
         config = {
-            "update": "disable", "snapshots": False, "model": "probe/mock", "plugins": [str(PLUGIN)],
+            "update": "disable", "snapshots": False, "model": "probe/mock",
+            "plugins": [str(PLUGIN), {"package": str(PLUGIN / "idea"), "options": {"autoInit": True}}],
             "permissions": [{"action": "shell", "resource": "*", "effect": "allow"}],
             "providers": {
                 "probe": {
@@ -86,7 +94,8 @@ def exercise(root):
                 },
             },
         }
-        (root / "project/opencode.json").write_text(json.dumps(config))
+        (root / "owner/opencode.json").write_text(json.dumps(config))
+        make_worktree(root, primary="owner", linked="project")
         runtime = PrivateRuntime(shutil.which("opencode"), root, state.deadline)
         worker = threading.Thread(target=provider.serve_forever, args=(0.05,), daemon=True)
         worker.start()
@@ -99,6 +108,9 @@ def exercise(root):
             })["data"]["id"]
             route = f"/api/session/{session}"
             with terminal(runtime, session) as (screen, _, slash):
+                slash("status", name="idea")
+                screen("No Codememory store yet")
+                assert not store.exists() and not side
                 slash("continuous 4h MAIN_ONLY")
                 if not state.model.arrived.wait(6):
                     raise RuntimeError(state.failure or "main fixture did not run")
@@ -114,7 +126,9 @@ def exercise(root):
                 screen("Already tracked")
                 slash("status", name="idea")
                 screen("Project ready: P1 task_1")
-                rows = db.invoke(["queue", "--label", "idea", "--format", "json"])["items"]
+                assert store.is_dir() and not (root / "project/.codememory").exists()
+                assert not owner("git", "--no-pager", "status", "--porcelain", "--", ".codememory")
+                rows = json.loads(owner(binary, "queue", "--label", "idea", "--format", "json"))["items"]
                 assert [(r["priority"], r["ready"]) for r in rows] == [("P1", True), ("P1", False)]
                 assert rows[0]["epic_id"] == rows[1]["epic_id"] and rows[0]["unlock_count"] == 1
                 assert state.requests == 2 and len(side) == 1
@@ -146,4 +160,4 @@ if __name__ == "__main__":
     preflight(parent)
     with tempfile.TemporaryDirectory(prefix="idea-", dir=parent) as path:
         exercise(Path(path))
-    print("PASS: busy TUI, isolated Luna request, deduplication, real oc priority/dependency and checkpoint pickup")
+    print("PASS: linked first use, busy TUI, isolated Luna request, deduplication, real oc priority/dependency and checkpoint pickup")

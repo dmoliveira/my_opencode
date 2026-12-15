@@ -1,38 +1,104 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { lstat, mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
+import { homedir, tmpdir } from "node:os"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { digest, IdeaError, taskID, type Plan, type Row } from "./plan.ts"
 
 const exec = promisify(execFile)
-const unavailable = "Check oc, the project's Codememory SQLite config and database."
+const unavailable = "Could not read the project store. Check `oc config --doctor`."
 const limit = 200
 
-export type Settings = { cwd: string; oc: string; python: string }
+export type Settings = { cwd: string; oc: string; python: string; initRoot?: string }
 
 // Never echo the config, task text, stderr or model response in a notice.
-async function read(settings: Settings, args: string[], signal: AbortSignal) {
+async function run(settings: Settings, args: string[], signal: AbortSignal) {
   try {
     const { stdout } = await exec(settings.oc, [...args, "--format", "json"], {
       cwd: settings.cwd, timeout: 2500, maxBuffer: 512 * 1024, signal,
     })
     return JSON.parse(stdout)
-  } catch { throw new IdeaError(unavailable) }
+  } catch (error) {
+    const failure = error as NodeJS.ErrnoException & { stderr?: string; killed?: boolean }
+    if (failure.code === "ENOENT" || failure.code === "EACCES") {
+      throw new IdeaError("Cannot run oc. Check the plugin's ocPath and project directory.")
+    }
+    if (signal.aborted || failure.killed) throw new IdeaError("Codememory timed out. Check `oc config --doctor`.")
+    if (args[0] === "config" && failure.stderr) {
+      let body
+      try { body = JSON.parse(failure.stderr) } catch {}
+      if (body?.type === "error" && body.ok === false && body.error?.code === "config_not_found") return undefined
+    }
+    throw new IdeaError(unavailable)
+  }
 }
 
-export async function openStore(settings: Settings, signal: AbortSignal) {
-  const config = await read(settings, ["config"], signal)
+// Build a fresh, private SQLite store off to the side. Only publish a complete
+// directory; never run init or migrate against a project's existing files.
+async function initialize(settings: Settings, root: string, signal: AbortSignal) {
+  const temp = await mkdtemp(join(root, ".idea-"))
+  const stage = { ...settings, cwd: temp }
+  const dir = join(temp, ".codememory")
+  const path = join(dir, "config.yaml")
+  try {
+    await mkdir(dir, { mode: 0o700 })
+    await writeFile(join(dir, ".gitignore"), "/.gitignore\n/config.yaml\n/codememory.sqlite3*\n", { flag: "wx" })
+    const init = await run(stage, ["init", "--backend", "sqlite"], signal)
+    if (init?.type !== "init_result" || init.created !== true || init.backend !== "sqlite" ||
+        init.config_path !== path || init.database_path !== ".codememory/codememory.sqlite3") throw new IdeaError(unavailable)
+    const migration = await run(stage, ["--config", path, "db", "migrate"], signal)
+    if (migration?.type !== "db_migrate" || migration.status !== "ok") throw new IdeaError(unavailable)
+    signal.throwIfAborted()
+    await rename(dir, join(root, ".codememory")).catch(error => {
+      // A concurrent first submission can win the rename. Rediscover through oc.
+      if (error.code !== "EEXIST" && error.code !== "ENOTEMPTY") throw error
+    })
+  } finally {
+    await rm(temp, { recursive: true, force: true })
+  }
+}
+
+async function discover(settings: Settings, signal: AbortSignal, create: boolean) {
+  const config = await run(settings, ["config"], signal)
+  if (config !== undefined) return config
+  if (!settings.initRoot) {
+    throw new IdeaError("No Codememory config. Run `oc init --backend sqlite` then `oc db migrate` at the project root.")
+  }
+  const root = await realpath(settings.initRoot)
+  if (root === dirname(root) || root === homedir()) throw new IdeaError("Open a project directory to set up Codememory.")
+  const target = join(root, ".codememory")
+  const exists = await lstat(target).catch(error => {
+    if (error.code !== "ENOENT") throw new IdeaError(unavailable)
+  })
+  if (!exists) {
+    if (!create) throw new IdeaError("No Codememory store yet. Your first /idea <text> sets up SQLite.")
+    try { await initialize(settings, root, signal) }
+    catch { throw new IdeaError("Could not set up SQLite. Check project write access and `oc config --doctor`.") }
+  }
+  const current = await run(settings, ["config"], signal)
+  if (current?.config_path !== join(target, "config.yaml") || current?.database?.path !== join(target, "codememory.sqlite3")) {
+    throw new IdeaError("Check the existing .codememory directory with `oc config --doctor`.")
+  }
+  return current
+}
+
+export async function openStore(settings: Settings, signal: AbortSignal, { create = false } = {}) {
+  const config = await discover(settings, signal, create)
   const path = config?.config_path
   const scope = config?.defaults?.scope_key
   const db = config?.database?.path
+  if (config?.database?.backend === "postgres") throw new IdeaError("This project uses PostgreSQL. /idea requires SQLite.")
   if (config?.type !== "config" || config.database?.backend !== "sqlite" ||
       typeof path !== "string" || !isAbsolute(path) || typeof db !== "string" || !isAbsolute(db) ||
-      typeof scope !== "string" || !/^[\w][\w./-]{0,199}$/.test(scope) ||
-      !(await stat(db).catch(() => undefined))?.isFile()) throw new IdeaError(unavailable)
+      typeof scope !== "string" || !/^[\w][\w./-]{0,199}$/.test(scope)) throw new IdeaError(unavailable)
+  const file = await stat(db).catch(error => {
+    if (error.code === "ENOENT") throw new IdeaError("Configured SQLite file missing. Check `oc config --doctor` before `oc db migrate`.")
+    throw new IdeaError(unavailable)
+  })
+  if (!file.isFile()) throw new IdeaError(unavailable)
   const identity = digest(JSON.stringify([scope, await realpath(db)]))
-  const query = (...args: string[]) => read(settings, ["--config", path, ...args, "--scope", scope], signal)
+  const query = (...args: string[]) => run(settings, ["--config", path, ...args, "--scope", scope], signal)
 
   async function queue(label?: string) {
     const data = await query("queue", "--limit", String(limit), ...(label ? ["--label", label] : []))
