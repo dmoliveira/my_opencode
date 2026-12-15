@@ -5,6 +5,8 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -58,6 +60,114 @@ def _aggregate(hook: str = "continuation", **overrides: object) -> dict[str, obj
     }
     record.update(overrides)
     return record
+
+
+class GatewayEventAuditTest(unittest.TestCase):
+    def test_status_uses_one_audit_generation_and_reloads_on_next_call(self) -> None:
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            audit = root / "events.jsonl"
+            audit.touch()
+            opens = 0
+            original = Path.open
+
+            def rotate_on_open(path, *args, **kwargs):
+                nonlocal opens
+                if path == audit:
+                    opens += 1
+                    if opens == 1:
+                        return StringIO(json.dumps(_aggregate()) + "\n")
+                    return StringIO('{"reason_code":"context_warning_appended"}\n')
+                return original(path, *args, **kwargs)
+
+            with (
+                patch.dict(os.environ, MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH=str(audit)),
+                patch.object(Path, "open", rotate_on_open),
+                patch.object(gateway_command, "opencode_major_version", return_value=2),
+                patch.object(gateway_command, "process_pressure", return_value={}),
+            ):
+                first = gateway_command.status_payload({}, root, root)
+                second = gateway_command.status_payload({}, root, root)
+            self.assertEqual(1, first["hook_dispatch_latency"]["valid_record_count"])
+            self.assertEqual(
+                0, first["guard_event_counters"]["context_warnings_triggered"]
+            )
+            self.assertEqual(0, second["hook_dispatch_latency"]["valid_record_count"])
+            self.assertEqual(
+                1, second["guard_event_counters"]["context_warnings_triggered"]
+            )
+            self.assertEqual(2, opens)
+
+    def test_unicode_separators_keep_the_two_audit_formats_distinct(self) -> None:
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            audit = root / "events.jsonl"
+            audit.write_text(
+                json.dumps(_aggregate())
+                + "\u2028"
+                + json.dumps(_aggregate("bad-id"))
+                + '\n{"reason_code":"context_warning_appended","text":"a\u2028b"}\n',
+                encoding="utf-8",
+            )
+            with patch.dict(
+                os.environ, MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH=str(audit)
+            ):
+                latency, counters = gateway_command.gateway_audit_summaries(root)
+            self.assertEqual(1, latency["valid_record_count"])
+            self.assertEqual(1, latency["invalid_record_count"])
+            self.assertEqual(1, counters["total_events"])
+            self.assertEqual(1, counters["context_warnings_triggered"])
+
+    def test_continuation_report_filters_before_limiting_recent_events(self) -> None:
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            audit = Path(raw_tmp) / "events.jsonl"
+            hook = "todo-continuation-enforcer"
+            records = [
+                {"hook": hook, "reason_code": "first"},
+                {"hook": hook, "reason_code": "second"},
+                {"hook": hook, "reason_code": "old", "ts": "2000-01-01T00:00:00Z"},
+                {"hook": "other", "reason_code": "unrelated"},
+            ]
+            audit.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+            with (
+                patch.dict(os.environ, MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH=str(audit)),
+                patch.object(gateway_command, "emit") as emit,
+            ):
+                gateway_command.command_continuation_report(True, minutes=30, limit=1)
+            report = emit.call_args.args[0]
+            self.assertEqual({"first": 1, "second": 1}, report["reason_counts"])
+            self.assertEqual(
+                ["second"], [e["reason_code"] for e in report["recent_events"]]
+            )
+
+    def test_read_failure_discards_both_partial_audit_results(self) -> None:
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            audit = root / "events.jsonl"
+            audit.touch()
+            original = Path.open
+
+            def fail_mid_read():
+                yield json.dumps(_aggregate()) + "\n"
+                yield '{"reason_code":"context_warning_appended"}\n'
+                raise OSError("interrupted audit")
+
+            def open_audit(path, *args, **kwargs):
+                if path == audit:
+                    return nullcontext(fail_mid_read())
+                return original(path, *args, **kwargs)
+
+            with (
+                patch.dict(os.environ, MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH=str(audit)),
+                patch.object(Path, "open", open_audit),
+            ):
+                latency, counters = gateway_command.gateway_audit_summaries(root)
+                standalone = gateway_command.gateway_hook_dispatch_latency_summary(root)
+            self.assertTrue(counters["read_error"])
+            self.assertEqual(0, counters["total_events"])
+            self.assertEqual(standalone, latency)
+            self.assertEqual(0, latency["valid_record_count"])
+            self.assertEqual([], latency["latest_aggregates"])
 
 
 class GatewayHookDispatchLatencyTest(unittest.TestCase):

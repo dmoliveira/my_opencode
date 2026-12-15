@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -834,24 +835,37 @@ def gateway_event_audit_path(cwd: Path) -> Path:
     return cwd / ".opencode" / "gateway-events.jsonl"
 
 
-def load_gateway_event_audit(path: Path) -> list[dict[str, Any]]:
-    events: list[dict[str, Any]] = []
-    if not path.exists() or not path.is_file():
-        return events
+def _audit_record(line: str) -> dict[str, Any] | None:
+    text = line.strip()
+    if not text:
+        return None
     try:
-        for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                payload = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(payload, dict):
-                events.append(payload)
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _iter_gateway_event_audit(path: Path) -> Iterator[dict[str, Any]]:
+    if not path.is_file():
+        return
+    with path.open("r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            for part in line.splitlines():
+                if (event := _audit_record(part)) is not None:
+                    yield event
+
+
+def load_gateway_event_audit(
+    path: Path, *, hook: str | None = None
+) -> list[dict[str, Any]]:
+    try:
+        events = _iter_gateway_event_audit(path)
+        if hook is None:
+            return list(events)
+        return [event for event in events if event.get("hook") == hook]
     except OSError:
         return []
-    return events
 
 
 def load_gateway_hook_ids(
@@ -1106,23 +1120,57 @@ def _parse_hook_dispatch_latency_aggregate(
     }
 
 
+class _HookDispatchLatency:
+    """Keep only the latest validated aggregate per hook and event class."""
+
+    def __init__(self) -> None:
+        self.hook_ids = load_gateway_hook_ids()
+        self.latest: dict[tuple[str, str], dict[str, Any]] = {}
+        self.reset()
+
+    def reset(self) -> None:
+        self.latest.clear()
+        self.valid = 0
+        self.invalid = 0
+
+    def record_line(self, line: str, payload: dict[str, Any] | None) -> None:
+        # Counters use physical JSONL lines. Latency historically recognizes
+        # splitlines() separators too, even inside a JSON string. A decoded
+        # ASCII object cannot contain such unescaped control characters.
+        if payload is None or not line.isascii():
+            parts = line.splitlines()
+            if len(parts) > 1:
+                for part in parts:
+                    if (event := _audit_record(part)) is not None:
+                        self.record(event)
+                return
+        if payload is not None:
+            self.record(payload)
+
+    def record(self, event: dict[str, Any]) -> None:
+        if event.get("reason_code") != "hook_dispatch_latency_window":
+            return
+        parsed = _parse_hook_dispatch_latency_aggregate(event, self.hook_ids)
+        if parsed is None:
+            self.invalid += 1
+            return
+        self.valid += 1
+        self.latest[(parsed["hook"], parsed["event_class"])] = parsed
+
+
 def gateway_hook_dispatch_latency_summary(cwd: Path) -> dict[str, Any]:
     path = gateway_event_audit_path(cwd)
-    hook_ids = load_gateway_hook_ids()
-    latest_by_series: dict[tuple[str, str], dict[str, Any]] = {}
-    valid_record_count = 0
-    invalid_record_count = 0
-    for event in load_gateway_event_audit(path):
-        if event.get("reason_code") != "hook_dispatch_latency_window":
-            continue
-        parsed = _parse_hook_dispatch_latency_aggregate(event, hook_ids)
-        if parsed is None:
-            invalid_record_count += 1
-            continue
-        valid_record_count += 1
-        latest_by_series[(parsed["hook"], parsed["event_class"])] = parsed
+    latency = _HookDispatchLatency()
+    try:
+        for event in _iter_gateway_event_audit(path):
+            latency.record(event)
+    except OSError:
+        latency.reset()
+    return _latency_summary(path, latency)
 
-    latest = list(latest_by_series.values())
+
+def _latency_summary(path: Path, latency: _HookDispatchLatency) -> dict[str, Any]:
+    latest = list(latency.latest.values())
     latest.sort(
         key=lambda item: (
             not bool(item["optimization_candidate"]),
@@ -1146,14 +1194,14 @@ def gateway_hook_dispatch_latency_summary(cwd: Path) -> dict[str, Any]:
         "current_file_audit_enabled": gateway_event_audit_enabled(),
         "runtime_collector_active": None,
         "runtime_collector_reason": "not_exposed_by_runtime",
-        "hook_manifest_available": bool(hook_ids),
+        "hook_manifest_available": bool(latency.hook_ids),
         "configured_defaults": {
             "enabled": True,
             "window_ms": HOOK_DISPATCH_LATENCY_WINDOW_MS,
             "minimum_samples": HOOK_DISPATCH_LATENCY_MINIMUM_SAMPLES,
         },
-        "valid_record_count": valid_record_count,
-        "invalid_record_count": invalid_record_count,
+        "valid_record_count": latency.valid,
+        "invalid_record_count": latency.invalid,
         "series_total": len(latest),
         "series_returned": len(returned),
         "truncated": len(latest) > len(returned),
@@ -1281,13 +1329,13 @@ def runtime_session_health_summary(
 
 def command_continuation_report(as_json: bool, *, minutes: int, limit: int) -> int:
     path = gateway_event_audit_path(Path.cwd())
-    events = load_gateway_event_audit(path)
+    # Drop unrelated events as they are decoded. Keep the time cutoff after
+    # the read so the report still covers the same window.
+    events = load_gateway_event_audit(path, hook="todo-continuation-enforcer")
     cutoff = datetime.now(UTC) - timedelta(minutes=max(1, minutes))
 
     continuation_events: list[dict[str, Any]] = []
     for event in events:
-        if str(event.get("hook") or "") != "todo-continuation-enforcer":
-            continue
         ts = parse_gateway_event_ts(event.get("ts") or event.get("timestamp"))
         if ts is not None and ts < cutoff:
             continue
@@ -1738,8 +1786,24 @@ def gateway_mistake_ledger_summary(cwd: Path) -> dict[str, Any]:
     }
 
 
-def gateway_event_counters(cwd: Path) -> dict[str, Any]:
+def gateway_audit_summaries(cwd: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Read both status views from the same open file, even across rotation."""
     path = gateway_event_audit_path(cwd)
+    latency = _HookDispatchLatency()
+    counters = _event_counters(path, latency)
+    if counters.get("read_error"):
+        # Neither report should publish a partial read.
+        latency.reset()
+    return _latency_summary(path, latency), counters
+
+
+def gateway_event_counters(cwd: Path) -> dict[str, Any]:
+    return _event_counters(gateway_event_audit_path(cwd))
+
+
+def _event_counters(
+    path: Path, latency: _HookDispatchLatency | None = None
+) -> dict[str, Any]:
     if not path.exists():
         return {
             "audit_path": str(path),
@@ -1800,14 +1864,10 @@ def gateway_event_counters(cwd: Path) -> dict[str, Any]:
     try:
         with path.open("r", encoding="utf-8", errors="replace") as handle:
             for line in handle:
-                text = line.strip()
-                if not text:
-                    continue
-                try:
-                    payload = json.loads(text)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(payload, dict):
+                payload = _audit_record(line)
+                if latency is not None:
+                    latency.record_line(line, payload)
+                if payload is None:
                     continue
                 total_events += 1
                 reason_code = str(payload.get("reason_code") or "")
@@ -2734,6 +2794,7 @@ def status_payload(
     filtered_loop_state, loop_state_reason = mode_loop_state(
         plugin["runtime_mode"], loop_state
     )
+    latency, counters = gateway_audit_summaries(cwd)
     payload = {
         **plugin,
         "concise_mode": {
@@ -2748,9 +2809,9 @@ def status_payload(
         "event_audit_enabled": gateway_event_audit_enabled(),
         "event_audit_path": str(gateway_event_audit_path(cwd)),
         "event_audit_exists": gateway_event_audit_path(cwd).exists(),
-        "hook_dispatch_latency": gateway_hook_dispatch_latency_summary(cwd),
+        "hook_dispatch_latency": latency,
         "mistake_ledger": gateway_mistake_ledger_summary(cwd),
-        "guard_event_counters": gateway_event_counters(cwd),
+        "guard_event_counters": counters,
         "runtime_staleness": runtime_staleness(home),
         "process_pressure": process_pressure(config),
     }
