@@ -1,20 +1,45 @@
 """Exercise evidence generation and grading without contacting a provider."""
 
+import io
 import json
 import os
 import shlex
 import sys
 import tempfile
 import unittest
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from itertools import pairwise
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import benchmark_lean_flow as flow
+import code_context
+import lean_review
 
 
 class FlowBenchmarkTests(unittest.TestCase):
+    def simulate_navigation(self, project: Path, command: str) -> bytes:
+        """Run named-file requests in the synchronous model stub, never in probe workers."""
+        argv = shlex.split(command)
+        self.assertEqual(argv[:3], ["python3", "-B", "scripts/code_context.py"])
+        self.assertIn(argv[3], ("show", "focus"))
+        # The imported CLI must match the copies installed in this fresh arm.
+        for name in ("code_context.py", "lean_review.py", "symbol_patterns.py"):
+            script = Path("scripts") / name
+            self.assertEqual((project / script).read_bytes(), (flow.ROOT / script).read_bytes(), name)
+        errors = io.StringIO()
+        with (
+            chdir(project),
+            patch.object(sys, "argv", argv[2:]),
+            patch.object(lean_review, "ENV", flow.fixture_env()),
+            io.TextIOWrapper(io.BytesIO(), encoding="utf-8", write_through=True) as output,
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            self.assertEqual(code_context.main(), 0, errors.getvalue())
+            return output.buffer.getvalue()
+
     def test_mixed_check_keeps_the_complete_inner_log_in_the_disposable_fixture(self):
         source = (
             "import unittest\nclass Inventory(unittest.TestCase):\n"
@@ -302,7 +327,7 @@ class FlowBenchmarkTests(unittest.TestCase):
             else:
                 self.assertIn(command, prompt)
                 self.assertFalse((project / "evidence.txt").exists())
-                data = flow.run(project, sys.executable, *shlex.split(command)[1:])
+                data = self.simulate_navigation(project, command)
                 selections.add(data)
                 state = {"status": "completed", "input": {"command": command}, "output": data.decode()}
                 if len(visits) == 2:
@@ -622,7 +647,7 @@ class FlowBenchmarkTests(unittest.TestCase):
 
         def simulate(task, project, home, model, prompt):
             command, = prompt.splitlines()[1:-1]
-            output = flow.probe_outputs(project, [command])[0].decode()
+            output = self.simulate_navigation(project, command).decode()
             pages.append(output)
             if len(pages) == 3:
                 output = "\n".join(output.splitlines()[:-1])
@@ -630,7 +655,12 @@ class FlowBenchmarkTests(unittest.TestCase):
                                               "output": output}}
             return {"task_id": task}, "test_reconfigure 6 Reload 6", [call]
 
-        with patch.object(flow, "measure", simulate):
+        # The caller and lean_review's import-time snapshot can both point outside the fixture.
+        with (
+            patch.dict(os.environ, GIT_DIR="unrelated"),
+            patch.dict(lean_review.ENV, GIT_DIR="unrelated"),
+            patch.object(flow, "measure", simulate),
+        ):
             report = flow.compare(["focus-owners"], "fixture", Path.cwd(), both_orders=True)
         baseline, candidate, reverse, again = pages
         self.assertEqual((baseline, candidate), (again, reverse))
@@ -647,7 +677,7 @@ class FlowBenchmarkTests(unittest.TestCase):
 
         def simulate(task, project, home, model, prompt):
             commands = prompt.splitlines()[1:-1]
-            outputs = [data.decode() for data in flow.probe_outputs(project, commands)]
+            outputs = [self.simulate_navigation(project, cmd).decode() for cmd in commands]
             reports.append(outputs)
             states = [{"tool": "shell", "state": {"status": "completed", "input": {"command": cmd}, "output": out}}
                       for cmd, out in zip(commands, outputs, strict=True)]
@@ -686,7 +716,7 @@ class FlowBenchmarkTests(unittest.TestCase):
 
         def simulate(task, project, home, model, prompt):
             commands = prompt.splitlines()[1:-1]
-            outputs = [data.decode() for data in flow.probe_outputs(project, commands)]
+            outputs = [self.simulate_navigation(project, cmd).decode() for cmd in commands]
             visits.append((commands, "".join(outputs)))
             calls = [{"tool": "shell", "state": {"status": "completed", "input": {"command": cmd}, "output": out}}
                      for cmd, out in zip(commands, outputs, strict=True)]

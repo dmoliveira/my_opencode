@@ -1804,6 +1804,32 @@ on macOS, median module time fell from 8.557 to 2.022 s on Python 3.12
 and 10.032 to 2.017 s on 3.14. On 3.12 both revisions caught injected defects
 in owner counts, Unicode clipping, budget errors and failed-search exit codes.
 
+### Offline benchmark navigation
+
+The simulated model in `test_benchmark_lean_flow.py` runs `show` and
+`focus` synchronously against each fresh project. It checks the three
+copied scripts and uses the same isolated Git environment as the child
+processes. Keep this out of worker threads: it temporarily changes the
+working directory, arguments and output streams. Fixture preparation
+and measured model runs still use the CLI.
+
+```sh
+python3 scripts/isolated_unittest.py tests/test_benchmark_lean_flow.py \
+  -k guide_sizes -k focus_fit -k focus_owners -k focus_resume
+```
+
+Against `ad3cd207`, navigation interpreter starts fell from 42 to 16.
+All 42 Git listings still ran. The 34,212 output bytes and 28 simulated
+calls and grades matched. In four alternating pairs per interpreter on
+macOS, the four tests above took 2.176 → 1.022 s median on Python 3.12
+and 2.347 → 1.085 s on 3.14, faster in all eight pairs.
+
+The full 37-test module varied more: 10.218 → 6.552 s on 3.12 and
+4.662 → 5.199 s on 3.14. In six additional 3.14 pairs timed by test,
+the four affected tests improved in every pair (6.894 → 3.259 s);
+the other 33 took 9.987 → 11.143 s. Whole-module time in that run was
+17.314 → 15.000 s. The cause of the variation is unresolved.
+
 ### Gateway process fixtures
 
 On POSIX, three gateway regression tests use synthetic `ps`, `top`,

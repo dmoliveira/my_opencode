@@ -68,11 +68,16 @@ SOURCE = {
 }
 
 
-def run(root: Path, *cmd: str, **overrides: str) -> bytes:
+def fixture_env() -> dict[str, str]:
     # Keep both Git commands and their checkers inside the disposable fixture.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_EDITOR="true",
                GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1")
+    return env
+
+
+def run(root: Path, *cmd: str, **overrides: str) -> bytes:
+    env = fixture_env()
     env.update(overrides)
     return subprocess.check_output(
         cmd, cwd=root, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20, env=env,
