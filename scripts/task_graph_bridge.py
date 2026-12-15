@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from config_layering import resolve_write_path  # type: ignore
+from config_reader import resolve_write_path  # type: ignore
 from task_graph_runtime import graph_snapshot, load_state, now_iso, with_locked_state  # type: ignore
 
 

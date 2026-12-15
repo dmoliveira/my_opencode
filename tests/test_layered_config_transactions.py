@@ -36,6 +36,7 @@ from config_layering import (  # noqa: E402
     append_exempt_text_line,
     edit_config_batch,
     edit_layered_config,
+    load_layered_config,
     provision_config_move,
     provision_config_json,
 )
@@ -111,6 +112,37 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                 else:
                     os.environ["MY_OPENCODE_PLAN_RUNTIME_PATH"] = old_runtime
 
+    def test_routing_reads_fresh_layers_without_a_writer_or_sidecar(self) -> None:
+        with self.isolated() as (root, home, project):
+            os.environ.pop("OPENCODE_CONFIG_PATH", None)
+            user = home / ".config/opencode/my_opencode.jsonc"
+            local = project / ".opencode/my_opencode.json"
+            _write_config(user, {"model_routing": {"active_category": "quick"}})
+            _write_config(local, {})
+            local.write_text(
+                '{/* project */"model_routing": {"active_category": "deep",},}',
+                encoding="utf-8",
+            )
+            sidecar = root / "routing.json"
+            with (
+                mock.patch.dict(os.environ, OPENCODE_MODEL_ROUTING_PATH=str(sidecar)),
+                mock.patch.dict(sys.modules, {"config_layering": None}),
+            ):
+                sys.modules.pop("model_routing_command", None)
+                import model_routing_command as routing
+
+                def category():
+                    return routing.resolve_for_entrypoint("workflow")["active_category"]
+
+                self.assertEqual("deep", category())
+                self.assertTrue(local.samefile(load_layered_config()[1]))
+                local.unlink()
+                self.assertEqual("quick", category())
+                self.assertTrue(user.samefile(load_layered_config()[1]))
+                self.assertFalse(sidecar.exists())
+                _write_config(sidecar, {"active_category": "visual"})
+                self.assertEqual("visual", category())
+
     def test_strict_jsonc_parser_preserves_tokens_and_rejects_unsafe_values(self) -> None:
         with self.isolated() as (root, _home, _project):
             valid = root / "valid.jsonc"
@@ -131,8 +163,12 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                 "fusion": '{"value": 1/* comment */2}',
                 "unterminated": '{"value": 1 /* comment}',
                 "duplicate": '{"value": 1, "value": 2}',
+                "commented_duplicate": '{/* fields */"a": 1, "\\u0061": 2,}',
                 "nan": '{"value": NaN}',
                 "unsafe": f'{{"value": {MAX_SAFE_INTEGER + 1}}}',
+                "commented_unsafe": f'{{/* n */"value": {MAX_SAFE_INTEGER + 1},}}',
+                "overflow": '{"value": [1e999]}',
+                "commented_overflow": '{"value": [/* n */1e999,]}',
                 "root": "[]",
             }
             for name, content in invalid.items():

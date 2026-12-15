@@ -2142,6 +2142,36 @@ ordinary handoffs. Separate full self-tests passed but took 68.9 and
 117.3 s; other child commands alone went from 54.6 to 93.2 s. Use the
 paired measurements for CLI costs, not a prediction of suite wall time.
 
+#### Read-only routing
+
+Workflow commands now read configuration without loading the transaction
+writer. Each call still reads the current layers and routing sidecar. Plain
+JSON skips the comment scan. JSONC uses the same duplicate-key, number and
+root checks. Commands that persist routing state load the writer on demand.
+
+Compared with `42210518` on macOS, the same 192 workflow commands ran in
+fresh interpreters on Python 3.12 and 3.14, reversing each pair's order on
+the second version. Each self-test had its own disposable checkout. Within
+each pair, both revisions used the same paths, clock and input state.
+
+| Workflow replay | Pairs | Baseline | Read-only routing | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| All commands | 384 | 20.213 s | 15.545 s | 382 |
+| Handoffs and acceptances | 184 | 9.518 s | 7.181 s | 184 |
+| Expected failures | 64 | 3.270 s | 2.482 s | 64 |
+
+The subsets overlap. Writer imports fell from 384 to zero. Responses,
+workflow state, task graphs and audit records matched, allowing for the
+four generated job IDs and worker PIDs. All four worker jobs finished.
+Separate native CLI pairs on Python 3.11, 3.12 and 3.14 measured foreground
+handoffs at 4.667 → 3.435 s (96/96 faster) and background acceptances at
+3.268 → 3.042 s (41/48 faster).
+
+On each version, 4,885 parser cases matched the baseline, including 1,324
+rejections. On Python 3.12 the median time to parse `opencode.json` fell
+from 1.647 to 0.063 ms. Adding a trailing comma to the same file exercised
+the JSONC fallback: 1.629 → 1.061 ms.
+
 ### Doctor handoff evidence
 
 For a delivery handoff, ask for just the four checks behind `ops_readiness`:
