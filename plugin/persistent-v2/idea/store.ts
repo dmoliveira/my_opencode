@@ -21,7 +21,10 @@ async function run(settings: Settings, args: string[], signal: AbortSignal) {
     return JSON.parse(stdout)
   } catch (error) {
     const failure = error as NodeJS.ErrnoException & { stderr?: string; killed?: boolean }
-    if (failure.code === "ENOENT" || failure.code === "EACCES") {
+    if (failure.code === "EACCES" || failure.code === "EPERM") {
+      throw new IdeaError("Cannot run oc. Check execute permission on oc and access to the project directory.")
+    }
+    if (failure.code === "ENOENT") {
       throw new IdeaError("Cannot run oc. Check the plugin's ocPath and project directory.")
     }
     if (signal.aborted || failure.killed) throw new IdeaError("Codememory timed out. Check `oc config --doctor`.")
@@ -59,9 +62,12 @@ async function initialize(settings: Settings, root: string, signal: AbortSignal)
   }
 }
 
-async function discover(settings: Settings, signal: AbortSignal, create: boolean) {
+type OpenOptions = { create?: boolean; browse?: boolean }
+
+async function discover(settings: Settings, signal: AbortSignal, { create, browse }: OpenOptions) {
   const config = await run(settings, ["config"], signal)
   if (config !== undefined) return config
+  if (browse) throw new IdeaError("No Codememory config. Check the project and `oc config --doctor`.")
   if (!settings.initRoot) {
     throw new IdeaError("No Codememory config. Run `oc init --backend sqlite` then `oc db migrate` at the project root.")
   }
@@ -83,21 +89,23 @@ async function discover(settings: Settings, signal: AbortSignal, create: boolean
   return current
 }
 
-export async function openStore(settings: Settings, signal: AbortSignal, { create = false } = {}) {
-  const config = await discover(settings, signal, create)
+export async function openStore(settings: Settings, signal: AbortSignal, options: OpenOptions = {}) {
+  const config = await discover(settings, signal, options)
   const path = config?.config_path
   const scope = config?.defaults?.scope_key
   const db = config?.database?.path
-  if (config?.database?.backend === "postgres") throw new IdeaError("This project uses PostgreSQL. /idea requires SQLite.")
+  if (config?.database?.backend === "postgres") throw new IdeaError("This project uses PostgreSQL. The plugin requires SQLite.")
   if (config?.type !== "config" || config.database?.backend !== "sqlite" ||
       typeof path !== "string" || !isAbsolute(path) || typeof db !== "string" || !isAbsolute(db) ||
       typeof scope !== "string" || !/^[\w][\w./-]{0,199}$/.test(scope)) throw new IdeaError(unavailable)
   const file = await stat(db).catch(error => {
-    if (error.code === "ENOENT") throw new IdeaError("Configured SQLite file missing. Check `oc config --doctor` before `oc db migrate`.")
+    if (error.code === "ENOENT") throw new IdeaError("Configured SQLite file missing. Check the project and `oc config --doctor`.")
+    if (error.code === "EACCES" || error.code === "EPERM") throw new IdeaError("Cannot access the configured SQLite file. Check directory permissions.")
     throw new IdeaError(unavailable)
   })
   if (!file.isFile()) throw new IdeaError(unavailable)
-  const identity = digest(JSON.stringify([scope, await realpath(db)]))
+  const database = await realpath(db)
+  const identity = digest(JSON.stringify([scope, database]))
   const query = (...args: string[]) => run(settings, ["--config", path, ...args, "--scope", scope], signal)
 
   async function queue(label?: string) {
@@ -160,5 +168,5 @@ export async function openStore(settings: Settings, signal: AbortSignal, { creat
     }
   }
 
-  return { identity, scope, queue, existing, apply }
+  return { identity, scope, database, queue, existing, apply }
 }

@@ -33,6 +33,7 @@ exit 5
     await error("config_not_found")
     await expect(openStore({ cwd, oc }, signal, { create: true })).rejects.toThrow("oc init")
     await expect(openStore(settings, signal)).rejects.toThrow("first /idea")
+    await expect(openStore(settings, signal, { browse: true })).rejects.toThrow("No Codememory config")
     await error("config_parse_failed")
     await expect(openStore(settings, signal, { create: true })).rejects.toThrow("oc config --doctor")
     await error("config_not_found")
