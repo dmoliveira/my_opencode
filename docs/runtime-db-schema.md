@@ -189,6 +189,16 @@ Shared-memory schema migration is explicit and narrow. `/memory-lifecycle migrat
 
 Use `/doctor sqlite --json` for the consolidated local-store dashboard. Its four stable store keys are `runtime_history`, `session_sidecars`, `shared_memory`, and `codememory`; each preserves an owner diagnostic under `diagnostics` and provides owner-scoped `quick_fixes`. Runtime history exposes the resolved path, database/WAL footprint, scan duration/timeout, query-only verification, snapshot/scan completion, journal mode, SQLite version, JSON1 support, required-table compatibility, stale finding counts, and permission findings. Shared memory is inspected through a read-only connection and reports its schema, counts, and FTS state. Codememory is checked through `oc plan doctor` rather than direct SQLite access. A missing store is a `WARN` and is never created by the dashboard; malformed, unsafe, timed-out, or contradictory diagnostics are `FAIL`. These fields are designed for automation-safe local dashboards; do not scrape human-formatted output or publish local paths and hashes.
 
+The dashboard and `/doctor sqlite status` can run three owner checks at once.
+Runtime history and session sidecars come from the same session check.
+The shared-memory check runs in a separate process with a 60-second deadline
+and a 64 KiB output limit. On Linux it requires an address-space ceiling of
+512 MiB or less. On macOS, where `RLIMIT_AS` can alias the resident-set limit
+or be rejected, the worker requires a verified SQLite heap ceiling of 128 MiB
+or less and caps each database, WAL and SHM file at 64 MiB. These macOS
+limits do not cap total process memory. An unavailable required limit, an
+oversized source or an orphaned SQLite sidecar produces `FAIL`.
+
 `stuck_findings` contains sessions backed by structural lifecycle evidence, such as a latest running tool whose completion state is inconsistent with its delegated child. `generic_stale_findings` contains age-based incomplete assistant history without that structural evidence; it is not a confirmed stuck classification. `generic_stale_count` is the uncapped logical count, while the returned generic rows are capped at 20. Indexed and compatibility scans select one latest message per session and one latest part per message by `time_created DESC, id DESC`; equal-age parent/child results then order by parent ID and child ID, and single-session results order by session ID. These stable tie-breaks are applied before the 20-row limits and before lifecycle predicates are evaluated.
 
 ### Stale-finding cursor contract

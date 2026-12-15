@@ -2388,6 +2388,38 @@ source bytes. Another 186 comparisons exercised both read paths against
 the baseline, including 144 expected rejections. Active WAL stores use
 a separate path; these memory savings apply to checkpointed stores.
 
+### SQLite dashboard checks
+
+The SQLite dashboard runs the session, shared-memory and Codememory
+checks concurrently. The session check supplies two stores, so each
+dashboard still reports four stores in a fixed order.
+
+On macOS, `f6d29afb` failed before opening shared memory because the
+kernel rejected its address-space limit. To isolate scheduling time,
+the serial control used the same [worker limits](runtime-db-schema.md#operator-dashboard-fields)
+as the concurrent version. Fresh processes ran all six orders of the
+released, fixed serial and concurrent commands on Python 3.11, 3.12
+and 3.14. Fixtures covered absent stores and private 400- and 75,000-row
+databases with a local Codememory graph. Times are medians per version;
+percentages are median paired changes.
+
+| Command | Faster pairs | Serial → concurrent, ms | Time change |
+| --- | ---: | ---: | ---: |
+| `/doctor sqlite --json` | 54/54 | 163.83 → 120.11 | −24.8% |
+| `/doctor sqlite status --json --redact` | 54/54 | 182.59 → 139.60 | −21.2% |
+| Direct `sqlite_doctor_command.py run --json` (400 rows) | 18/18 | 153.46 → 109.84 | −29.1% |
+| Combined | 126/126 | 166.22 → 123.25 | −23.6% |
+
+All 126 pairs matched exit status and JSON after excluding the reported
+runtime scan duration. At 75,000 rows, completing the inspection took
+32.3% longer than the released command's early failure.
+
+Overlapping checks use more resources at once. In eight separate Python
+3.12 pairs per size, median peak summed resident memory sampled across
+the command and its children rose from 62.9 to 89.6 MiB at 400 rows and
+from 157.1 to 194.4 MiB at 75,000 rows. This sum can count shared pages
+more than once. Median paired CPU time rose 3.8% and 5.0%, respectively.
+
 ### Doctor handoff evidence
 
 For a delivery handoff, ask for just the four checks behind `ops_readiness`:
