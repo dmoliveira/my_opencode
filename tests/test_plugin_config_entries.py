@@ -846,7 +846,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
                 patch.object(module, "opencode_major_version", return_value=1),
                 patch.object(module, "status_payload", return_value={"enabled": False}) as status,
                 patch.object(module, "ensure_file_plugin_compat") as compat,
-                patch.object(module, "edit_layered_config") as save,
+                patch("config_layering.edit_layered_config") as save,
                 patch.object(module, "emit"),
             ):
                 self.assertEqual(1, module.command_enable(as_json=True))
@@ -865,7 +865,7 @@ class PluginConfigEntriesTest(unittest.TestCase):
                 patch.dict(os.environ, HOME=tmp),
                 patch.object(module, "load_config", return_value=({}, config_path)),
                 patch.object(module, "opencode_major_version", side_effect=[1, 2]),
-                patch.object(module, "edit_layered_config") as save,
+                patch("config_layering.edit_layered_config") as save,
                 patch.object(module, "process_pressure", return_value={"sampled": False}) as pressure,
                 patch.object(module, "emit") as emit,
             ):

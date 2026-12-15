@@ -91,12 +91,7 @@ from concise_mode_runtime import (  # type: ignore
     set_active_mode,
     set_default_mode,
 )
-from config_layering import (  # type: ignore
-    ConfigFileParticipant,
-    edit_layered_config,
-    load_layered_config,
-    resolve_write_path,
-)
+from config_reader import load_layered_config, resolve_write_path  # type: ignore
 from gateway_local_plugin_runtime_smoke import (  # type: ignore
     CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_AGGREGATE_TIMEOUT_SECONDS,
     CONTRACT_LOCAL_PLUGIN_RUNTIME_SMOKE_TIMEOUT_SECONDS,
@@ -128,27 +123,6 @@ from gateway_state_protocol import (  # type: ignore
 from opencode_version_probe import (  # type: ignore
     OpenCodeVersionProbeError,
     probe_opencode_version,
-)
-from session_command import (  # type: ignore
-    DEFAULT_GENERIC_STALE_PROBLEM_THRESHOLD,
-    DEFAULT_RUNTIME_DB_PATH,
-    DEFAULT_STALE_SESSION_SECONDS,
-    _scan_runtime_stuck_sessions,
-)
-
-GATEWAY_DOCTOR_STALE_SECONDS = max(
-    60,
-    int(
-        os.environ.get(
-            "MY_OPENCODE_GATEWAY_DOCTOR_STALE_SECONDS",
-            str(DEFAULT_STALE_SESSION_SECONDS),
-        )
-        or str(DEFAULT_STALE_SESSION_SECONDS)
-    ),
-)
-GATEWAY_DOCTOR_SESSION_HEALTH_SAMPLE_LIMIT = max(
-    1,
-    int(os.environ.get("MY_OPENCODE_GATEWAY_DOCTOR_SESSION_HEALTH_SAMPLE_LIMIT", "3") or "3"),
 )
 
 
@@ -1236,12 +1210,32 @@ def _summarize_stuck_finding(item: dict[str, Any]) -> dict[str, Any]:
 
 def runtime_session_health_summary(
     *,
-    db_path: Path = DEFAULT_RUNTIME_DB_PATH,
-    stale_seconds: int = GATEWAY_DOCTOR_STALE_SECONDS,
-    generic_stale_problem_threshold: int = DEFAULT_GENERIC_STALE_PROBLEM_THRESHOLD,
-    sample_limit: int = GATEWAY_DOCTOR_SESSION_HEALTH_SAMPLE_LIMIT,
+    db_path: Path | None = None,
+    stale_seconds: int | None = None,
+    generic_stale_problem_threshold: int | None = None,
+    sample_limit: int | None = None,
 ) -> dict[str, Any]:
-    runtime = _scan_runtime_stuck_sessions(
+    # Only Doctor needs the runtime database, SQLite and session recovery code.
+    import session_command as session
+
+    if db_path is None:
+        db_path = session.resolve_runtime_db_path()
+    if stale_seconds is None:
+        stale_seconds = max(
+            60,
+            int(
+                os.environ.get("MY_OPENCODE_GATEWAY_DOCTOR_STALE_SECONDS")
+                or session.DEFAULT_STALE_SESSION_SECONDS
+            ),
+        )
+    if generic_stale_problem_threshold is None:
+        generic_stale_problem_threshold = session.DEFAULT_GENERIC_STALE_PROBLEM_THRESHOLD
+    if sample_limit is None:
+        sample_limit = max(
+            1,
+            int(os.environ.get("MY_OPENCODE_GATEWAY_DOCTOR_SESSION_HEALTH_SAMPLE_LIMIT") or 3),
+        )
+    runtime = session._scan_runtime_stuck_sessions(
         db_path,
         stale_seconds,
         generic_stale_problem_threshold,
@@ -1592,6 +1586,8 @@ def command_watchdog_update(
     tool_call_threshold: int | None = None,
     reminder_cooldown_ms: int | None = None,
 ) -> int:
+    from config_layering import ConfigFileParticipant, edit_layered_config
+
     sidecar_path = gateway_sidecar_paths(Path.cwd())[-1]
 
     def mutate(sidecar_config: dict[str, Any]) -> None:
@@ -2893,6 +2889,9 @@ def command_enable(as_json: bool, *, force: bool = False) -> int:
             fallback["quick_fixes"].append("run /gateway enable --force to bypass safeguard")
         emit(fallback, as_json=as_json)
         return 1
+
+    from config_layering import edit_layered_config
+
     committed_config: dict[str, Any] = {}
 
     def mutate(current: dict[str, Any]) -> None:
@@ -2919,6 +2918,8 @@ def command_enable(as_json: bool, *, force: bool = False) -> int:
 
 # Disables gateway plugin spec in opencode config.
 def command_disable(as_json: bool) -> int:
+    from config_layering import edit_layered_config
+
     home = Path(os.environ.get("HOME") or str(Path.home())).expanduser()
     committed_config: dict[str, Any] = {}
 
@@ -3387,6 +3388,8 @@ def command_tune_memory(as_json: bool, *, apply: bool = False) -> int:
         ],
     }
     if apply:
+        from config_layering import edit_layered_config
+
         applied_sections: list[str] = []
 
         def mutate(current_config: dict[str, Any]) -> None:

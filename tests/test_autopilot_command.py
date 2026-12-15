@@ -30,8 +30,48 @@ class AutopilotGatewayTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.dict(os.environ, HOME=str(self.root)))
         self.version = self.enterContext(patch.object(gateway, "opencode_major_version", return_value=2))
-        for name in ("process_pressure", "gateway_event_counters", "gateway_hook_dispatch_latency_summary"):
+        for name in (
+            "process_pressure",
+            "gateway_audit_summaries",
+            "gateway_event_counters",
+            "gateway_hook_dispatch_latency_summary",
+        ):
             self.enterContext(patch.object(gateway, name, side_effect=AssertionError(f"unexpected {name}")))
+
+    def test_routing_reads_current_config_without_doctor_or_writer(self) -> None:
+        config = self.root / "config.jsonc"
+        with (
+            patch.dict(os.environ, OPENCODE_CONFIG_PATH=str(config)),
+            patch.dict(
+                sys.modules,
+                {"config_layering": None, "session_command": None, "concurrent.futures": None},
+            ),
+        ):
+            for name in (
+                "autopilot_command",
+                "gateway_command",
+                "gateway_local_plugin_runtime_smoke",
+            ):
+                sys.modules.pop(name, None)
+            import autopilot_command as routing
+            import gateway_command as diagnostics
+
+            def read_reason():
+                current, path = diagnostics.load_config()
+                self.assertEqual(config, path)
+                self.assertEqual(current, routing.load_layered_config()[0])
+                return routing.gateway_plugin_status(current)["runtime_reason_code"]
+
+            with patch.object(diagnostics, "opencode_major_version", return_value=2) as probe:
+                config.write_text("{/* disabled */}", encoding="utf-8")
+                self.assertEqual("gateway_plugin_disabled", read_reason())
+                probe.assert_not_called()
+                config.write_text(
+                    json.dumps({"plugin": [gateway_plugin_spec(self.root)]}),
+                    encoding="utf-8",
+                )
+                self.assertEqual("gateway_plugin_incompatible_opencode_v2", read_reason())
+                probe.assert_called_once_with()
 
     def test_disabled_routing_skips_version_but_diagnostics_and_enable_still_probe(self) -> None:
         snapshot = autopilot.gateway_state_snapshot(self.root, {})
