@@ -379,6 +379,9 @@ def _run_local_plugin_runtime_smoke_live(
             command.extend(
                 ["--aggregate-timeout-seconds", str(aggregate_timeout_seconds)]
             )
+        else:
+            # Doctor consumes only the verdict, never the direct probe's debug files.
+            command.append("--ephemeral")
         wrapper_timeout_seconds = max(
             120,
             run_timeout_seconds + 30,

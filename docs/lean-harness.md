@@ -2061,6 +2061,41 @@ gateway commands. In the reverse pair, none of the 734 other subprocess
 calls per arm inherited the fixture path. The samples show less time in
 gateway checks, with inconsistent end-to-end timing.
 
+### Gateway loader scratch
+
+`/gateway doctor` runs its direct loader probe in a disposable private
+home. A cache miss or `--fresh` still checks the normal hook configuration.
+Only the sanitized success summary can enter the smoke cache. `--deep`
+uses the separate uncached direct-and-tuple contract.
+
+To keep the private logs for debugging, run:
+
+```sh
+python3 scripts/gateway_local_plugin_runtime_smoke.py --mode direct --output json
+```
+
+Add `--ephemeral` to discard the files as Doctor does. Direct and tuple
+probes do not need `.opencode/runtime-plugin-smoke` in the checkout. The
+attached server probes (`path` and `tarball`) still share a workspace
+there. `--mode all` checks that workspace before starting any probe.
+
+On macOS, 66 matched pairs against `15211f91` used OpenCode 1.18.18,
+Python 3.11, 3.12 and 3.14, both execution orders and fresh private homes.
+The 42 pairs with writable checkout scratch matched loader results,
+including cache reuse and deep checks. They created 24 → 0 empty checkout
+directories. The 12 uncached or refreshed Doctor calls left 156 → 0
+private probe files (6,647,700 → 0 bytes). Explicit direct probes
+retained their logs. Timing was mixed: those 12 calls took 38.63 → 39.60 s
+in total, with a median paired change of −1.3% (+14.9% and −7.3% by
+execution order). Across all 42 writable pairs the median change was
++2.6%.
+
+With a file blocking the checkout scratch path, direct, tuple and fresh
+Doctor probes passed 0/18 → 18/18; all six contract pairs passed. Another
+204 synthetic pairs preserved 108 expected failures and recovered 18
+blocked probes. Two isolated self-tests matched all 742 child exits and
+598 JSON summaries; empty checkout directories fell from four to zero.
+
 ### Gateway audit reads
 
 `/gateway status` and `/gateway doctor` read hook latency and guard

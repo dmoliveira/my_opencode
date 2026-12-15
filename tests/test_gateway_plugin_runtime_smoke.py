@@ -8,6 +8,8 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,6 +20,90 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 
 class GatewayPluginRuntimeSmokeTest(unittest.TestCase):
+    def test_loader_modes_need_no_checkout_workspace(self) -> None:
+        module = importlib.import_module("gateway_local_plugin_runtime_smoke")
+
+        def fake_run(command, *, cwd, env, timeout):
+            audit = Path(env["MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH"])
+            self.assertNotIn("MY_OPENCODE_GATEWAY_CONFIG_PATH", env)
+            event = {
+                "reason_code": "gateway_runtime_bootstrap",
+                "hooks_enabled": (cwd / "gateway-core.js").exists(),
+            }
+            audit.write_text(json.dumps(event) + "\n", encoding="utf-8")
+            return subprocess.CompletedProcess(command, 0, "debug output", "debug log")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            blocked = root / "blocked"
+            blocked.write_bytes(b"existing file")
+            for mode, flags in (
+                ("tuple", []),
+                ("direct", ["--ephemeral"]),
+                ("direct", []),
+            ):
+                argv = ["smoke", "--mode", mode, "--output", "json", *flags]
+                with (
+                    self.subTest(mode=mode, flags=flags),
+                    patch.object(sys, "argv", argv),
+                    patch.object(module, "RUNTIME_ROOT", blocked),
+                    patch.object(tempfile, "tempdir", str(root)),
+                    patch.object(module, "run_command", side_effect=fake_run),
+                    redirect_stdout(StringIO()) as output,
+                ):
+                    self.assertEqual(0, module.main())
+                    (result,) = json.loads(output.getvalue())["results"]
+                    self.assertEqual("PASS", result["result"])
+                    self.assertEqual(mode, result["mode"])
+                    if flags or mode == "tuple":
+                        self.assertTrue(result["artifacts_cleaned"])
+                        self.assertNotIn(str(root), output.getvalue())
+                        self.assertEqual([blocked], list(root.iterdir()))
+                    else:
+                        self.assertEqual(
+                            "debug output", Path(result["run_log"]).read_text()
+                        )
+                        self.assertEqual(
+                            "debug log", Path(result["server_log"]).read_text()
+                        )
+            self.assertEqual(b"existing file", blocked.read_bytes())
+
+    def test_all_preflights_server_workspace_before_starting_loader_probes(self) -> None:
+        module = importlib.import_module("gateway_local_plugin_runtime_smoke")
+        with tempfile.TemporaryDirectory() as tmp:
+            blocked = Path(tmp) / "blocked"
+            blocked.write_bytes(b"existing file")
+            with (
+                patch.object(sys, "argv", ["smoke", "--mode", "all"]),
+                patch.object(module, "RUNTIME_ROOT", blocked),
+                patch.object(tempfile, "tempdir", tmp),
+                patch.object(
+                    module,
+                    "run_command",
+                    return_value=subprocess.CompletedProcess(["opencode"], 0, "", ""),
+                ) as run,
+                self.assertRaises(FileExistsError),
+            ):
+                module.main()
+            run.assert_not_called()
+            self.assertEqual([blocked], list(Path(tmp).iterdir()))
+
+    def test_ephemeral_timeout_returns_failure_and_removes_private_home(self) -> None:
+        module = importlib.import_module("gateway_local_plugin_runtime_smoke")
+        timeout = subprocess.TimeoutExpired(
+            ["opencode"], 10, stderr=b"private output"
+        )
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(tempfile, "tempdir", tmp),
+            patch.object(module, "run_command", side_effect=timeout),
+        ):
+            result = module.collect_ephemeral_direct_result(10)
+            self.assertEqual("FAIL", result["result"])
+            self.assertEqual(124, result["run_exit"])
+            self.assertNotIn("private output", json.dumps(result))
+            self.assertEqual([], list(Path(tmp).iterdir()))
+
     def test_direct_probe_keeps_default_hook_configuration(self) -> None:
         module = importlib.import_module("gateway_local_plugin_runtime_smoke")
 
