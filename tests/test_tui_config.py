@@ -173,9 +173,7 @@ class TuiConfigCliTests(unittest.TestCase):
         runtime = home / "runtime.sqlite"
         runtime.write_text("synthetic runtime sentinel\n", encoding="utf-8")
         if version_script is not None:
-            binary = binary_dir / "opencode"
-            binary.write_text(
-                "#!/bin/sh\n"
+            (binary_dir / "opencode.fixture").write_text(
                 '[ "$#" = 1 ] && [ "$1" = "--version" ] || exit 99\n'
                 'printf probe > "$HOME/probe-home"\n'
                 'printf probe > "$PWD/probe-cwd"\n'
@@ -183,7 +181,7 @@ class TuiConfigCliTests(unittest.TestCase):
                 + version_script + "\n",
                 encoding="utf-8",
             )
-            binary.chmod(0o700)
+            (binary_dir / "opencode").symlink_to(ROOT / "tests/fixtures/fake_opencode.sh")
         env = {
             "HOME": str(home), "PATH": str(binary_dir), "TMPDIR": str(temporary),
             "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / "data"),
