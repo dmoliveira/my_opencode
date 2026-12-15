@@ -129,6 +129,26 @@ class FlowBenchmarkTests(unittest.TestCase):
             flow.inputs("diff-index", Path(tmp), Path.cwd())
         self.assertEqual(jumps, [("5", "12")])
 
+    def test_diff_hunk_rejects_extra_changes_even_when_all_requested_values_are_present(self):
+        original = flow.run
+
+        def replay(root, *args):
+            if args[0] == "git":
+                return original(root, *args)
+            selector = "--diff-hunk" if "--diff-hunk" in args else "--diff-start"
+            first = int(args[args.index(selector) + 1])
+            rows = (root / "patch.log").read_bytes().splitlines()
+            self.assertEqual(rows[first], b" [render]")
+            # Simulate an older renderer ignoring the requested upper bound.
+            return b"File 1\n" + b"\n".join(rows[first - 1:])
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(flow, "run", replay),
+            self.assertRaisesRegex(RuntimeError, "hunk boundaries"),
+        ):
+            flow.inputs("diff-hunk", Path(tmp), Path.cwd())
+
     def test_ci_brief_rejects_lost_history_even_if_pass_counts_match(self):
         def replay(root, *args):
             log = Path(args[args.index("--from-log") + 1])

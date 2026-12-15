@@ -32,7 +32,7 @@ TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "focus-owners", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
 READERS = {"reader": "handoff", "reader-pr": "pr-file"}
-READER_REPORTS = ("lane-tips", "checkout-summary", "ci-brief", "diff-index")
+READER_REPORTS = ("lane-tips", "checkout-summary", "ci-brief", "diff-index", "diff-hunk")
 BATCH_RECORDS = {
     "record-1.txt": (
         (b"task: demo/task_123\nbase: 302d4ec\nowned_paths: src/parse.py\nchanges: Reject blank records.\n"
@@ -587,6 +587,44 @@ def diff_index_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
     return full, index + b"\n" + detail, question, ("8 16 13 15 48 32",)
 
 
+def diff_hunk_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Start at the same patch row; only the candidate stops before the next hunk."""
+    git(root, "init", "-q", "-b", "main", "--template=")
+    path = root / "limits.toml"
+    names = ("ingest", "render", "export", "publish", "retry", "verify")
+    for updated in (False, True):
+        blocks = []
+        for i, name in enumerate(names):
+            limit = 17 + 4 * i if updated else 13 + 3 * i
+            window = 23 + 7 * i if updated else 15 + 8 * i
+            blocks.append(f"[{name}]\npriority = {i + 1}\nlimit = {limit}\nwindow = {window}\n"
+                          f'mode = "queue"\ntrack = true\nretries = {6 + i}\n')
+        path.write_text("\n".join(blocks))
+        if not updated:
+            git(root, "add", "--", path.name)
+    patch = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=2", "--", path.name)
+    log = root / "patch.log"
+    log.write_bytes(patch)
+    sections = re.split(rb"(?m)(?=^@@ )", patch)
+    changes = b" [render]\n priority = 2\n-limit = 16\n-window = 23\n+limit = 21\n+window = 30\n"
+    if len(sections) != len(names) + 1 or changes not in sections[2]:
+        raise RuntimeError("expected a separate render hunk in the Git fixture")
+    row = str(1 + len((sections[0] + sections[1]).splitlines()))
+
+    def replay(selector: str) -> bytes:
+        return run(root, sys.executable, "-B", str(shared / "scripts/agent_bash.py"), "--from-log", str(log),
+                   "--diff-file", "1", selector, row, "--max-bytes", "1200")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        tail, focused = pool.map(replay, ("--diff-start", "--diff-hunk"))
+    if (log.read_bytes() != patch or tail.partition(b"\n")[2] != b"".join(sections[2:]).rstrip(b"\n")
+            or focused.partition(b"\n")[2] != sections[2].rstrip(b"\n")):
+        raise RuntimeError("diff replay did not preserve the requested hunk boundaries")
+    question = ("In [render], give the old and new limit, then the old and new window, then the unchanged "
+                "priority. Reply with just these five space-separated integers in order.")
+    return tail, focused, question, ("16 21 23 30 2",)
+
+
 def ci_brief_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     """Hand off two completed watch logs, changing only the presentation."""
     names = ("build", "unit (3.12)", "unit (3.14)", "integration (linux)", "package", "package",
@@ -756,6 +794,8 @@ def checkout_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     if case == "diff-index":
         return diff_index_inputs(root, shared)
+    if case == "diff-hunk":
+        return diff_hunk_inputs(root, shared)
     if case == "ci-brief":
         return ci_brief_inputs(root, shared)
     if case == "lane-tips":

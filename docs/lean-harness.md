@@ -43,6 +43,7 @@ request](#one-request-handoffs) with a separate file read.
 with Git's file-by-file status for the same roots.
 `ci-brief` holds the reader fixed and compares [two CI handoffs](#compact-ci-handoffs).
 `diff-index` compares all change samples with a [file index and one hunk](#indexed-git-diffs).
+`diff-hunk` compares [two replays from the same patch row](#reviewing-one-git-hunk).
 `--case ci`, `--case actions`, `--case actions-report` and `--case matches`
 replay an entire saved log versus a job summary, [failed step excerpts](#failed-actions-steps)
 or a file index. `--case pr` and `--case pr-file` measure
@@ -1026,6 +1027,36 @@ request per arm and no tool calls. The attachment shrank from 1,483 to
 629 bytes. Across both orders, uncached input fell from 2,362 to 1,780
 tokens (−24.6%), total tokens from 2,392 to 1,810 and elapsed time from
 4.710 to 4.201 s. Neither arm reported cache reads. Strict evaluation passed.
+
+### Reviewing one Git hunk
+
+When the file number and patch row are already known, use `--diff-file F
+--diff-hunk ROW` to read only that change. For a long hunk, keep both
+selectors and add the printed `--diff-start N` to continue. The cursor
+must stay inside that hunk. Use `--diff-file F --diff-start ROW` instead
+when the rest of the file patch matters.
+
+Across the same 20 patches, 111 of 242 file jumps at 1,200 bytes also
+showed later changes. Hunk selection reduced that to zero. First pages
+shrank from 253,500 to 191,095 bytes (−24.6%), with 179 instead of 177
+complete targets. Paging recovered all 4,677 hunk lines in 336 pages.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case diff-hunk --both-orders --model 'openai/gpt-6.3-astra#low' > diff-hunk.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input diff-hunk.json
+```
+
+Both reports start at row 14 of one six-hunk Git patch. The reader
+needs the second hunk's four changed values and one unchanged setting.
+Stopping before the third hunk cut the attachment from 686 to 144 bytes.
+Each report takes one local replay (38.58 vs 38.33 ms median over 12
+alternating pairs on macOS), outside the model timer.
+
+All four `handoff-reader` answers were exact with one request each,
+no tools and no reported cache reads. Across both orders, uncached input
+fell from 1,608 to 1,174 tokens (−27.0%), total tokens from 1,634 to
+1,200 and elapsed time from 5.899 to 4.260 s (−27.8%). Strict evaluation
+passed. This measures one targeted review, not a review of all six changes.
 
 ### Compact CI handoffs
 
