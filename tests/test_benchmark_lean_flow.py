@@ -149,6 +149,33 @@ class FlowBenchmarkTests(unittest.TestCase):
         ):
             flow.inputs("diff-hunk", Path(tmp), Path.cwd())
 
+    def test_diff_sides_requires_the_first_replacement_even_with_a_valid_jump(self):
+        original = flow.run
+
+        def replay(root, *args):
+            if args[0] == "git":
+                return original(root, *args)
+            patch = (root / "patch.log").read_bytes()
+            if "raw" in args:
+                return patch
+            samples = []
+            for i, part in enumerate(patch.split(b"diff --git ")[1:], 1):
+                rows = part.splitlines()
+                path = rows[0].split()[0][2:]
+                changes = [line for line in rows[5:] if line.startswith((b"+", b"-"))]
+                self.assertEqual(len(changes), 16)
+                # One file retained the fourth deletion instead of the first addition.
+                samples.extend([f"#{i} ".encode() + path, rows[4] + f" [#{i}@5; 12 more]".encode(),
+                                *changes[:3], changes[3 if i == 2 else 8]])
+            return b"\n".join(samples)
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(flow, "run", replay),
+            self.assertRaisesRegex(RuntimeError, "lost a replacement"),
+        ):
+            flow.inputs("diff-sides", Path(tmp), Path.cwd())
+
     def test_ci_brief_rejects_lost_history_even_if_pass_counts_match(self):
         def replay(root, *args):
             log = Path(args[args.index("--from-log") + 1])

@@ -210,6 +210,13 @@ For an explicitly requested OpenCode run about a short, reviewed preview,
 [attach that preview with `--file`](lean-harness.md#one-request-handoffs)
 to avoid a separate read.
 
+For a Git patch, `diff` samples up to four changes per hunk. In a
+[partial sample](lean-harness.md#two-sided-git-samples), `[#5@12; 8 more]`
+means eight changed lines are hidden. Use `--diff-file 5 --diff-hunk 12`
+on the saved log to see that hunk directly. A mixed sample shows both
+signs, but the lines may not be adjacent. Check the hunk before drawing
+conclusions that depend on context.
+
 For a crowded Git patch, `diff` switches from change samples to a
 [file index](lean-harness.md#indexed-git-diffs). Save the printed log
 path as `log`. In the example below, the second hunk starts at patch

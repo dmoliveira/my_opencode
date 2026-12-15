@@ -44,6 +44,7 @@ with Git's file-by-file status for the same roots.
 `ci-brief` holds the reader fixed and compares [two CI handoffs](#compact-ci-handoffs).
 `diff-index` compares all change samples with a [file index and one hunk](#indexed-git-diffs).
 `diff-hunk` compares [two replays from the same patch row](#reviewing-one-git-hunk).
+`diff-sides` compares a full patch with [two-sided samples](#two-sided-git-samples).
 `--case ci`, `--case actions`, `--case actions-report` and `--case matches`
 replay an entire saved log versus a job summary, [failed step excerpts](#failed-actions-steps)
 or a file index. `--case pr` and `--case pr-file` measure
@@ -1127,6 +1128,56 @@ request per arm and no tool calls. The attachment shrank from 1,483 to
 629 bytes. Across both orders, uncached input fell from 2,362 to 1,780
 tokens (−24.6%), total tokens from 2,392 to 1,810 and elapsed time from
 4.710 to 4.201 s. Neither arm reported cache reads. Strict evaluation passed.
+
+### Two-sided Git samples
+
+With the shared runner from `cdb4fd7c`, a partial `diff` sample shows
+the first three changes and reserves the fourth slot for the other sign
+if the first four are all additions or all deletions. At budgets of at
+least 128 bytes, a verified partial Git sample includes a jump:
+
+```text
+#1 export.toml
+@@ -1,9 +1,9 @@ [#1@5; 12 more]
+-capacity = 37
+-delay = 1
+-threads = 2
++capacity = 52
+```
+
+Twelve changed lines are hidden. `--from-log "$log" --diff-file 1
+--diff-hunk 5` opens that exact hunk without an index lookup. The
+marker identifies the file and the row of the header in its patch.
+The four lines are examples, not necessarily adjacent edits.
+
+At 1,200 bytes per file in the 95 patches above, both signs were visible
+in 44 → 50 of 50 mixed samples. All 75 partial samples marked their
+omissions. Numbered headings reduced total preview bytes from 44,021 to
+42,967. All 81 fitting previews still fit. At the exact byte lengths
+of the previous samples, one of 115 file and merge previews needed the
+index for a longer replacement.
+
+For each of the 61 affected files, read the sample and locate the
+partial hunks. Across both orders on macOS, the direct markers reduced
+CLI calls from 244 to 122, evidence from 80,160 to 63,664 bytes and
+time from 56.902 to 29.373 s. The first preview alone rose from 191 to
+207 ms median under varying load. The saving comes from skipping
+`--diff-start 1`; opening the hunk itself is a separate operation.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case diff-sides --both-orders --model 'openai/gpt-6.3-astra#low' > diff-sides.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input diff-sides.json
+```
+
+`diff-sides` asks for old and new capacities from three configuration
+files. Both attachments use the same Git log and 1,200-byte budget.
+The previous four-line sample omitted all three new values. The full
+patch and the marked sample yielded four exact `handoff-reader` answers,
+one request each. Evidence fell from 1,017 to 305 bytes and uncached
+input from 1,916 to 1,294 tokens (32.5%), with no tools or cache reads.
+Strict evaluation **flagged latency**: 10.036 → 12.278 s, up 1.106 and
+1.136 s in the two orders. Local replay, outside the model timer, took
+71.34 → 73.76 ms median across 12 alternating pairs.
 
 ### Reviewing one Git hunk
 

@@ -32,7 +32,7 @@ TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "focus-owners", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
 READERS = {"reader": "handoff", "reader-pr": "pr-file"}
-READER_REPORTS = ("lane-tips", "checkout-summary", "ci-brief", "diff-index", "diff-hunk", "shrink-recovery")
+READER_REPORTS = ("lane-tips", "checkout-summary", "ci-brief", "diff-index", "diff-hunk", "diff-sides", "shrink-recovery")
 BATCH_RECORDS = {
     "record-1.txt": (
         (b"task: demo/task_123\nbase: 302d4ec\nowned_paths: src/parse.py\nchanges: Reject blank records.\n"
@@ -617,6 +617,49 @@ def diff_index_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
     return full, index + b"\n" + detail, question, ("8 16 13 15 48 32",)
 
 
+def diff_sides_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Read the same replacements from a complete patch or its four-line samples."""
+    git(root, "init", "-q", "-b", "main", "--template=")
+    capacities = {"export": (37, 52), "ingest": (24, 41), "retry": (58, 23)}
+    other = ("delay", "threads", "backlog", "window", "queue", "batch", "retries")
+    for version in (0, 1):
+        for i, (name, values) in enumerate(capacities.items()):
+            settings = [f"{key} = {13 * i + n + 8 * version}" for n, key in enumerate(other, 1)]
+            (root / f"{name}.toml").write_text(
+                f"[worker]\ncapacity = {values[version]}\n" + "\n".join(settings) + "\n"
+            )
+        if not version:
+            git(root, "add", "--", ".")
+    patch = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=1", "--", ".")
+    log = root / "patch.log"
+    log.write_bytes(patch)
+
+    def replay(view: str) -> bytes:
+        return run(root, sys.executable, "-B", str(shared / "scripts/agent_bash.py"),
+                   "--from-log", str(log), "--view", view, "--max-bytes", "1200")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        full, sample = pool.map(replay, ("raw", "diff"))
+    patches = full.split(b"diff --git ")[1:]
+    if full != patch or log.read_bytes() != patch or len(patches) != len(capacities):
+        raise RuntimeError("expected a complete saved Git patch in the raw view")
+    sections = re.split(rb"(?m)(?=^#\d+ )", sample)[1:]
+    if len(sections) != len(capacities):
+        raise RuntimeError("missing numbered diff samples; update the shared runner")
+    for i, (name, (old, new)) in enumerate(capacities.items(), 1):
+        source = patches[i - 1].splitlines()
+        changes = [line for line in source[5:] if line.startswith((b"+", b"-"))]
+        rows = sections[i - 1].splitlines()
+        if (len(changes) != 16 or changes[0] != f"-capacity = {old}".encode()
+                or changes[8] != f"+capacity = {new}".encode() or not source[4].startswith(b"@@ ")
+                or rows != [f"#{i} {name}.toml".encode(), source[4] + f" [#{i}@5; 12 more]".encode(),
+                            *changes[:3], changes[8]]):
+            raise RuntimeError("diff sample lost a replacement or the saved hunk location")
+    question = ("For retry.toml, export.toml and ingest.toml, in that order, give the old and new capacity "
+                "of each worker. Reply with just six space-separated integers in order.")
+    return full, sample, question, ("58 23 37 52 24 41",)
+
+
 def diff_hunk_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     """Start at the same patch row; only the candidate stops before the next hunk."""
     git(root, "init", "-q", "-b", "main", "--template=")
@@ -826,6 +869,8 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         return diff_index_inputs(root, shared)
     if case == "diff-hunk":
         return diff_hunk_inputs(root, shared)
+    if case == "diff-sides":
+        return diff_sides_inputs(root, shared)
     if case == "ci-brief":
         return ci_brief_inputs(root, shared)
     if case == "lane-tips":
