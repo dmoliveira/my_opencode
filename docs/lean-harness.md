@@ -2364,6 +2364,41 @@ In two isolated Python 3.12 self-tests, all 742 exits matched. The 141
 affected calls loaded the writer 141 → 17 times and took 8.564 → 7.443 s.
 Whole-suite time was flat at 50.313 → 50.391 s.
 
+#### Session CLI startup
+
+`scripts/session_command.py` runs `main` from `scripts/session_runtime.py`.
+Install both together. Python can now reuse the runtime bytecode. Gateway
+health checks and the context smoke use the same runtime. Each invocation
+resolves its index, digest and runtime database paths from the current
+environment. Only snapshots and repairs needing a backup load
+`runtime_history_snapshot`. A missing backup helper blocks the write.
+
+Against `b8d8486e` on macOS, fresh Python 3.11, 3.12 and 3.14 processes
+ran the same session commands at identical paths with restored fixtures.
+Half of each set ran the baseline first. Times sum child wall time; the
+last column is the median within-pair change.
+
+| Script bytecode | Pairs | Faster | Before → after | Paired change |
+| --- | ---: | ---: | ---: | ---: |
+| Warm | 408 | 408 | 22.286 → 15.522 s | −31.2% |
+| Warm, writes disabled | 204 | 204 | 10.169 → 7.056 s | −31.4% |
+| Empty, writes disabled | 204 | 190 | 12.426 → 10.751 s | −14.1% |
+| Empty, writable | 60 | 54 | 4.053 → 3.615 s | −12.0% |
+| Blocked directory | 60 | 55 | 3.882 → 3.481 s | −12.1% |
+
+The new runtime bytecode used 156–182 KiB. Without a warm cache, the 42
+calls needing the snapshot module were mixed (17 faster, median +0.7%).
+The other 282 were faster. In a separate import trace across 34 command
+cases per interpreter, snapshot imports fell from 34 to 3.
+
+All 936 pairs matched exits, reports and resulting state, including 480
+expected nonzero exits. Comparisons allowed for measured scan durations,
+elapsed ages, backup IDs and repair timestamps. All 48 applied repair
+pairs checked database integrity and compared the private backup with the
+unrepaired database. Two full Python 3.12 self-tests matched all 742 child
+actions and exits and 598 JSON summaries. Session children took
+1.603 → 1.077 s; overall wall time was 44.413 → 43.757 s.
+
 ### Shared-memory reads during writes
 
 Opening a healthy shared-memory database no longer rewrites the search

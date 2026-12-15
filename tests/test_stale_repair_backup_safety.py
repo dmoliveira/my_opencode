@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-session = importlib.import_module("session_command")
+session = importlib.import_module("session_runtime")
 
 
 @unittest.skipUnless(os.name == "posix", "descriptor-bound backup requires POSIX")
@@ -27,7 +27,7 @@ class StaleRepairBackupSafetyTest(unittest.TestCase):
         # Other suites reload the sidecar security module and its error types.
         # Refresh the consumer so failures use the current exception class.
         global session
-        session = importlib.reload(importlib.import_module("session_command"))
+        session = importlib.reload(importlib.import_module("session_runtime"))
         temporary = tempfile.TemporaryDirectory(prefix="stale-backup-safety-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -63,10 +63,10 @@ class StaleRepairBackupSafetyTest(unittest.TestCase):
         program = (
             "import json, os, stat, sys\n"
             "sys.path.insert(0, sys.argv[1])\n"
-            "import session_command\n"
+            "import session_runtime\n"
             "from pathlib import Path\n"
             "os.umask(0o022)\n"
-            "path = session_command._backup_runtime_database(Path(sys.argv[2]))\n"
+            "path = session_runtime._backup_runtime_database(Path(sys.argv[2]))\n"
             "print(json.dumps({'path': str(path), 'mode': stat.S_IMODE(path.stat().st_mode)}))\n"
         )
         env = {
@@ -224,19 +224,39 @@ class StaleRepairBackupSafetyTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(partial.stat().st_mode), 0o600)
         self.assertEqual(self.before, self.source.read_bytes())
 
+    def test_missing_backup_support_allows_preview_but_prevents_writes(self) -> None:
+        with (
+            patch.dict(sys.modules, {"runtime_history_snapshot": None}),
+            patch.object(session, "_connect_runtime_database_writable") as writer,
+        ):
+            preview = session._repair_runtime_stuck_sessions(
+                self.source, 300, apply_changes=False, include_generic=True
+            )
+            self.assertEqual(1, preview["candidate_count"])
+            result = session._repair_runtime_stuck_sessions(
+                self.source, 300, apply_changes=True, include_generic=True
+            )
+        writer.assert_not_called()
+        self.assertTrue(any("failed to back up" in p for p in result["problems"]))
+        self.assertEqual(0, result["repaired_count"])
+        self.assertIsNone(result["backup_path"])
+        self.assertEqual([self.source], list(self.runtime.iterdir()))
+        self.assertEqual(self.before, self.source.read_bytes())
+
     def test_bounded_backup_and_check_failures_never_reach_writer(self) -> None:
+        snapshot = importlib.import_module("runtime_history_snapshot")
         for helper, phase in (
             ("_run_online_backup", "backup"),
             ("_validate_snapshot_database", "integrity_check"),
         ):
             with self.subTest(phase=phase):
                 partial = self.collision_path(phase)
-                error = session.RuntimeSnapshotError(
+                error = snapshot.RuntimeSnapshotError(
                     "synthetic_timeout", f"synthetic {phase} timeout", phase=phase
                 )
                 with (
                     patch.object(session.uuid, "uuid4", return_value=SimpleNamespace(hex=phase)),
-                    patch.object(session, helper, side_effect=error),
+                    patch.object(snapshot, helper, side_effect=error),
                     patch.object(
                         session,
                         "_connect_runtime_database_writable",

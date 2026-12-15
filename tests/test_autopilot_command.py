@@ -44,7 +44,12 @@ class AutopilotGatewayTests(unittest.TestCase):
             patch.dict(os.environ, OPENCODE_CONFIG_PATH=str(config)),
             patch.dict(
                 sys.modules,
-                {"config_layering": None, "session_command": None, "concurrent.futures": None},
+                {
+                    "config_layering": None,
+                    "session_command": None,
+                    "session_runtime": None,
+                    "concurrent.futures": None,
+                },
             ),
         ):
             for name in (

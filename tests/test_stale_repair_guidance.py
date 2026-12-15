@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-session = importlib.import_module("session_command")
+session = importlib.import_module("session_runtime")
 gateway = importlib.import_module("gateway_command")
 
 
@@ -235,7 +235,7 @@ class StaleRepairGuidanceTest(unittest.TestCase):
         before_runtime_files = {path.name for path in runtime_dir.iterdir()}
         output = io.StringIO()
         with (
-            patch.object(session, "DEFAULT_DIGEST_PATH", self.root / "digest.json"),
+            patch.dict(os.environ, MY_OPENCODE_DIGEST_PATH=str(self.root / "digest.json")),
             patch.object(
                 session, "_backup_runtime_database", side_effect=AssertionError("unexpected backup")
             ),

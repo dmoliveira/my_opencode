@@ -19,7 +19,7 @@ from gateway_secret_redaction_live_smoke import (
     CaptureState,
     isolated_env,
 )
-from session_command import _repair_runtime_stuck_sessions, _scan_runtime_stuck_sessions
+from session_runtime import _repair_runtime_stuck_sessions, _scan_runtime_stuck_sessions
 
 ROOT = Path(__file__).resolve().parent.parent
 CANARY = "V2SyntheticSecret_123456789"

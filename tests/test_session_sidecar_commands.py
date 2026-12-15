@@ -20,11 +20,10 @@ class SessionSidecarCommandsTest(unittest.TestCase):
     def _module(self, digest_path: Path):
         if str(SCRIPTS_DIR) not in sys.path:
             sys.path.insert(0, str(SCRIPTS_DIR))
-        with patch.dict(
-            os.environ,
-            {"MY_OPENCODE_DIGEST_PATH": str(digest_path)},
-        ):
-            return importlib.reload(importlib.import_module("session_command"))
+        self.enterContext(
+            patch.dict(os.environ, MY_OPENCODE_DIGEST_PATH=str(digest_path))
+        )
+        return importlib.reload(importlib.import_module("session_runtime"))
 
     def _write(self, path: Path, data: bytes, mode: int) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -35,6 +34,37 @@ class SessionSidecarCommandsTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             code = callback(arguments)
         return code, json.loads(output.getvalue())
+
+    def test_reused_command_follows_current_index_digest_and_database(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, clear=True):
+            root = Path(tmp)
+            os.environ["HOME"] = str(root)
+            if str(SCRIPTS_DIR) not in sys.path:
+                sys.path.insert(0, str(SCRIPTS_DIR))
+            command = importlib.import_module("session_command")
+            for name in ("first", "second"):
+                index = root / name / "index.json"
+                digest = root / name / "digest.json"
+                db = root / name / "missing.db"
+                self._write(
+                    index,
+                    json.dumps({"sessions": [{"session_id": name}]}).encode(),
+                    0o600,
+                )
+                self._write(digest, json.dumps({"git": {"branch": name}}).encode(), 0o600)
+                os.environ.update(
+                    MY_OPENCODE_SESSION_INDEX_PATH=str(index),
+                    MY_OPENCODE_DIGEST_PATH=str(digest),
+                    OPENCODE_DB=str(db),
+                )
+                code, handoff = self._run_json(command.main, ["handoff", "--json"])
+                self.assertEqual(0, code)
+                self.assertEqual(name, handoff["session_id"])
+                self.assertEqual(name, handoff["git_branch"])
+                code, preview = self._run_json(command.main, ["repair-stale", "--json"])
+                self.assertEqual(1, code)
+                self.assertEqual(str(db), preview["runtime_db_path"])
+                self.assertFalse(db.exists())
 
     def test_repair_preview_and_apply_preserve_bytes_and_inodes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -744,7 +744,7 @@ class SessionMetadataIndexTest(unittest.TestCase):
     def test_session_command_orders_mixed_offsets_chronologically(self) -> None:
         if str(SCRIPTS_DIR) not in sys.path:
             sys.path.insert(0, str(SCRIPTS_DIR))
-        module = importlib.reload(importlib.import_module("session_command"))
+        module = importlib.reload(importlib.import_module("session_runtime"))
         rows = module._session_rows(
             {
                 "sessions": [
