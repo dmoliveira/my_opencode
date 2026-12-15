@@ -39,6 +39,8 @@ export async function installPermissions(ctx: Plugin.Context) {
   // model request and tool execution. Missing storage must not grant access.
   const effective = (id: string) => get(id).catch(() => "read-only" as const)
   await ctx.session.hook("context", async ({ sessionID, tools }) => {
+    // Even read-only leaves a tool-free or inspection-only agent unchanged.
+    if (Object.keys(tools).every(name => inspection.has(name))) return
     if (await effective(sessionID) !== "read-only") return
     for (const name of Object.keys(tools)) {
       if (!inspection.has(name)) delete tools[name]
@@ -51,8 +53,11 @@ export async function installPermissions(ctx: Plugin.Context) {
   })
   await ctx.permission.hook("evaluate", async event => {
     if (event.effect === "deny") return
+    const restricted = event.action !== "external_directory" && !inspection.has(event.action)
+    // No mode changes an existing allow for these actions. Always resolve asks.
+    if (event.effect === "allow" && !restricted) return
     const mode = await effective(event.sessionID)
-    if (mode === "read-only" && event.action !== "external_directory" && !inspection.has(event.action)) {
+    if (mode === "read-only" && restricted) {
       event.effect = "deny"
       event.message = "Read-only session. Use /permissions to change access."
       return

@@ -2592,6 +2592,31 @@ input fell from 2,624 to 1,482 tokens (43.5%) and elapsed time from
 9.397 to 6.483 s. Strict evaluation passed. Neither arm used tools or
 reported cache reads; the saving came from reading less evidence.
 
+### Permission hook overhead
+
+The [session permissions](persistent-mode.md) plugin skips a storage read
+when no access mode could change the outcome. This covers agents with no
+tools or only inspection tools, and already-allowed inspections and
+external-directory checks. An approval prompt still needs a fresh decision.
+So do edits, shell commands and other tools that Read-only could block,
+even when the underlying rule says `allow`. No permission is cached.
+
+Eight paired private OpenCode 2.5.1 runs against `4b8b21b1` used a local
+model and fresh homes. Both orders ran with the bundled plugin and with a
+standalone installation of its permission hooks. Each arm made 36 model
+requests and 100 tool calls. System messages and tool schemas matched.
+
+| Workload | Session access reads, before → after |
+| --- | ---: |
+| Default, Auto, Read-only: read, glob, grep and a shell prompt | 104 → 32 |
+| Tool-free handoff reader and inspection-only agent | 36 → 0 |
+
+Total reads fell 77.1%. Prompt-to-idle time summed across the runs was
+6.625 → 6.526 s, with six of eight pairs faster. This small local timing
+difference doesn't predict model latency. In a separate callback replay
+using the server's storage API, all 1,946 outcomes matched across four
+modes, malformed records, foreign scopes and unavailable storage.
+
 ### Persistent progress labels
 
 [Persistent mode](persistent-mode.md#steer-and-track-progress) keeps
