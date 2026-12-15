@@ -32,7 +32,8 @@ TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "focus-owners", "continue", "group", "group-full")
 INLINE = {"handoff": "file", "inline-cache": "stdin", "mixed-file": "file", "pr-file": "file"}
 READERS = {"reader": "handoff", "reader-pr": "pr-file"}
-READER_REPORTS = ("lane-tips", "checkout-summary", "ci-brief", "diff-index", "diff-hunk", "diff-sides", "shrink-recovery")
+READER_REPORTS = ("lane-tips", "checkout-summary", "checkout-remote", "ci-brief", "diff-index", "diff-hunk",
+                  "diff-sides", "shrink-recovery")
 BATCH_RECORDS = {
     "record-1.txt": (
         (b"task: demo/task_123\nbase: 302d4ec\nowned_paths: src/parse.py\nchanges: Reject blank records.\n"
@@ -869,6 +870,65 @@ def checkout_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[
     return b"".join(raw), summary, question, (f"{heads[1][:8]} 1 2 1 1 3 12",)
 
 
+def remote_inputs(root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
+    """Compare one cached checkout handoff plus two ref lists with the verified rows."""
+    server = root / "server"
+    server.mkdir()
+    git(server, "init", "-q", "-b", "main", "--template=")
+    dates = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+
+    def commit(repo: Path, label: str) -> str:
+        git(repo, "commit", "--allow-empty", "-qm", label, **dates)
+        return git(repo, "rev-parse", "HEAD").decode().strip()
+
+    # All network-shaped calls use a disposable local repository and file transport only.
+    names = ("docs", "preview", "main", "stable", "queue")
+    cached = {}
+    for name in names:
+        if name == "main":
+            continue
+        cached[name] = commit(server, name)
+        git(server, "branch", name, cached[name])
+    cached["main"] = commit(server, "base")
+    roots = [root / name for name in names]
+    main = root / "main"
+    git(root, "clone", "-q", "--template=", "--no-local", "--", str(server), str(main), GIT_ALLOW_PROTOCOL="file")
+    heads = dict(cached)
+    for repo in roots:
+        if repo != main:
+            git(main, "worktree", "add", "-q", "--track", "-b", repo.name, str(repo), "origin/" + repo.name)
+        if repo.name in ("docs", "queue"):
+            heads[repo.name] = commit(repo, "local " + repo.name)
+    git(server, "branch", "-d", "preview")
+    live = {name: oid for name, oid in cached.items() if name != "preview"}
+    live["main"] = commit(server, "published")
+    git(server, "switch", "-q", "queue")
+    live["queue"] = commit(server, "remote queue")
+
+    refs = git(main, "show-ref", "--verify", *(f"refs/remotes/origin/{n}" for n in names))
+    tips = git(main, "ls-remote", "--heads", "--refs", "--", "origin", GIT_ALLOW_PROTOCOL="file")
+    if (refs.decode().splitlines() != [f"{cached[n]} refs/remotes/origin/{n}" for n in names]
+            or sorted(tips.decode().splitlines()) != sorted(f"{oid}\trefs/heads/{n}" for n, oid in live.items())):
+        raise RuntimeError("unexpected local tracking or advertised branch list")
+
+    cli = (sys.executable, "-B", str(shared / "scripts/checkout_summary.py"))
+    paths = tuple(map(str, roots))
+    local = run(root, *cli, *paths)
+    report = run(root, *cli, "--remote", "origin", *paths, GIT_ALLOW_PROTOCOL="file")
+    rows = [f"{i}: {n} {heads[n]} vs origin/{n} +{int(heads[n] != cached[n])} -0 clean"
+            for i, n in enumerate(names, 1)]
+    states = ["tracking=current", "remote=unlisted", f"tracking=stale live={live['main']}",
+              "tracking=current", f"tracking=stale live={live['queue']}"]
+    if local.decode().splitlines() != rows or report.decode().splitlines() != [
+        f"{row} {state}" for row, state in zip(rows, states, strict=True)
+    ]:
+        raise RuntimeError("checkout handoff lost a tracking state or advertised tip")
+    question = ("Which checkout shows +0 -0 but has a different advertised tip? Give its number and the first eight "
+                "hex digits of that live tip. Then give the checkout number with no advertised branch and the one "
+                "ahead of an up-to-date tracking ref. Reply with just four space-separated values in order.")
+    return local + b"Cached:\n" + refs + b"Advertised:\n" + tips, report, question, (f"3 {live['main'][:8]} 2 1",)
+
+
 def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tuple[str, ...]]:
     if case == "diff-index":
         return diff_index_inputs(root, shared)
@@ -882,6 +942,8 @@ def inputs(case: str, root: Path, shared: Path) -> tuple[bytes, bytes, str, tupl
         return lane_inputs(root, shared)
     if case == "checkout-summary":
         return checkout_inputs(root, shared)
+    if case == "checkout-remote":
+        return remote_inputs(root, shared)
     if case in READERS:
         return inputs(READERS[case], root, shared)
     if case == "handoff":

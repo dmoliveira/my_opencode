@@ -41,6 +41,8 @@ request](#one-request-handoffs) with a separate file read.
 `lane-tips` compares [two reports about the same four writers](#verified-writer-tips).
 `checkout-summary` compares [three local checkout reports](#local-checkout-handoffs)
 with Git's file-by-file status for the same roots.
+`checkout-remote` compares [live tracking checks](#live-remote-handoffs)
+with a local summary and two lists of refs.
 `ci-brief` holds the reader fixed and compares [two CI handoffs](#compact-ci-handoffs).
 `diff-index` compares all change samples with a [file index and one hunk](#indexed-git-diffs).
 `diff-hunk` compares [two replays from the same patch row](#reviewing-one-git-hunk).
@@ -239,6 +241,48 @@ exact answers, one turn each, with no tools or cache reads. Uncached input
 fell from 1,774 to 1,332 tokens (24.9%), and total tokens from 1,816 to
 1,374. Elapsed time fell from 5.417 to 5.022 seconds. **Strict evaluation
 failed** on per-task latency: −0.456 s baseline-first, +0.061 s candidate-first.
+
+### Live remote handoffs
+
+The local `+0 -0` counts can stay unchanged after someone pushes.
+Use the shared helper from `2be33bb6` to check the named remote without
+fetching or moving any local ref:
+
+```sh
+python3 "$shared/scripts/checkout_summary.py" --remote origin . ../client ../docs
+```
+
+`tracking=current` means the tracking ref matches the advertised tip.
+HEAD can still be ahead or behind. `tracking=stale live=OID` gives the
+different advertised tip. `tracking=unknown live=OID` means Git reported
+no local distance. `target=` shows the remote branch when it differs
+from the local label. `remote=unlisted` means the exact branch was not
+advertised. `remote=skipped` means this checkout had no matching upstream
+branch. A failed lookup stops the batch without a partial report.
+
+Across eight disposable worktrees on macOS, the previous local summary
+plus upstream mappings, tracking IDs where needed and remote listings
+took 1,553 bytes (1,133 with mappings known). The new report took 885
+bytes. Both mapped workflows made six remote queries. Ten alternating
+Python 3.12 pairs took 96.83 → 95.07 ms median using file transport.
+
+```sh
+python3 tests/benchmark_lean_flow.py --case checkout-remote --both-orders --model 'openai/gpt-6.3-astra#low' > checkout-remote.json
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input checkout-remote.json
+```
+
+The reader fixture has five worktrees with one known local remote. The
+baseline attaches the local summary, `show-ref` tracking IDs and one
+`ls-remote` branch list. The helper checks each worktree independently
+because remote configuration can differ. Preparing those reports outside
+the model timer took 63.67 → 92.94 ms median in ten alternating pairs.
+
+OpenCode 2.5.1 returned four exact answers in one request each, with no
+tools or cache reads. Evidence fell from 979 to 564 bytes and uncached
+input from 1,978 to 1,534 tokens (22.4%). Total tokens fell from 2,006
+to 1,562. Elapsed time fell from 6.285 to 5.010 s, but **strict evaluation
+failed** on one latency regression: −1.299 s baseline-first and +0.024 s
+candidate-first.
 
 ### Verified writer tips
 

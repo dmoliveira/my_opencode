@@ -372,6 +372,25 @@ class FlowBenchmarkTests(unittest.TestCase):
             self.assertEqual(list(root.iterdir()), [project])
             self.assertTrue((project / ".git/index").is_file())
 
+    def test_remote_checkout_rejects_the_cached_tip_as_an_advertised_tip(self):
+        original = flow.git
+
+        def stale(project, *args, **env):
+            data = original(project, *args, **env)
+            if args[0] != "ls-remote":
+                return data
+            cached = original(project, "rev-parse", "refs/remotes/origin/main").strip()
+            advertised, = [line.split()[0] for line in data.splitlines() if line.endswith(b"\trefs/heads/main")]
+            self.assertNotEqual(cached, advertised)
+            return data.replace(advertised, cached)
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(flow, "git", stale),
+            self.assertRaisesRegex(RuntimeError, "advertised branch list"),
+        ):
+            flow.inputs("checkout-remote", Path(tmp), Path.cwd())
+
     def test_lane_tips_hold_reader_fixed_and_reject_double_counting_overlaps(self):
         visits = []
         answer = "01234567 2 2 3 3 4"
