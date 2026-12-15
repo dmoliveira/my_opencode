@@ -33,6 +33,7 @@ from shared_memory_runtime import (  # type: ignore
     now_iso,
     upsert_memory_by_source,
 )
+from storage_defaults import DEFAULT_CLEANUP_DAYS
 
 DEFAULT_MEMORY_PATH = Path(
     os.environ.get(
@@ -404,7 +405,7 @@ def _parse_archive_options(
     if args:
         raise ValueError(f"unexpected argument: {args[0]}")
 
-    older_days = 30
+    older_days = DEFAULT_CLEANUP_DAYS
     if raw_older_days is not None:
         older_days = int(raw_older_days)
         if older_days < 1:

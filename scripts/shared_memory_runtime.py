@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from bounded_subprocess import BoundedCommandError, run_bounded  # type: ignore
+from storage_defaults import shared_memory_path
 
 try:
     import fcntl
@@ -20,12 +20,7 @@ except ImportError:  # pragma: no cover - connect_readonly rejects non-Unix host
     fcntl = None  # type: ignore[assignment]
 
 
-DEFAULT_DB_PATH = Path(
-    os.environ.get(
-        "MY_OPENCODE_SHARED_MEMORY_PATH",
-        "~/.config/opencode/my_opencode/runtime/shared_memory.db",
-    )
-).expanduser()
+DEFAULT_DB_PATH = shared_memory_path()
 
 SCHEMA_VERSION = 1
 LEGACY_SCHEMA_VERSION = 0
@@ -104,6 +99,8 @@ def _parse_iso(value: str | None) -> datetime | None:
 
 
 def _repo_root(cwd: Path, diagnostics: list[str] | None = None) -> str:
+    from bounded_subprocess import BoundedCommandError, run_bounded
+
     try:
         result = run_bounded(
             ["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
@@ -121,6 +118,8 @@ def _repo_root(cwd: Path, diagnostics: list[str] | None = None) -> str:
 
 
 def _repo_identity(cwd: Path, diagnostics: list[str] | None = None) -> str:
+    from bounded_subprocess import BoundedCommandError, run_bounded
+
     try:
         result = run_bounded(
             [

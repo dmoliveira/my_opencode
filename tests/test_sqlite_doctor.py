@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import time
@@ -82,7 +83,7 @@ class SqliteDoctorTest(unittest.TestCase):
             patch.object(self.module, "_shared_memory_store", return_value=shared),
             patch.object(self.module, "_codememory_store", return_value=codememory),
         ):
-            report = self.module.build_report()
+            report = self.module.build_report(owner_config={"state": "unavailable"})
 
         self.assertEqual("FAIL", report["result"])
         self.assertEqual(
@@ -92,6 +93,29 @@ class SqliteDoctorTest(unittest.TestCase):
         self.assertEqual(report["store_order"], list(report["stores"]))
         self.assertIn("shared_memory: needs attention", report["warnings"])
         self.assertIn("codememory: plan is unhealthy", report["problems"])
+
+    def test_owner_config_is_fresh_shared_once_and_not_part_of_the_report(self) -> None:
+        configs = [
+            {"state": "resolved", "backend": "postgres", "path": "PRIVATE-FIRST"},
+            {"state": "unavailable", "backend": None, "path": "PRIVATE-SECOND"},
+        ]
+        store = {"result": "PASS"}
+        with (
+            patch.object(self.module, "_session_reports", return_value=(store, store)),
+            patch.object(self.module, "_shared_memory_store", return_value=store),
+            patch.object(self.module, "codememory_config", side_effect=configs) as resolve,
+            patch.object(
+                self.module, "_codememory_store", wraps=self.module._codememory_store
+            ) as inspect,
+        ):
+            for expected in configs:
+                report, owner = self.module.build_report_with_config()
+                self.assertIs(owner, expected)
+                self.assertIs(inspect.call_args.args[0], owner)
+                self.assertNotIn("PRIVATE-", json.dumps(report))
+            report = self.module.build_report(owner_config=configs[0])
+            self.assertNotIn("PRIVATE-", json.dumps(report))
+            self.assertEqual(2, resolve.call_count)
 
     def test_runtime_and_private_sidecars_are_pass(self) -> None:
         report = self._session_report()
@@ -301,7 +325,7 @@ class SqliteDoctorTest(unittest.TestCase):
             patch.object(
                 resource, "setrlimit", create=True, side_effect=ValueError("unsupported")
             ),
-            patch.object(self.module.sqlite3, "connect") as connect,
+            patch.object(sqlite3, "connect") as connect,
         ):
             heap = connect.return_value.execute.return_value.fetchone
             for value in (None, (0,), (True,), (129 * 1024 * 1024,)):

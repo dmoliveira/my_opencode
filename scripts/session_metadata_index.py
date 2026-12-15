@@ -12,7 +12,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator
 
-from config_reader import load_layered_config  # type: ignore
 from session_sidecar_security import (  # type: ignore
     SidecarSecurityError,
     SidecarSnapshot,
@@ -22,6 +21,7 @@ from session_sidecar_security import (  # type: ignore
     read_private_bytes,
     secure_sidecar_lock,
 )
+from storage_defaults import session_index_policy as _load_policy
 
 
 class SessionIndexError(ValueError):
@@ -140,28 +140,6 @@ def _session_id(timestamp: str, cwd: str) -> str:
         return explicit
     ts = _parse_iso(timestamp) or _utc_now()
     return f"{cwd}::{ts.isoformat()}::{uuid.uuid4().hex}"
-
-
-def _load_policy() -> dict[str, int]:
-    policy = {
-        "max_sessions": 120,
-        "max_age_days": 30,
-        "max_events_per_session": 24,
-        "max_reasons_per_session": 12,
-        "max_plan_ids_per_session": 12,
-    }
-    try:
-        config, _ = load_layered_config()
-    except Exception:
-        return policy
-    section = config.get("session_index")
-    if not isinstance(section, dict):
-        return policy
-    for key in policy:
-        value = section.get(key)
-        if isinstance(value, int) and value > 0:
-            policy[key] = value
-    return policy
 
 
 @contextmanager

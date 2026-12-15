@@ -11,10 +11,9 @@ import os
 import stat
 from typing import Any
 
-import memory_lifecycle_command
-import session_metadata_index
 import sqlite_doctor_command as doctor
-from sqlite_doctor_command import _safe_path, codememory_config as _owner_config
+from sqlite_doctor_command import _safe_path
+from storage_defaults import DEFAULT_CLEANUP_DAYS, session_index_policy
 
 STORE_ORDER = doctor.STORE_ORDER
 VALID_HEALTH = {"PASS", "WARN", "FAIL"}
@@ -85,7 +84,7 @@ def _health(store: Any) -> str:
 
 def _retention() -> dict[str, dict[str, Any]]:
     try:
-        policy = session_metadata_index._load_policy()
+        policy = session_index_policy()
         allowed = (
             "max_sessions",
             "max_age_days",
@@ -104,9 +103,7 @@ def _retention() -> dict[str, dict[str, Any]]:
     except (OSError, ValueError, TypeError, KeyError):
         sidecars = {"state": "unknown", "values": None}
     try:
-        _, _, days, _, _ = memory_lifecycle_command._parse_archive_options(
-            [], cleanup=True
-        )
+        days = DEFAULT_CLEANUP_DAYS
         if type(days) is not int or days < 1:
             raise ValueError("invalid cleanup default")
         shared = {
@@ -323,8 +320,8 @@ def main(argv: list[str]) -> int:
         print("usage: /doctor sqlite status [--json] [--redact]")
         return 2
     try:
-        owner = _owner_config()
-        report = build_status(doctor.build_report(owner_config=owner), owner)
+        diagnostics, owner = doctor.build_report_with_config()
+        report = build_status(diagnostics, owner)
     except Exception:  # noqa: BLE001 - owner failures must not echo sensitive paths or content
         report = build_status({}, {})
     if "--redact" in argv:

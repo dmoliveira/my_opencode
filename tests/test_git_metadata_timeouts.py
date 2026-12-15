@@ -53,20 +53,12 @@ class GitMetadataTimeoutTest(unittest.TestCase):
 
         diagnostics: list[str] = []
         cwd = Path("/tmp/shared-memory-fallback")
-        with patch.object(
-            shared_memory_runtime,
-            "run_bounded",
-            side_effect=fail_for_operation,
-        ):
+        with patch("bounded_subprocess.run_bounded", side_effect=fail_for_operation):
             self.assertEqual(str(cwd), shared_memory_runtime._repo_root(cwd, diagnostics))
         self.assertEqual(["shared_memory_git_repo_root_timeout"], diagnostics)
 
         diagnostics = []
-        with patch.object(
-            shared_memory_runtime,
-            "run_bounded",
-            side_effect=fail_for_operation,
-        ):
+        with patch("bounded_subprocess.run_bounded", side_effect=fail_for_operation):
             self.assertEqual(
                 str(cwd), shared_memory_runtime._repo_identity(cwd, diagnostics)
             )
