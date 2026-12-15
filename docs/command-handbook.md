@@ -411,6 +411,27 @@ If `/digest run` detects a corrupt session index, it leaves the active bytes unc
 
 If you inspect the runtime SQLite store directly, see `docs/runtime-db-schema.md` for the current table layout, JSON paths, and safe query patterns.
 
+## Delivery and release readiness
+
+For a handoff or shipping decision, run just the delivery, ship, release-train
+and hotfix checks:
+
+```text
+/doctor run --profile ops --json --brief
+```
+
+Read `ops_readiness.latest.delivery.status` and
+`ops_readiness.latest.ship.latest_delivery.handoff_to` for the latest handoff.
+The exit code and `result` cover the selected checks only. Inspect `checks`
+for `SKIP` when an optional backend is missing. The ops profile does not run
+the background doctor.
+
+`--json --brief` works with `ops`, `core` and the default `full` profile.
+It keeps check verdicts, exit codes, warnings, problems and readiness, but
+omits raw child output, nested reports and release history. Drop `--brief`
+for the detailed evidence. Omitting `--profile ops` runs the full diagnostic,
+including the background check described below.
+
 ## SQLite store doctor
 
 Use the focused store dashboard when one diagnosis must cover every local persistence boundary:

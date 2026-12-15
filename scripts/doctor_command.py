@@ -13,6 +13,7 @@ DEFAULT_CHECK_TIMEOUT_SECONDS = 30
 GATEWAY_DOCTOR_TIMEOUT_SECONDS = 240
 DOCTOR_PROFILES = {
     "core": ["mcp", "plugin", "notify", "digest", "telemetry", "bg"],
+    "ops": ["delivery", "ship", "release-train", "hotfix"],
     "full": [],
 }
 
@@ -545,22 +546,18 @@ CHECKS = [
 
 
 def usage() -> int:
-    print(
-        "usage: /doctor status | /doctor help | /doctor run [--json] [--profile <core|full>] "
-        "[--gateway-contract-smoke] | "
-        "/doctor sqlite [status [--redact]] [--json] | "
-        "/doctor reason-codes [--diff <path>] [--write <path>] [--json]"
-    )
+    print_help()
     return 2
 
 
 def print_help() -> int:
     print(
-        "usage: /doctor status | /doctor help | /doctor run [--json] [--profile <core|full>] "
+        "usage: /doctor status | /doctor help | /doctor run [--json [--brief]] [--profile <core|ops|full>] "
         "[--gateway-contract-smoke] | "
         "/doctor sqlite [status [--redact]] [--json] | "
         "/doctor reason-codes [--diff <path>] [--write <path>] [--json]"
     )
+    print("ops: delivery, ship, release-train and hotfix only; --json --brief omits raw reports and release entries")
     return 0
 
 
@@ -805,7 +802,30 @@ def run_check(entry: dict) -> dict:
     return item
 
 
-def summarize(items: list[dict]) -> dict:
+def brief_check(item: dict) -> dict:
+    """Keep the verdict and its cause without duplicating the child report."""
+    fields = (
+        "name",
+        "ok",
+        "exit_code",
+        "normalized_result",
+        "skipped",
+        "skip_reason",
+        "timeout",
+        "timeout_seconds",
+        "parse_error",
+    )
+    check = {key: item[key] for key in fields if key in item}
+    raw = item.get("raw_report_result")
+    if isinstance(raw, str) and raw != item.get("normalized_result"):
+        check["raw_report_result"] = raw
+    report = item.get("report")
+    if isinstance(report, dict) and isinstance(report.get("reason_code"), str):
+        check["reason_code"] = report["reason_code"]
+    return check
+
+
+def summarize(items: list[dict], *, brief: bool = False) -> dict:
     failed = [item for item in items if not item.get("ok")]
     warnings = []
     problems = []
@@ -823,7 +843,7 @@ def summarize(items: list[dict]) -> dict:
                 target = warnings if item.get("skipped") else problems
                 target.append(f"{item['name']}: {problem}")
 
-    ops_names = {"delivery", "ship", "release-train", "hotfix"}
+    ops_names = DOCTOR_PROFILES["ops"]
     ops_checks = [item for item in items if item.get("name") in ops_names]
     ops_summary: dict[str, object] = {
         "available": len(ops_checks),
@@ -849,10 +869,17 @@ def summarize(items: list[dict]) -> dict:
         ):
             latest["delivery"] = report.get("latest_run")
         if item.get("name") == "ship":
+            context = report.get("release_context")
+            if brief and isinstance(context, dict):
+                context = {
+                    key: context[key]
+                    for key in ("base_tag", "head", "entry_count")
+                    if key in context
+                }
             ship_snapshot = {
                 "latest_delivery": report.get("latest_delivery"),
                 "release_train_ready": report.get("release_train_ready"),
-                "release_context": report.get("release_context"),
+                "release_context": context,
             }
             latest["ship"] = ship_snapshot
         if item.get("name") == "hotfix" and isinstance(
@@ -867,7 +894,7 @@ def summarize(items: list[dict]) -> dict:
 
     return {
         "result": "PASS" if not failed else "FAIL",
-        "checks": items,
+        "checks": [brief_check(item) for item in items] if brief else items,
         "failed_count": len(failed),
         "warning_count": len(warnings),
         "warnings": warnings,
@@ -931,6 +958,7 @@ def print_human(summary: dict) -> int:
 
 def command_run(argv: list[str]) -> int:
     json_output = "--json" in argv
+    brief = False
     profile = "full"
     gateway_contract_smoke = False
     filtered: list[str] = []
@@ -938,6 +966,10 @@ def command_run(argv: list[str]) -> int:
     while idx < len(argv):
         token = argv[idx]
         if token == "--json":
+            idx += 1
+            continue
+        if token == "--brief":
+            brief = True
             idx += 1
             continue
         if token == "--gateway-contract-smoke":
@@ -952,7 +984,7 @@ def command_run(argv: list[str]) -> int:
             continue
         filtered.append(token)
         idx += 1
-    if filtered:
+    if filtered or (brief and not json_output):
         return usage()
 
     try:
@@ -963,11 +995,15 @@ def command_run(argv: list[str]) -> int:
         return usage()
 
     items = [run_check(entry) for entry in entries]
-    summary = summarize(items)
+    summary = summarize(items, brief=brief)
     summary["profile"] = profile
 
     if json_output:
-        print(json.dumps(summary, indent=2))
+        if brief:
+            summary["brief"] = True
+            print(json.dumps(summary, separators=(",", ":")))
+        else:
+            print(json.dumps(summary, indent=2))
         return 0 if summary["result"] == "PASS" else 1
 
     return print_human(summary)

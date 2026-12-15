@@ -2083,6 +2083,33 @@ ordinary handoffs. Separate full self-tests passed but took 68.9 and
 117.3 s; other child commands alone went from 54.6 to 93.2 s. Use the
 paired measurements for CLI costs, not a prediction of suite wall time.
 
+### Doctor handoff evidence
+
+For a delivery handoff, ask for just the four checks behind `ops_readiness`:
+
+```sh
+python3 scripts/doctor_command.py run --profile ops --json --brief
+```
+
+`--profile ops` selects the checks. `--brief` reduces the JSON returned to
+the caller. With either option, read `profile` and the individual verdicts:
+an ops pass says nothing about unrelated checks, and optional checks can
+be skipped. The self-test uses this query at the pending handoff and still
+runs the full and core profiles later.
+
+Four paired local runs against `b8c47e0f` used both orders on Python 3.12
+and 3.14. Each arm restored the same 2,138-commit checkout, paths, pending
+delivery, hotfix record and process fixtures. Median time went from
+7.029 s for full JSON to 0.934 s for brief ops. Median output went from
+443,729 to 2,048 bytes. The four verdicts, warnings, problems and latest
+handoff matched. The full profile failed on unrelated checks; the ops
+profile passed. A missing workflow backend failed both profiles.
+
+For the same 44 checks, full JSON with `--brief` took 8,117 bytes instead
+of 443,729 in the fixture. The detailed report includes the release draft
+in child stdout, the parsed report and the readiness summary. Brief output
+keeps its base, head and entry count. These are CLI bytes, not model tokens.
+
 ## Model routing
 
 To change only the model, use `--candidate-model` instead of `--baseline`.
