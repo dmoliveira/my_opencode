@@ -21,7 +21,7 @@ class RuntimeArtifactPermissionsTest(unittest.TestCase):
     def _module(self):
         if str(SCRIPTS_DIR) not in sys.path:
             sys.path.insert(0, str(SCRIPTS_DIR))
-        return importlib.reload(importlib.import_module("session_command"))
+        return importlib.reload(importlib.import_module("session_runtime"))
 
     def _run_json(self, callback, arguments: list[str]) -> tuple[int, dict]:
         with contextlib.redirect_stdout(io.StringIO()) as output:

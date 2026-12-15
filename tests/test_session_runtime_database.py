@@ -68,7 +68,7 @@ class RuntimeDatabaseConnectionTest(unittest.TestCase):
     def _module(self):
         if str(SCRIPTS_DIR) not in sys.path:
             sys.path.insert(0, str(SCRIPTS_DIR))
-        return importlib.reload(importlib.import_module("session_command"))
+        return importlib.reload(importlib.import_module("session_runtime"))
 
     def test_runtime_path_prefers_explicit_overrides_without_fallback(self) -> None:
         module = self._module()
@@ -694,7 +694,10 @@ class RuntimeDatabaseConnectionTest(unittest.TestCase):
                 ) as caught:
                     module._backup_runtime_database(db_path)
 
-            self.assertIsInstance(caught.exception.__cause__, module.RuntimeSnapshotError)
+            self.assertIsInstance(
+                caught.exception.__cause__,
+                importlib.import_module("runtime_history_snapshot").RuntimeSnapshotError,
+            )
             self.assertEqual(
                 str(caught.exception.__cause__.__cause__), "injected destination open failure"
             )
@@ -742,7 +745,10 @@ class RuntimeDatabaseConnectionTest(unittest.TestCase):
                 ) as caught:
                     module._backup_runtime_database(db_path)
 
-            self.assertIsInstance(caught.exception.__cause__, module.RuntimeSnapshotError)
+            self.assertIsInstance(
+                caught.exception.__cause__,
+                importlib.import_module("runtime_history_snapshot").RuntimeSnapshotError,
+            )
             self.assertEqual(
                 str(caught.exception.__cause__.__cause__), "injected backup interruption"
             )
@@ -2734,7 +2740,7 @@ class RuntimeDatabaseConnectionTest(unittest.TestCase):
         if str(SCRIPTS_DIR) not in sys.path:
             sys.path.insert(0, str(SCRIPTS_DIR))
         gateway = importlib.reload(importlib.import_module("gateway_command"))
-        session = importlib.import_module("session_command")
+        session = importlib.import_module("session_runtime")
         runtime = {
             "stuck_findings": [
                 {

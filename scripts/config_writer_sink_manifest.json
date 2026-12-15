@@ -3007,7 +3007,7 @@
   },
   {
     "language": "python",
-    "file": "session_command.py",
+    "file": "session_runtime.py",
     "function": "_backup_runtime_database",
     "kind": "os.open",
     "destination": "backup_path.name",
@@ -3016,7 +3016,7 @@
   },
   {
     "language": "python",
-    "file": "session_command.py",
+    "file": "session_runtime.py",
     "function": "_backup_runtime_database",
     "kind": "os.open",
     "destination": "db_path.parent",

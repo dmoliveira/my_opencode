@@ -1216,7 +1216,7 @@ def runtime_session_health_summary(
     sample_limit: int | None = None,
 ) -> dict[str, Any]:
     # Only Doctor needs the runtime database, SQLite and session recovery code.
-    import session_command as session
+    import session_runtime as session
 
     if db_path is None:
         db_path = session.resolve_runtime_db_path()
@@ -3104,12 +3104,14 @@ def command_doctor(
             f"{key}={value}" for key, value in issue_type_counts.items() if value
         ) or "unknown"
         problems.append(
-            f"runtime session health scan found {targeted_stuck_count} actionable stuck runtime finding(s) older than {int(session_health.get('stale_seconds') or GATEWAY_DOCTOR_STALE_SECONDS)}s ({summary})"
+            f"runtime session health scan found {targeted_stuck_count} actionable stuck "
+            f"runtime finding(s) older than {session_health['stale_seconds']}s ({summary})"
         )
     generic_stale_count = int(session_health.get("generic_stale_count") or 0)
     if generic_stale_count >= 1 and not session_health_problems:
         warnings.append(
-            f"runtime session health scan found {generic_stale_count} generic stale assistant/runtime session(s) older than {int(session_health.get('stale_seconds') or GATEWAY_DOCTOR_STALE_SECONDS)}s"
+            f"runtime session health scan found {generic_stale_count} generic stale "
+            f"assistant/runtime session(s) older than {session_health['stale_seconds']}s"
         )
 
     remediation_commands: list[str] = []

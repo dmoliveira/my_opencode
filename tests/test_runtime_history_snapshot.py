@@ -29,7 +29,7 @@ class RuntimeHistorySnapshotTest(unittest.TestCase):
     def _session_module(self):
         if str(SCRIPTS_DIR) not in sys.path:
             sys.path.insert(0, str(SCRIPTS_DIR))
-        return importlib.reload(importlib.import_module("session_command"))
+        return importlib.reload(importlib.import_module("session_runtime"))
 
     def _write_fake_opencode(
         self, path: Path, *, fail_query: bool = False, version: str = "1.18.10-test"

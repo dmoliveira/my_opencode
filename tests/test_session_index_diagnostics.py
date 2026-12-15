@@ -22,7 +22,7 @@ class SessionIndexDiagnosticsTest(unittest.TestCase):
     def _session_module(self):
         if str(SCRIPTS_DIR) not in sys.path:
             sys.path.insert(0, str(SCRIPTS_DIR))
-        return importlib.reload(importlib.import_module("session_command"))
+        return importlib.reload(importlib.import_module("session_runtime"))
 
     def test_plain_session_readers_fail_before_command_specific_rendering(self) -> None:
         module = self._session_module()
