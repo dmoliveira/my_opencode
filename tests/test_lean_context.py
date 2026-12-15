@@ -231,6 +231,44 @@ class ContextTests(unittest.TestCase):
             self.assertIn("57,591 growth + 0 prior-size gap", text)
         self.assertEqual(recent_growth(steps, 174120), ("", 0))
 
+    def test_shrink_followups_distinguish_peak_cost_from_the_worst_subsequent_gap(self):
+        steps = [
+            {"prompt": 118612, "cacheRead": 116856},
+            {"prompt": 116751, "cacheRead": 0, "primary": "reasoning"},
+            {"prompt": 123899, "cacheRead": 116748},
+            {"prompt": 177808, "cacheRead": 123899},
+            {"prompt": 167421, "cacheRead": 4864, "primary": "chat", "label": "PRIVATE"},
+            {"prompt": 172318, "cacheRead": 167418},
+        ]
+        for brief in (True, False):
+            text = "\n".join(cache_breakdown(steps, brief=brief))
+            self.assertIn("shrink 279,308 (2 steps); peak 162,557 at step 5 (chat)", text)
+            self.assertIn("prompt 177,808 → 167,421, read 4,864; next read 167,418", text)
+            self.assertIn("After shrinks (≥2,048 uncached): 2/2 comparable; max gap 3 after step 2", text)
+            self.assertIn("65,954 growth + 6 prior-size gap", text)
+            self.assertNotIn("PRIVATE", text)
+
+    def test_shrink_followups_require_adjacent_valid_counters_and_count_zero(self):
+        head = [{"prompt": 6000, "cacheRead": 5000, "seq": 6},
+                {"prompt": 5000, "cacheRead": 2952, "seq": 8, "delta": -1000}]
+        next_step = {"prompt": 5500, "cacheRead": 5200, "seq": 10}
+        for tail in ([], [None, next_step], [{**next_step, "primary": "compaction"}],
+                     [{**next_step, "seq": 8}], [{**next_step, "delta": 501}],
+                     [{**next_step, "prompt": 4800, "cacheRead": 4600}],
+                     [{**next_step, "cacheRead": False}], [{**next_step, "cacheRead": 5501}]):
+            with self.subTest(tail=tail):
+                lines = cache_breakdown(head + tail)
+                self.assertIn("After shrinks (≥2,048 uncached): 0/1 comparable", lines)
+                self.assertNotIn("next read", "\n".join(lines))
+        self.assertIn("After shrinks (≥2,048 uncached): 1/1 comparable; max gap 0", cache_breakdown(head + [next_step]))
+        zero = cache_breakdown(head + [{**next_step, "cacheRead": 0}])
+        self.assertIn("After shrinks (≥2,048 uncached): 1/1 comparable; max gap 5,000 after step 2", zero)
+        self.assertIn("read 2,952; next read 0", "\n".join(zero))
+        for change in ({"cacheRead": 2953}, {"primary": "compaction"}, {"delta": -999}, {"seq": 5}):
+            text = "\n".join(cache_breakdown([head[0], {**head[1], **change}, next_step]))
+            self.assertNotIn("After shrinks", text)
+            self.assertNotIn("next read", text)
+
     def test_unpaired_input_distinguishes_checkpoint_from_inconsistent_and_missing_steps(self):
         steps = [
             {"prompt": 8000, "cacheRead": 6000},

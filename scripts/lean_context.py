@@ -141,11 +141,11 @@ def prompt_change(before: dict, after: dict) -> int | None:
     return delta if type(delta) is int and delta == current - previous else None
 
 
-def gap_context(steps: list[dict], index: int) -> str:
+def gap_context(steps: list[dict], index: int, *, include_next: bool = True) -> str:
     """Describe the measured pair and at most its immediate, comparable successor."""
     before, step = steps[index - 1], steps[index]
     text = f", prompt {before['prompt']:,} → {step['prompt']:,}, read {step['cacheRead']:,}"
-    if index + 1 < len(steps):
+    if include_next and index + 1 < len(steps):
         following = steps[index + 1]
         delta = prompt_change(step, following)
         read = step_read(following)
@@ -163,6 +163,9 @@ def cache_breakdown(steps: list[dict], *, brief: bool = False) -> list[str]:
     unpaired: Counter[str] = Counter()
     occurrences: Counter[str] = Counter()
     peak_unpaired = (0, "")
+    costly_shrinks = comparable = 0
+    last_costly_shrink = None
+    worst_after_shrink = (0, 0)
     pairs = hits = reads = growth = gap = 0
     peak_growth = peak_gap = (0, "")
     gap_index = 0
@@ -189,11 +192,15 @@ def cache_breakdown(steps: list[dict], *, brief: bool = False) -> list[str]:
             kind = "compaction" if primary == "compaction" else "other"
             if delta is not None:
                 kind = "shrink"
+                if uncached >= LARGE_GAP:
+                    costly_shrinks += 1
+                    last_costly_shrink = index
             unpaired[kind] += uncached
             occurrences[kind] += 1
             if uncached > peak_unpaired[0]:
-                previous = f"{prompt - delta:,} → " if delta is not None else ""
-                peak_unpaired = uncached, f"{where}, prompt {previous}{prompt:,}, read {read:,}"
+                detail = (gap_context(steps, index, include_next=uncached >= LARGE_GAP)
+                          if delta is not None else f", prompt {prompt:,}, read {read:,}")
+                peak_unpaired = uncached, where + detail
             continue
         pairs += 1
         hits += read > 0
@@ -204,6 +211,11 @@ def cache_breakdown(steps: list[dict], *, brief: bool = False) -> list[str]:
         shortfall = uncached - added
         growth += added
         gap += shortfall
+        # Only the immediate, validated pair counts. Its gap is already in the total.
+        if index - 1 == last_costly_shrink:
+            comparable += 1
+            if shortfall > worst_after_shrink[0]:
+                worst_after_shrink = shortfall, index  # Previous step, one-based.
         if shortfall > peak_gap[0]:
             peak_gap = shortfall, where
             gap_index = index
@@ -232,6 +244,12 @@ def cache_breakdown(steps: list[dict], *, brief: bool = False) -> list[str]:
         amount, where = peak_unpaired
         peak = f"; peak {amount:,} at {where}" if amount else ""
         lines.append("Unpaired input: " + ", ".join(groups) + peak)
+    if costly_shrinks:
+        summary = f"After shrinks (≥{LARGE_GAP:,} uncached): {comparable}/{costly_shrinks} comparable"
+        if comparable:
+            amount, step = worst_after_shrink
+            summary += f"; max gap {amount:,}" + (f" after step {step}" if amount else "")
+        lines.append(summary)
     if not pairs:
         return [*lines, f"Cache: no comparable follow-ups; {omitted}."]
     split = f"Follow-ups: {growth + gap:,} = {growth:,} growth + {gap:,} prior-size gap"

@@ -313,6 +313,14 @@ the most expensive unpaired step and its cache read. A category like
 `chat` describes that step; it does not identify why reuse changed.
 See the [two-turn comparison](lean-harness.md#shrinking-requests-and-resumed-sessions).
 
+When a prompt shrinks and costs at least 2,048 uncached tokens,
+`After shrinks` shows how often the **very next** request was comparable.
+For example, `2/2 comparable; max gap 3 after step 25` means both next
+reads came within three tokens of the reduced prompt size or exceeded it.
+The gap is already included in `Follow-ups`. `0/1 comparable` means
+there is no usable next read, not a zero read. See the
+[measured example](lean-harness.md#cache-reads-after-a-shrink).
+
 Both forms of `BRIEF=1` compare up to eight consecutive steps ending at the last
 measurement. The recent line distinguishes prompt growth from input
 excluding cache reads. It stops at a reset, missing measurement or
