@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from itertools import groupby
 from pathlib import Path
 
 
@@ -25,6 +26,7 @@ def script_path(name: str) -> Path:
 CHECKS = [
     {
         "name": "mcp",
+        "parallel": True,
         "kind": "doctor-json",
         "command": [
             sys.executable,
@@ -35,6 +37,7 @@ CHECKS = [
     },
     {
         "name": "plugin",
+        "parallel": True,
         "kind": "doctor-json",
         "command": [
             sys.executable,
@@ -45,6 +48,7 @@ CHECKS = [
     },
     {
         "name": "notify",
+        "parallel": True,
         "kind": "doctor-json",
         "command": [
             sys.executable,
@@ -55,6 +59,7 @@ CHECKS = [
     },
     {
         "name": "digest",
+        "parallel": True,
         "kind": "doctor-json",
         "command": [
             sys.executable,
@@ -65,6 +70,7 @@ CHECKS = [
     },
     {
         "name": "telemetry",
+        "parallel": True,
         "kind": "doctor-json",
         "command": [
             sys.executable,
@@ -96,6 +102,7 @@ CHECKS = [
     },
     {
         "name": "quality",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("quality_command.py")),
@@ -108,6 +115,7 @@ CHECKS = [
     },
     {
         "name": "devtools",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("devtools_command.py")),
@@ -120,6 +128,7 @@ CHECKS = [
     },
     {
         "name": "nvim",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("nvim_integration_command.py")),
@@ -132,6 +141,7 @@ CHECKS = [
     },
     {
         "name": "refactor-lite",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("refactor_lite_command.py")),
@@ -147,6 +157,7 @@ CHECKS = [
     },
     {
         "name": "hooks",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("hooks_command.py")),
@@ -159,6 +170,7 @@ CHECKS = [
     },
     {
         "name": "model-routing",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("model_routing_command.py")),
@@ -171,6 +183,7 @@ CHECKS = [
     },
     {
         "name": "auto-slash-keyword",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("keyword_mode_command.py")),
@@ -184,6 +197,7 @@ CHECKS = [
     },
     {
         "name": "auto-slash",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("auto_slash_command.py")),
@@ -196,6 +210,7 @@ CHECKS = [
     },
     {
         "name": "rules",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("rules_command.py")),
@@ -208,6 +223,7 @@ CHECKS = [
     },
     {
         "name": "resilience",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("context_resilience_command.py")),
@@ -220,6 +236,7 @@ CHECKS = [
     },
     {
         "name": "browser",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("browser_command.py")),
@@ -232,6 +249,7 @@ CHECKS = [
     },
     {
         "name": "session",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("session_command.py")),
@@ -244,6 +262,7 @@ CHECKS = [
     },
     {
         "name": "autopilot",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("autopilot_command.py")),
@@ -256,6 +275,7 @@ CHECKS = [
     },
     {
         "name": "autoflow",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("autoflow_command.py")),
@@ -268,6 +288,7 @@ CHECKS = [
     },
     {
         "name": "claims",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("claims_command.py")),
@@ -280,6 +301,7 @@ CHECKS = [
     },
     {
         "name": "audit",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("audit_command.py")),
@@ -292,6 +314,7 @@ CHECKS = [
     },
     {
         "name": "governance",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("governance_command.py")),
@@ -304,6 +327,7 @@ CHECKS = [
     },
     {
         "name": "workflow",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("workflow_command.py")),
@@ -316,6 +340,7 @@ CHECKS = [
     },
     {
         "name": "start-work",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("start_work_command.py")),
@@ -328,6 +353,7 @@ CHECKS = [
     },
     {
         "name": "daemon",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("daemon_command.py")),
@@ -340,6 +366,7 @@ CHECKS = [
     },
     {
         "name": "delivery",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("delivery_command.py")),
@@ -352,6 +379,7 @@ CHECKS = [
     },
     {
         "name": "agent-pool",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("agent_pool_command.py")),
@@ -388,6 +416,7 @@ CHECKS = [
     },
     {
         "name": "hook-learning",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("hook_learning_command.py")),
@@ -400,6 +429,7 @@ CHECKS = [
     },
     {
         "name": "pr-review",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("pr_review_command.py")),
@@ -412,6 +442,7 @@ CHECKS = [
     },
     {
         "name": "ship",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("ship_command.py")),
@@ -424,6 +455,7 @@ CHECKS = [
     },
     {
         "name": "release-train",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("release_train_command.py")),
@@ -436,6 +468,7 @@ CHECKS = [
     },
     {
         "name": "hotfix",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("hotfix_command.py")),
@@ -448,6 +481,7 @@ CHECKS = [
     },
     {
         "name": "health",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("health_command.py")),
@@ -460,6 +494,7 @@ CHECKS = [
     },
     {
         "name": "learn",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("learn_command.py")),
@@ -472,6 +507,7 @@ CHECKS = [
     },
     {
         "name": "budget",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("budget_command.py")),
@@ -484,6 +520,7 @@ CHECKS = [
     },
     {
         "name": "todo",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("todo_command.py")),
@@ -496,6 +533,7 @@ CHECKS = [
     },
     {
         "name": "resume",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("resume_command.py")),
@@ -508,6 +546,7 @@ CHECKS = [
     },
     {
         "name": "safe-edit",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("safe_edit_command.py")),
@@ -520,6 +559,7 @@ CHECKS = [
     },
     {
         "name": "lsp",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("lsp_command.py")),
@@ -532,6 +572,7 @@ CHECKS = [
     },
     {
         "name": "checkpoint",
+        "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("checkpoint_command.py")),
@@ -802,6 +843,23 @@ def run_check(entry: dict) -> dict:
     return item
 
 
+def run_checks(entries: list[dict], *, workers: int) -> list[dict]:
+    """Overlap adjacent independent probes, returning results in profile order."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    # Opt in only. Background jobs and Gateway can create state, and the
+    # memory checks can initialize or migrate the same database. Drain each
+    # group before starting any of these or a newly added check.
+    items: list[dict] = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for parallel, group in groupby(entries, key=lambda e: e.get("parallel", False)):
+            if parallel:
+                items.extend(pool.map(run_check, group))
+            else:
+                items.extend(map(run_check, group))
+    return items
+
+
 def brief_check(item: dict) -> dict:
     """Keep the verdict and its cause without duplicating the child report."""
     fields = (
@@ -994,7 +1052,8 @@ def command_run(argv: list[str]) -> int:
     except ValueError:
         return usage()
 
-    items = [run_check(entry) for entry in entries]
+    # The short ops profile also launches nested release and Git probes.
+    items = run_checks(entries, workers=2 if profile == "ops" else 3)
     summary = summarize(items, brief=brief)
     summary["profile"] = profile
 
