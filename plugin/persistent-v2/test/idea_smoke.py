@@ -107,7 +107,11 @@ def exercise(root):
                 "model": {"id": "mock", "providerID": "probe"},
             })["data"]["id"]
             route = f"/api/session/{session}"
-            with terminal(runtime, session) as (screen, _, slash):
+            with terminal(runtime, session) as (screen, tmux, slash):
+                def tasks(args=""):
+                    tmux("send-keys", "-l", f"/tasks {args}")
+                    tmux("send-keys", "Enter")
+
                 slash("status", name="idea")
                 screen("No Codememory store yet")
                 assert not store.exists() and not side
@@ -134,6 +138,12 @@ def exercise(root):
                 assert state.requests == 2 and len(side) == 1
                 assert side[0]["model"] == "gpt-6-luna" and side[0]["reasoning"]["effort"] == "low"
                 assert "SIDE_ONLY" in str(side) and "MAIN_ONLY" not in str(side) and not side[0].get("tools")
+                tasks("closed")
+                screen("Tasks (0)")
+                tmux("send-keys", "C-f")
+                screen("Tasks (2)")
+                tmux("send-keys", "Escape")
+                screen("Tasks (2)", present=False)
                 state.model.release()
                 runtime.mutate("POST", f"/api/experimental/session/{session}/wait")
                 screen("Input needed")
@@ -146,7 +156,38 @@ def exercise(root):
                 screen("Permissions · Read-only")
                 slash("p0 Unrelated follow-up", name="idea")
                 screen("does not allow /idea writes")
-                assert len(side) == 1
+
+                # The delivered task must still be visible after its offer is
+                # consumed. A different task in the same repo does not belong.
+                owner(binary, "done", "task_1", "--note", "Fixture complete")
+                owner(binary, "add", "task", "Unrelated task", "--summary", "Details " * 30)
+                tasks("session all")
+                snapshot = screen("Tasks (2)")
+                assert "Unrelated task" not in snapshot and "Build exporter" in snapshot
+                tmux("send-keys", "-l", "task_1")
+                tmux("send-keys", "Enter")
+                detail = screen("Lifetime")
+                assert "Opened" in detail and "Closed" in detail and "Write CSV output" in detail
+                tmux("send-keys", "Escape")
+                screen("Tasks (2)")
+                tmux("send-keys", "Escape")
+                screen("Tasks (2)", present=False)
+                (root / "bin/oc").unlink()
+                tasks()
+                screen("Cannot run oc")
+                (root / "bin/oc").symlink_to(binary)
+                tmux("send-keys", "Enter")
+                screen("Unrelated task")
+                tmux("send-keys", "C-f")
+                screen("Tasks (1)")
+                screen("Build exporter")
+                tmux("send-keys", "Escape")
+                screen("Tasks (1)", present=False)
+                tasks("log")
+                screen("Task read failures")
+                screen("Cannot run oc")
+                assert state.requests == 3 and len(side) == 1
+                assert "Build exporter" not in str(runtime.request("GET", route + "/context"))
         finally:
             state.stop()
             provider.shutdown()
@@ -160,4 +201,4 @@ if __name__ == "__main__":
     preflight(parent)
     with tempfile.TemporaryDirectory(prefix="idea-", dir=parent) as path:
         exercise(Path(path))
-    print("PASS: linked first use, busy TUI, isolated Luna request, deduplication, real oc priority/dependency and checkpoint pickup")
+    print("PASS: linked first use, isolated Luna, deduplication, checkpoint, /tasks filtering, details, retry and log")
