@@ -10,6 +10,8 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,7 +22,8 @@ if str(SCRIPTS) not in sys.path:
 
 import atomic_json_state
 import claims_command
-import workflow_command
+import delivery_command
+import workflow_runtime
 
 
 def run_claim_worker(start, results, environment, issue_id: str, owner: str) -> None:
@@ -51,6 +54,36 @@ def run_claim_worker(start, results, environment, issue_id: str, owner: str) -> 
 
 
 class ClaimsStatePersistenceTest(unittest.TestCase):
+    def test_incomplete_workflow_installation_fails_before_delivery_claim(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            launcher = root / "workflow_command.py"
+            runtime = root / "workflow_runtime.py"
+            with (
+                patch.object(delivery_command, "WORKFLOW_SCRIPT", launcher),
+                patch.object(delivery_command, "DEFAULT_STATE_PATH", root / "runs.json"),
+                patch.object(delivery_command, "entrypoint_model_routing", return_value={}),
+                patch.object(delivery_command, "run_json") as backend,
+            ):
+                for missing in (runtime, launcher):
+                    with self.subTest(missing=missing.name):
+                        launcher.touch()
+                        runtime.touch()
+                        missing.unlink()
+                        problem = f"missing scripts/{missing.name}"
+                        with redirect_stdout(StringIO()) as report:
+                            self.assertEqual(1, delivery_command.main(["doctor", "--json"]))
+                        self.assertIn(problem, json.loads(report.getvalue())["problems"])
+                        with redirect_stdout(StringIO()) as response:
+                            code = delivery_command.main([
+                                "start", "--issue", "item-1", "--by", "human:fixture",
+                                "--workflow", "plan.json", "--json",
+                            ])
+                        self.assertEqual(1, code)
+                        self.assertEqual(problem, json.loads(response.getvalue())["error"])
+                        backend.assert_not_called()
+                        self.assertFalse((root / "runs.json").exists())
+
     def test_atomic_save_never_exposes_truncated_generation(self) -> None:
         with tempfile.TemporaryDirectory(prefix="claims-atomic-test-") as raw_tmp:
             root = Path(raw_tmp)
@@ -131,11 +164,11 @@ class ClaimsStatePersistenceTest(unittest.TestCase):
                     state_path.write_bytes(content)
                     with (
                         patch.object(
-                            workflow_command, "DEFAULT_CLAIMS_PATH", state_path
+                            workflow_runtime, "DEFAULT_CLAIMS_PATH", state_path
                         ),
                         self.assertRaises(json.JSONDecodeError),
                     ):
-                        workflow_command.load_claim_rows()
+                        workflow_runtime.load_claim_rows()
                     self.assertEqual(content, state_path.read_bytes())
 
     def test_claims_and_agent_pool_commands_share_pool_transaction_lock(self) -> None:
