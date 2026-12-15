@@ -7,6 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from threading import Event, Lock
 from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +20,76 @@ import gateway_command  # type: ignore
 
 
 class DoctorCommandTest(unittest.TestCase):
+    def test_full_run_drains_checks_before_stateful_and_unknown_probes(self) -> None:
+        entries = list(doctor_command.CHECKS)
+        entries.insert(2, {"name": "unclassified", "kind": "doctor-json"})
+        names = [entry["name"] for entry in entries]
+        exclusive = {"bg", "gateway", "memory-lifecycle", "memory", "unclassified"}
+        started: set[str] = set()
+        finished: set[str] = set()
+        lock = Lock()
+        plugin_done = Event()
+
+        def probe(entry: dict) -> dict:
+            name = entry["name"]
+            with lock:
+                if name in exclusive:
+                    self.assertEqual(set(names[: names.index(name)]), finished)
+                    self.assertEqual(started, finished)
+                self.assertFalse((started - finished) & exclusive)
+                started.add(name)
+                self.assertLessEqual(len(started - finished), 3)
+            if name == "mcp":
+                self.assertTrue(plugin_done.wait(5), "independent checks did not overlap")
+            with lock:
+                finished.add(name)
+            if name == "plugin":
+                plugin_done.set()
+            return {"name": name, "ok": True, "report": {"warnings": [name]}}
+
+        output = StringIO()
+        with (
+            patch.object(doctor_command, "CHECKS", entries),
+            patch.object(doctor_command, "run_check", side_effect=probe),
+            redirect_stdout(output),
+        ):
+            code = doctor_command.main(["run", "--json"])
+        self.assertEqual(0, code)
+        data = json.loads(output.getvalue())
+        self.assertEqual(names, [check["name"] for check in data["checks"]])
+        self.assertEqual([f"{name}: {name}" for name in names], data["warnings"])
+
+    def test_ops_timeout_does_not_drop_later_failures_or_reorder_results(self) -> None:
+        ship_done = Event()
+
+        def child(
+            command: list[str], *, timeout: int, **kwargs: object
+        ) -> subprocess.CompletedProcess:
+            script = Path(command[1]).name
+            if script == "delivery_command.py":
+                self.assertTrue(ship_done.wait(5), "ship did not start during delivery")
+                raise subprocess.TimeoutExpired(command, timeout, output=b"partial")
+            if script == "ship_command.py":
+                ship_done.set()
+                return subprocess.CompletedProcess(command, 0, "invalid JSON", "")
+            return subprocess.CompletedProcess(command, 0, '{"result":"PASS"}', "")
+
+        output = StringIO()
+        with (
+            patch.object(doctor_command.subprocess, "run", side_effect=child),
+            redirect_stdout(output),
+        ):
+            code = doctor_command.main(["run", "--profile", "ops", "--json", "--brief"])
+        self.assertEqual(1, code)
+        data = json.loads(output.getvalue())
+        self.assertEqual(["delivery", "ship"], data["ops_readiness"]["failing"])
+        delivery, ship, train, hotfix = data["checks"]
+        self.assertTrue(delivery["timeout"])
+        self.assertEqual(30, delivery["timeout_seconds"])
+        self.assertIn("parse_error", ship)
+        self.assertTrue(train["ok"])
+        self.assertTrue(hotfix["ok"])
+
     def test_ops_brief_keeps_handoff_and_failure_without_release_history(self) -> None:
         delivery = {"status": "handoff-pending", "issue_id": "item-4"}
         context = {"base_tag": "v1", "head": "HEAD", "entry_count": 1}

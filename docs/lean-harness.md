@@ -2663,6 +2663,45 @@ and 6.7%. Committed imports initially took 1.1% longer with `skip` and
 bytecode modes measured +0.1% overall. Backup bytes, checksums, database
 bytes and outcomes matched, including failed sync and rename operations.
 
+### Doctor scheduling
+
+`/doctor run` can run up to three independent checks at once (two for
+`--profile ops`, where Ship starts its own release and Git probes). Each
+child keeps its own timeout. Checks, warnings and failures appear in
+profile order, including in `--brief` and human output.
+
+Checks opt in to overlap with adjacent probes via `parallel: True` in
+`scripts/doctor_command.py`. Each group finishes before the next serial
+check starts. Background job initialization, Gateway process sampling
+and smoke tests, and both checks that can initialize the shared-memory
+database run individually. New checks default to serial execution.
+
+On macOS against `957710e7`, 108 matched CLI pairs used fresh Python
+3.11, 3.12 and 3.14 processes, both execution orders, warm and source-only
+script caches, and the same project and restored application paths.
+Fixtures included a pending handoff, missing backends, a cached Gateway
+smoke result, loader failure and damaged stores. Times are medians; the
+percentage is the median change within pairs.
+
+| Profile | Faster pairs | Wall time before → after | Paired change |
+| --- | ---: | ---: | ---: |
+| Full | 36/36 | 2,960 → 1,745 ms | −42.3% |
+| Core | 36/36 | 324 → 205 ms | −38.2% |
+| Ops | 34/36 | 485 → 378 ms | −25.1% |
+
+All 1,944 check results, CLI exits and resulting files matched, including
+48 expected nonzero exits. Comparisons accounted for scan durations,
+timestamps, cache ages and temporary smoke directory names. Summed wall
+time fell from 141.78 to 89.16 s; CPU time rose from 104.84 to 111.09 s.
+In 36 separate warm-cache pairs, median sampled peak process-tree RSS
+rose from 85 to 122 MiB for full, 55 to 95 MiB for core and 85 to 89 MiB
+for ops. Summed RSS can count shared pages more than once.
+
+Two isolated Python 3.12 self-tests matched all 742 child actions and
+exits and 598 JSON summaries. The three Doctor runs took 4.817 → 3.576 s.
+The whole suite was slower (46.901 → 55.913 s); the first 348 children
+already took 9.58 s longer before the first Doctor run.
+
 ### Doctor handoff evidence
 
 For a delivery handoff, ask for just the four checks behind `ops_readiness`:
