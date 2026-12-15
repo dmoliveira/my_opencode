@@ -13167,12 +13167,22 @@ exit 0
         gateway_env["HOME"] = str(home)
         # Full Doctor exercises the host sampler. Keep the direct Gateway cases deterministic.
         gateway_env["PATH"] = gateway_pressure_path(tmp, gateway_env.get("PATH", os.defpath))
-        gateway_repo_link = home / ".config" / "opencode" / "my_opencode"
-        if gateway_repo_link.is_symlink():
-            gateway_repo_link.unlink()
-        elif gateway_repo_link.exists():
-            shutil.rmtree(gateway_repo_link)
-        gateway_repo_link.symlink_to(REPO_ROOT, target_is_directory=True)
+        # Later commands write under this installation's runtime/ directory.
+        # Share only the Gateway plugin, never the checkout's mutable state.
+        gateway_install = home / ".config" / "opencode" / "my_opencode"
+        if gateway_install.is_symlink():
+            gateway_install.unlink()
+        elif gateway_install.exists():
+            shutil.rmtree(gateway_install)
+        gateway_plugin = gateway_install / "plugin" / "gateway-core"
+        gateway_plugin.parent.mkdir(parents=True)
+        gateway_plugin.symlink_to(
+            REPO_ROOT / "plugin" / "gateway-core", target_is_directory=True
+        )
+        expect(
+            (gateway_install / "runtime").resolve().is_relative_to(home.resolve()),
+            "selftest runtime must stay inside the temporary home",
+        )
         gateway_cwd = tmp / "gateway-cwd"
         gateway_cwd.mkdir(parents=True, exist_ok=True)
 
@@ -13195,6 +13205,13 @@ exit 0
 
         result = run_gateway("status", "--json")
         gateway_status = parse_json_output(result.stdout)
+        expect(
+            gateway_status.get("plugin_dir_exists") is True
+            and Path(gateway_status["plugin_dir"]).samefile(
+                REPO_ROOT / "plugin" / "gateway-core"
+            ),
+            "gateway status should inspect the checkout's Gateway plugin",
+        )
         if os.name == "posix":
             pressure = gateway_status.get("process_pressure", {})
             expect(
