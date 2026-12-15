@@ -11720,7 +11720,15 @@ exit 0
         )
 
         umbrella_doctor = subprocess.run(
-            [sys.executable, str(DOCTOR_SCRIPT), "run", "--json"],
+            [
+                sys.executable,
+                str(DOCTOR_SCRIPT),
+                "run",
+                "--profile",
+                "ops",
+                "--json",
+                "--brief",
+            ],
             capture_output=True,
             text=True,
             env=productivity_env,
@@ -11728,6 +11736,13 @@ exit 0
             cwd=REPO_ROOT,
         )
         umbrella_doctor_payload = parse_json_output(umbrella_doctor.stdout)
+        expect(
+            umbrella_doctor_payload.get("profile") == "ops"
+            and umbrella_doctor_payload.get("brief") is True
+            and [check["name"] for check in umbrella_doctor_payload["checks"]]
+            == ["delivery", "ship", "release-train", "hotfix"],
+            "handoff readiness should run only the four operations checks",
+        )
         expect(
             isinstance(umbrella_doctor_payload.get("ops_readiness"), dict),
             "umbrella doctor should expose aggregated ops readiness summary",
@@ -24066,6 +24081,16 @@ exit 1
             "doctor summary should report failed_count as an integer",
         )
         doctor_checks = report.get("checks", [])
+        expect(
+            report.get("profile") == "full"
+            and any(
+                check["name"] == "delivery"
+                and check.get("stdout")
+                and check.get("report")
+                for check in doctor_checks
+            ),
+            "default doctor should include raw and parsed delivery diagnostics",
+        )
         expect(
             all(
                 check.get("normalized_result") in {"PASS", "SKIP", "FAIL"}
