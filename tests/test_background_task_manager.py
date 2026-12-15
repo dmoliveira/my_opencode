@@ -276,6 +276,40 @@ class BackgroundTaskManagerTest(unittest.TestCase):
             bg._classify_linux_process_group(123, [("Z", 999)], uncertain=False)
         )
 
+    def test_linux_live_leader_proves_liveness_without_enumerating_other_jobs(self) -> None:
+        leader = self.root / "123" / "stat"
+        leader.parent.mkdir()
+        leader.write_bytes(b"123 (worker) S 1 123 123")
+        with (
+            patch.object(bg.sys, "platform", "linux"),
+            patch.object(bg, "Path", return_value=self.root),
+            patch.object(bg.os, "scandir", side_effect=AssertionError("unneeded scan")),
+        ):
+            self.assertTrue(bg._linux_process_group_has_executable_members(123))
+
+    def test_linux_group_still_checks_descendants_and_uncertainty(self) -> None:
+        leader = self.root / "123" / "stat"
+        member = self.root / "456" / "stat"
+        leader.parent.mkdir()
+        member.parent.mkdir()
+
+        def paths(*parts):
+            return self.root if parts == ("/proc",) else Path(*parts)
+
+        with patch.object(bg.sys, "platform", "linux"), patch.object(bg, "Path", paths):
+            leader.write_bytes(b"123 (worker) Z 1 123 123")
+            member.write_bytes(b"456 (child) S 1 123 123")
+            self.assertTrue(bg._linux_process_group_has_executable_members(123))
+            member.write_bytes(b"456 (child) Z 1 123 123")
+            self.assertFalse(bg._linux_process_group_has_executable_members(123))
+            leader.write_bytes(b"123 (reused) S 1 999 999")
+            self.assertFalse(bg._linux_process_group_has_executable_members(123))
+            leader.write_bytes(b"malformed")
+            self.assertIsNone(bg._linux_process_group_has_executable_members(123))
+            leader.unlink()
+            member.write_bytes(b"456 (child) S 1 123 123")
+            self.assertTrue(bg._linux_process_group_has_executable_members(123))
+
     def test_liveness_checks_treat_only_esrch_as_absent(self) -> None:
         for error_number, expected in (
             (errno.ESRCH, False),

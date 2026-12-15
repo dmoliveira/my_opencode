@@ -569,7 +569,11 @@ Background cancellation and cleanup leave records with missing process-start
 fingerprints in `reconciling` rather than signalling the recorded PID. A worker
 stopping its own command collects the child's exit status while checking the
 whole process group. This avoids waiting on a zombie leader on macOS. A live
-descendant still keeps the group active. Identity checks are not atomic with
+descendant still keeps the group active. On Linux a live group leader is
+enough to establish liveness; otherwise the manager checks the other group
+members. If a target exits during identity verification, a fresh liveness
+check can confirm it stopped. A live mismatch still prevents signalling
+and leaves cancellation unresolved. Identity checks are not atomic with
 signals, and a leaderless process group's origin is
 not verified. See `docs/specs/intent-control-plane.md` before relying on process
 containment. Terminal record pruning and artifact deletion are deferred;

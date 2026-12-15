@@ -270,6 +270,37 @@ class BackgroundSignalFencingTest(unittest.TestCase):
         finish.assert_not_called()
         release.assert_not_called()
 
+    def test_exit_during_identity_check_is_distinct_from_a_live_mismatch(self) -> None:
+        for group in (False, True):
+            check = "process_group_identity_matches" if group else "process_identity_matches"
+            liveness = "is_process_group_alive" if group else "is_pid_alive"
+            for escalation in (False, True):
+                for still_alive in (False, True):
+                    with self.subTest(group=group, escalation=escalation, still_alive=still_alive):
+                        live = True
+                        sent = []
+
+                        def verify(pid, fingerprint):
+                            nonlocal live
+                            if escalation and not sent:
+                                return True
+                            live = still_alive
+                            return False
+
+                        with (
+                            patch.object(bg, liveness, side_effect=lambda pid: live),
+                            patch.object(bg, check, side_effect=verify),
+                            patch.object(bg.os, "killpg", side_effect=lambda _, sig: sent.append(sig)),
+                            patch.object(bg.os, "kill", side_effect=lambda _, sig: sent.append(sig)),
+                        ):
+                            action = bg.terminate_process(
+                                987654, 987654 if group else None, grace_seconds=0,
+                                expected_start_fingerprint="a" * 64,
+                            )
+                        stopped = "terminated" if escalation else "already-stopped"
+                        self.assertEqual("identity-mismatch" if still_alive else stopped, action)
+                        self.assertEqual([signal.SIGTERM] if escalation else [], sent)
+
     def test_escalation_rechecks_group_identity_before_sigkill(self) -> None:
         with (
             patch.object(bg, "is_process_group_alive", return_value=True),

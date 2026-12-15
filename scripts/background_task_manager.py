@@ -534,8 +534,15 @@ def _linux_process_group_has_executable_members(pgid: int) -> bool | None:
     if not sys.platform.startswith("linux"):
         return None
     proc_root = Path("/proc")
-    if not proc_root.is_dir():
-        return None
+    # A live leader proves the group is active. A missing or zombie leader
+    # proves nothing about descendants, so keep the complete scan below.
+    try:
+        leader = _parse_linux_process_stat((proc_root / str(pgid) / "stat").read_bytes()[:8192])
+    except OSError:
+        leader = None
+    if leader and _classify_linux_process_group(pgid, [leader], uncertain=False):
+        return True
+
     try:
         entries = os.scandir(proc_root)
     except OSError:
@@ -652,7 +659,9 @@ def terminate_process(
         if expected_start_fingerprint and not process_group_identity_matches(
             target, expected_start_fingerprint
         ):
-            return "identity-mismatch"
+            # A concurrent worker may have reaped the group during verification.
+            # Never signal on mismatch; only fresh absence proves containment.
+            return "identity-mismatch" if is_process_group_alive(target) else "already-stopped"
 
         # Verify the leader first. On macOS even a zombie can keep killpg(pgid, 0)
         # positive. Only the spawning worker has a handle to collect its status.
@@ -672,7 +681,7 @@ def terminate_process(
         if expected_start_fingerprint and not process_identity_matches(
             pid, expected_start_fingerprint
         ):
-            return "identity-mismatch"
+            return "identity-mismatch" if alive() else "already-stopped"
     try:
         if pgid and hasattr(os, "killpg"):
             os.killpg(target, signal.SIGTERM)
@@ -694,7 +703,7 @@ def terminate_process(
             else process_identity_matches(pid, expected_start_fingerprint)
         )
         if not identity_matches:
-            return "identity-mismatch"
+            return "identity-mismatch" if alive() else "terminated"
     try:
         if pgid and hasattr(os, "killpg"):
             os.killpg(target, signal.SIGKILL)
