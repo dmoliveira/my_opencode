@@ -113,18 +113,18 @@ class PermissionModel(Model):
         return {"role": "assistant", "content": f"Checked {phase}."}, "stop"
 
 
-def make_worktree(root):
+def make_worktree(root, *, primary="project", linked="other"):
     def git(*args):
         subprocess.run(
             ["git", "--no-pager", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
-            cwd=root / "project", env=child_env(root), stdin=subprocess.DEVNULL, timeout=6,
+            cwd=root / primary, env=child_env(root), stdin=subprocess.DEVNULL, timeout=6,
             capture_output=True, check=True,
         )
 
     git("init", "-q")
     git("add", "--", "opencode.json")
     git("commit", "-qm", "fixture")
-    git("worktree", "add", "-q", "--detach", str(root / "other"), "HEAD")
+    git("worktree", "add", "-q", "--detach", str(root / linked), "HEAD")
 
 
 # A separate sandbox-only plugin holds prompt preparation behind a localhost

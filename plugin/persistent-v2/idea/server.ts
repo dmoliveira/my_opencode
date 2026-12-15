@@ -33,6 +33,7 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
     cwd: directory,
     oc: typeof ctx.options.ocPath === "string" ? ctx.options.ocPath : "oc",
     python: typeof ctx.options.pythonPath === "string" ? ctx.options.pythonPath : "python3",
+    initRoot: ctx.options.autoInit === true ? project.canonical : undefined,
   }
   const rpc = await ctx.rpc.register(Ideas, {})
   const notice = (sessionID: string, message: string, error = false) => {
@@ -108,7 +109,7 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
     const retry = input === "retry"
     const idea = retry ? undefined : parseIdea(input)
     await authorize(id)
-    const store = await connect(settings, signal(4000))
+    const store = await connect(settings, signal(8000), { create: !retry })
     const saved = await ctx.storage.scan({ prefix: pending(id), limit: 12 })
     const lane = lanes.get(store.identity) ?? { tail: Promise.resolve(), keys: new Set<string>() }
     const key = idea ? pending(id) + digest(JSON.stringify([store.identity, idea.text]))
@@ -167,9 +168,15 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
             }
             const summary = `${saved.entries.length - waiting.length} processing · ${waiting.length} pending retry` +
               (waiting.length ? `: ${waiting.map(e => e.key.slice(-10)).join(", ")}` : "")
-            const queue = await connect(settings, signal(5000)).then(store => store.queue("idea")).catch(() => undefined)
-            const next = queue?.rows.filter(r => r.ready).slice(0, 3).map(r => `${r.priority} ${r.id}`).join(", ")
-            return notice(id, `${summary}\nProject ready: ${queue ? next || "none" : "oc unavailable"}`)
+            try {
+              const store = await connect(settings, signal(5000))
+              const { rows } = await store.queue("idea")
+              const next = rows.filter(r => r.ready).slice(0, 3).map(r => `${r.priority} ${r.id}`).join(", ")
+              return notice(id, `${summary}\nProject ready: ${next || "none"}`)
+            } catch (error) {
+              const reason = error instanceof IdeaError ? error.message : "Check `oc config --doctor`."
+              return notice(id, `${summary}\n${reason}`)
+            }
           }
           await submit(id, input)
         } catch (error) {
