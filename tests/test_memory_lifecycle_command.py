@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import contextmanager, redirect_stdout
+from contextlib import ExitStack, closing, contextmanager, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -231,6 +231,91 @@ class MemoryLifecycleCommandTest(unittest.TestCase):
             return snapshot
         finally:
             connection.close()
+
+    def test_counts_stay_coherent_when_a_writer_commits_during_the_scan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, self._bound_modules(Path(tmp)) as (
+            runtime, lifecycle, db_path,
+        ):
+            with closing(runtime.connect(db_path)) as reader:
+                for i in range(256):
+                    self._insert_memory(reader, str(i), pinned=i == 0)
+                runtime._rebuild_fts(reader)
+                reader.commit()
+
+                with closing(runtime.connect(db_path)) as writer:
+                    for name, report in (
+                        ("stats", lifecycle._query_counts),
+                        ("doctor", runtime.doctor_report),
+                    ):
+                        writer.execute("UPDATE memories SET archived = 0")
+                        writer.commit()
+                        before = report(reader)
+                        committed = False
+
+                        def archive_during_scan() -> int:
+                            nonlocal committed
+                            if not committed:
+                                writer.execute("UPDATE memories SET archived = 1 WHERE id = '0'")
+                                # A second statement reading FTS outside the snapshot
+                                # would now report a mismatch on a healthy store.
+                                if name == "doctor" and runtime.fts_enabled(writer):
+                                    writer.execute("DELETE FROM memory_fts WHERE id = '1'")
+                                    writer.execute("DELETE FROM memories WHERE id = '1'")
+                                writer.commit()
+                                committed = True
+                            return 0
+
+                        reader.set_progress_handler(archive_during_scan, 200)
+                        try:
+                            observed = report(reader)
+                        finally:
+                            reader.set_progress_handler(None, 0)
+                        self.assertTrue(committed)
+                        self.assertEqual(before, observed)
+                        self.assertFalse(reader.in_transaction)
+                        self.assertNotEqual(before, report(reader))
+
+    def test_repeated_diagnostics_release_wal_handles_before_the_next_preview(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, self._bound_modules(Path(tmp)) as (
+            runtime, lifecycle, db_path,
+        ):
+            with closing(runtime.connect(db_path)) as conn:
+                self._insert_memory(conn, "visible")
+                runtime._rebuild_fts(conn)
+                conn.commit()
+                enabled = runtime.fts_enabled(conn)
+            with ExitStack() as handles:
+                # Keep references so garbage collection can't close them for the commands.
+                def tracked_connect():
+                    nonlocal conn
+                    conn = handles.enter_context(closing(runtime.connect(db_path)))
+                    return conn
+
+                with patch.object(lifecycle, "connect", side_effect=tracked_connect):
+                    commands = (lifecycle.cmd_stats, lifecycle.cmd_doctor, lifecycle.cmd_doctor)
+                    for command in commands:
+                        _, _, payload = self._capture(command, ["--json"])
+                        expected = "PASS" if enabled or command == lifecycle.cmd_stats else "WARN"
+                        self.assertEqual(expected, payload["result"], payload)
+                        with self.assertRaises(sqlite3.ProgrammingError):
+                            conn.execute("SELECT 1")
+
+    def test_doctor_preserves_caller_transaction_and_releases_its_own_on_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, self._bound_modules(Path(tmp)) as (
+            runtime, lifecycle, db_path,
+        ):
+            with closing(runtime.connect(db_path)) as conn:
+                self._insert_memory(conn, "pending", pinned=True)
+                self.assertEqual(1, runtime.doctor_report(conn, db_path)["pinned_count"])
+                self.assertTrue(conn.in_transaction)
+                conn.rollback()
+                self.assertEqual((0, 0), lifecycle._query_counts(conn))
+
+                conn.execute("UPDATE meta SET value = 'invalid' WHERE key = 'schema_version'")
+                conn.commit()
+                with self.assertRaises(ValueError):
+                    runtime.doctor_report(conn, db_path)
+                self.assertFalse(conn.in_transaction)
 
     def test_absent_store_dry_runs_create_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

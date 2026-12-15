@@ -2324,6 +2324,41 @@ With a separate SQLite writer holding an uncommitted change, four real
 timeout. All four returned the committed data in 52–56 ms on Python 3.12.
 The next read saw the update after commit.
 
+### Consistent memory diagnostics and cleanup counts
+
+`memory-lifecycle stats` counts active and archived rows in one scan.
+Memory Doctor reads schema metadata, row totals, active pins and the
+full-text index from one snapshot. It reuses a caller's transaction and
+releases any snapshot it opens. Both lifecycle diagnostics close their
+connections before returning. Cleanup counts the rows it already fetched
+unless a bounded preview fills the sample and needs an exact total.
+
+In 90 forced WAL overlaps, each report matched the state before commit
+and the next read saw the update. The previous version mixed states in
+all 90, including 18 false stale-index warnings. With garbage collection
+delayed, 66 of 96 embedded diagnostic calls failed before, zero after.
+
+On macOS, Python 3.11, 3.12 and 3.14 alternated both orders against
+`09670274` on 75,000 synthetic records. Direct timings use an open
+connection. Commands used the same script and database paths with a
+fresh database copy per run and a fixed clock for cleanup and compression.
+Times are medians per revision; percentages are median paired changes.
+
+| Workload | Faster pairs | Baseline → current, ms | Paired change |
+| --- | ---: | ---: | ---: |
+| Stats counts, direct | 36/36 | 2.64 → 1.68 | −37.4% |
+| Doctor report, direct | 34/36 | 10.03 → 8.67 | −12.0% |
+| Cleanup selection, empty preview | 36/36 | 21.57 → 10.77 | −50.1% |
+| Cleanup selection, truncated preview | 15/36 | 28.62 → 29.10 | +0.3% |
+| Cleanup command, no matches | 18/18 | 235.07 → 172.93 | −26.1% |
+| Cleanup command, 6,268 archived | 18/18 | 534.55 → 470.20 | −10.4% |
+
+All 264 command pairs matched stdout, exit status and final database
+bytes. The full mix improved 1.9% at 75,000 rows and was effectively flat
+at 50 rows (+0.2%). End-to-end Doctor timings varied: the initial
+`memory doctor` result was −1.1%, with separate Python 3.12 checks at
+−1.5% and +1.3%. The direct speedup doesn't establish a CLI speedup.
+
 ### Doctor handoff evidence
 
 For a delivery handoff, ask for just the four checks behind `ops_readiness`:
