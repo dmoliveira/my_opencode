@@ -2061,6 +2061,28 @@ gateway commands. In the reverse pair, none of the 734 other subprocess
 calls per arm inherited the fixture path. The samples show less time in
 gateway checks, with inconsistent end-to-end timing.
 
+### Gateway deep diagnostics
+
+`/gateway doctor --deep` samples process pressure once before starting
+the diagnostic CLIs. It checks session health, then runs the uncached
+direct-and-tuple loader contract alongside the status check. The version
+probe and both loaders have separate private homes. Doctor waits for
+both results and keeps each timeout and failure in the report.
+
+Against `7c3299af` on macOS, 72 paired native calls on Python 3.11, 3.12
+and 3.14 used both execution orders, a fixed process tree, and fresh and
+reused private homes. Both versions of OpenCode ran the actual probes.
+All 36 successful 1.18.18 checks and 36 expected 2.5.1 refusals matched.
+The median paired time fell 17.4% (18.7% on V1, 10.0% on V2). Summed
+wall time fell 83.210 → 68.934 s and CPU rose 113.089 → 122.481 s.
+
+One more CLI can run at peak. In 16 separate pairs, median sampled
+process-tree RSS rose 751 → 753 MiB on V1 and 195 → 279 MiB on V2.
+Shared pages can count more than once. Another 54 fixture pairs matched,
+including 18 failures. Nine instrumented pairs confirmed sampling ended
+before the probes overlapped. Forced direct, tuple and combined timeouts
+preserved the individual exit codes and left no probe files.
+
 ### Gateway Doctor version checks
 
 Normal and `--fresh` reports share one successful `opencode --version`

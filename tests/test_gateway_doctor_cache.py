@@ -6,6 +6,7 @@ import os
 import stat
 import subprocess
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
@@ -228,11 +229,62 @@ class GatewayDoctorCacheTest(unittest.TestCase):
         )
         emit = self.enterContext(patch.object(module, "emit"))
 
-        def report(*, fresh=False):
-            module.command_doctor(True, fresh=fresh)
+        def report(*, fresh=False, deep=False):
+            module.command_doctor(True, fresh=fresh, deep=deep)
             return emit.call_args.args[0]
 
         return binary, version, live, report
+
+    def test_deep_overlaps_isolated_probes_only_after_sampling_the_host(self) -> None:
+        module = self._module()
+        _, version, live, report = self._doctor_fixture()
+        both = threading.Barrier(2, timeout=5)
+        sampled = threading.Event()
+
+        def pressure(config):
+            self.assertFalse(version.called or live.called)
+            sampled.set()
+            return {"sampled": True, "opencode_process_count": 2}
+
+        def probe():
+            self.assertTrue(sampled.is_set())
+            both.wait()
+            return "1.18.18"
+
+        def contract(*, mode):
+            self.assertTrue(sampled.is_set())
+            self.assertEqual("contract", mode)
+            both.wait()
+            return self._contract_pass()
+
+        version.side_effect = probe
+        live.side_effect = contract
+        with (
+            patch.object(module, "process_pressure", side_effect=pressure) as sampler,
+            patch.object(module, "_gateway_smoke_fingerprint") as fingerprint,
+        ):
+            result = report(deep=True)
+        sampler.assert_called_once()
+        fingerprint.assert_not_called()
+        version.assert_called_once()
+        live.assert_called_once()
+        self.assertEqual(2, result["status"]["process_pressure"]["opencode_process_count"])
+        self.assertEqual(1, result["status"]["opencode_cli_major"])
+        self.assertEqual("none", result["local_plugin_runtime_smoke"]["cache_policy"])
+
+    def test_deep_includes_contract_failure_even_when_status_succeeds(self) -> None:
+        _, _, live, report = self._doctor_fixture()
+        failure = self._contract_pass()
+        failure.update(result="FAIL", reason="smoke_timeout", exit=124)
+        failure["results"][1]["result"] = "FAIL"
+        live.return_value = failure
+        result = report(deep=True)
+        self.assertEqual("PASS", result["status"]["result"])
+        self.assertEqual("FAIL", result["result"])
+        smoke = result["local_plugin_runtime_smoke"]
+        self.assertEqual(124, smoke["exit"])
+        self.assertFalse(smoke["cached"] or smoke["cache_stored"])
+        self.assertEqual(["PASS", "FAIL"], [item["result"] for item in smoke["results"]])
 
     def test_doctor_samples_version_once_per_report_including_cache_hits(self) -> None:
         _, version, live, report = self._doctor_fixture()

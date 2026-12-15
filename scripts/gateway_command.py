@@ -2810,6 +2810,7 @@ def status_payload(
     cleanup_orphans: bool = False,
     orphan_max_age_hours: int = 12,
     sample: _DoctorVersion | None = None,
+    pressure: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     cleanup: dict[str, Any] | None = None
     state_protocol_errors: list[dict[str, Any]] = []
@@ -2876,7 +2877,7 @@ def status_payload(
         "mistake_ledger": gateway_mistake_ledger_summary(cwd),
         "guard_event_counters": counters,
         "runtime_staleness": runtime_staleness(home),
-        "process_pressure": process_pressure(config),
+        "process_pressure": process_pressure(config) if pressure is None else pressure,
     }
     if cleanup is not None:
         payload["orphan_cleanup"] = cleanup
@@ -3018,13 +3019,30 @@ def command_doctor(
 ) -> int:
     home = Path(os.environ.get("HOME") or str(Path.home())).expanduser()
     config, _ = load_config()
-    # Deep mode has no fingerprint. For normal and fresh reports, take one
-    # isolated version sample, scoped to this call, for both consumers.
-    sample = None if deep else _DoctorVersion()
-    status = status_payload(
-        config, home, Path.cwd(), cleanup_orphans=True, sample=sample
-    )
-    session_health = runtime_session_health_summary()
+    if deep:
+        from concurrent.futures import ThreadPoolExecutor
+
+        # Sample the host before either CLI starts. The uncached contract
+        # uses private homes and needs no version or fingerprint from status.
+        pressure = process_pressure(config)
+        session_health = runtime_session_health_summary()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            contract = pool.submit(
+                run_local_plugin_runtime_smoke, cache_policy="none", mode="contract"
+            )
+            status = status_payload(
+                config, home, Path.cwd(), cleanup_orphans=True, pressure=pressure
+            )
+            local_plugin_runtime_smoke = contract.result()
+    else:
+        sample = _DoctorVersion()
+        status = status_payload(
+            config, home, Path.cwd(), cleanup_orphans=True, sample=sample
+        )
+        session_health = runtime_session_health_summary()
+        local_plugin_runtime_smoke = run_local_plugin_runtime_smoke(
+            cache_policy="refresh" if fresh else "reuse", sample=sample
+        )
 
     problems: list[str] = []
     warnings: list[str] = []
@@ -3224,11 +3242,6 @@ def command_doctor(
                 + ", ".join(missing)
             )
 
-    local_plugin_runtime_smoke = run_local_plugin_runtime_smoke(
-        cache_policy="none" if deep else "refresh" if fresh else "reuse",
-        mode="contract" if deep else "direct",
-        sample=sample,
-    )
     smoke_result = str(local_plugin_runtime_smoke.get("result") or "").upper()
     if smoke_result == "FAIL" or (deep and smoke_result != "PASS"):
         problems.append(
