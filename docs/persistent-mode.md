@@ -114,6 +114,8 @@ Ordinary follow-ups in the goal session steer that goal and wake it if resting.
 If a correction arrives while the plugin is reading the last reply, it
 discards the old checkpoint and lets the correction take priority.
 Use `/btw` for a side question.
+Use the optional [`/idea` plugin](ideas.md) for follow-up work. In Continuous
+mode it can offer one ready task at an existing progress or milestone checkpoint.
 
 Above the prompt, the terminal shows the mode, time left, activity and last
 update. Deadlines and wake notifications use the terminal's local time zone,

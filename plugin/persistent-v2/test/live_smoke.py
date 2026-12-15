@@ -196,7 +196,7 @@ def terminal(runtime, session):
 
     def slash(arguments="", *, name="persistent"):
         tmux("send-keys", "-l", "/" + name)
-        suggestion = "Session permissions · default" if name == "permissions" else "Persistent goal ·"
+        suggestion = {"permissions": "Session permissions · default", "idea": "Capture an idea ·"}.get(name, "Persistent goal ·")
         screen(suggestion)
         tmux("send-keys", "Enter")
         # Selecting the completion and submitting it are separate UI actions.

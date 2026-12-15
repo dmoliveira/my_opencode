@@ -279,7 +279,8 @@ export async function setup(ctx: Plugin.Context, time = clock) {
       (info.time.busy ?? 0) <= (info.time.idle ?? 0)
   }
 
-  async function continueGoal(id: string, run: Run, action: "Continue" | "Check" | "Verify" = "Continue") {
+  async function continueGoal(id: string, run: Run, action: "Continue" | "Check" | "Verify" = "Continue",
+                              point?: "done" | "continue") {
     if (!live(id, run)) return
     const { mode, preset } = run.window
     const revision = run.revision
@@ -298,6 +299,7 @@ export async function setup(ctx: Plugin.Context, time = clock) {
     await ctx.session.synthetic({
       sessionID: id,
       description: `${action} persistent goal · ${modes[mode]} · ${preset}`,
+      ...(mode === "continuous" && point && { metadata: { ideaCheckpoint: point } }),
       text: `Persistent mode is active. ${instruction} Honor later user feedback. The plugin handles timing; do not create another automation.`,
     }, request(run.work.signal))
   }
@@ -530,7 +532,7 @@ export async function setup(ctx: Plugin.Context, time = clock) {
         return continueGoal(id, run, "Verify")
       }
       if (pass.tool && next === "done") run.window.milestones++
-      await continueGoal(id, run)
+      await continueGoal(id, run, "Continue", next)
     }, run)
   })
 
