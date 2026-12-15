@@ -131,6 +131,13 @@ class IntegrationChecks(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("missing report options: checkout_summary.py --remote", output)
         (scripts / "checkout_summary.py").write_text('p.add_argument("roots", nargs="+")\np.add_argument("--remote")\n')
+        merge = scripts / "check_merge.py"
+        merge.write_text('p.add_argument("root")\np.add_argument("pr")\np.add_argument("merge")\n'
+                         'p.add_argument("--digests", help="--preserve")\n')
+        code, output = self.preflight(tools)
+        self.assertEqual(code, 1)
+        self.assertIn("missing report options: check_merge.py --preserve", output)
+        merge.write_text(merge.read_text() + 'p.add_argument("--preserve")\n')
         self.assertEqual(self.preflight(tools)[0], 0)
         self.assertFalse(marker.exists())
         (self.root / "AGENTS.md").unlink()

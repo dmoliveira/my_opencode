@@ -266,6 +266,17 @@ replay with `--from-log "$log" --view pr` and a larger budget. The
 [snapshot](lean-harness.md#pull-request-snapshots) describes the returned
 checks. Refresh live facts before acting on them.
 
+After a two-parent merge and local update, reuse the full JSON log from
+the open PR above and the host's merge ID for an [offline check](lean-harness.md#checking-an-activated-merge):
+
+```sh
+python3 "${shared_scripts}/check_merge.py" . "$log" "$merge"
+```
+
+This checks the branch, local upstream, ordered parents, tree, changed
+paths and clean status. Add `--digests tested.json` for tested file bytes
+or `--preserve kept.json` to verify pre-existing untracked files.
+
 For a [local handoff across repositories](lean-harness.md#local-checkout-handoffs),
 give the shared helper up to eight Git roots:
 

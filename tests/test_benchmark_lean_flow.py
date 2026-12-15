@@ -391,6 +391,24 @@ class FlowBenchmarkTests(unittest.TestCase):
         ):
             flow.inputs("checkout-remote", Path(tmp), Path.cwd())
 
+    def test_merge_handoff_checks_untracked_contents_not_just_the_file_count(self):
+        original = flow.git
+
+        def overwrite(project, *args, **env):
+            result = original(project, *args, **env)
+            if args[0] == "merge":
+                draft = project / "draft-0.md"
+                self.assertTrue(draft.is_file())
+                draft.write_bytes(b"changed\n")
+            return result
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(flow, "git", overwrite),
+            self.assertRaisesRegex(RuntimeError, "preserved files in the baseline"),
+        ):
+            flow.inputs("merge-check", Path(tmp), Path.cwd())
+
     def test_lane_tips_hold_reader_fixed_and_reject_double_counting_overlaps(self):
         visits = []
         answer = "01234567 2 2 3 3 4"
