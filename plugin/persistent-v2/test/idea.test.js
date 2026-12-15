@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test"
 import { EventEmitter, once } from "node:events"
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { candidates, digest, parseIdea, proposal } from "../idea/plan.ts"
 import { setup } from "../idea/server.ts"
+import { openStore } from "../idea/store.ts"
 
 const text = "Add CSV export for orders"
 const draft = {
@@ -11,6 +15,34 @@ const draft = {
 const row = { id: "task_7", title: "Generate order CSV", priority: "P1", ready: true, status: "not-started" }
 const build = (plan, input = text) =>
   proposal(JSON.stringify(plan), parseIdea(input), "owner/repo", digest(text), [row.id])
+
+test("first use requires opt-in, a new submission, and an unambiguous missing config", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "idea-store-"))
+  const oc = join(cwd, "oc")
+  const settings = { cwd, oc, initRoot: cwd }
+  const signal = AbortSignal.timeout(3000)
+  const error = code => writeFile(oc + ".error", JSON.stringify({
+    type: "error", ok: false, error: { code, message: "private config details" },
+  }))
+  try {
+    await writeFile(oc, `#!/bin/sh
+if [ "$1" != config ]; then touch "$0.write"; exit 1; fi
+cat "$0.error" >&2
+exit 5
+`, { mode: 0o700 })
+    await error("config_not_found")
+    await expect(openStore({ cwd, oc }, signal, { create: true })).rejects.toThrow("oc init")
+    await expect(openStore(settings, signal)).rejects.toThrow("first /idea")
+    await error("config_parse_failed")
+    await expect(openStore(settings, signal, { create: true })).rejects.toThrow("oc config --doctor")
+    await error("config_not_found")
+    await mkdir(join(cwd, ".codememory"))
+    await expect(openStore(settings, signal, { create: true })).rejects.toThrow("existing .codememory")
+    expect((await readdir(cwd)).sort()).toEqual([".codememory", "oc", "oc.error"])
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
 
 test("honor explicit priority, limit context, admit only typed new work and backward dependencies", () => {
   const related = candidates(text, [
