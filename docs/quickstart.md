@@ -200,12 +200,14 @@ row 12 within file 5. Its old and new source lines start at 13 and 15.
 
 ```sh
 python3 "${shared_scripts}/agent_bash.py" --view diff --max-bytes 1200 -- git --no-pager diff --no-color --no-ext-diff --no-textconv -- .
-python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --diff-file 5 --diff-start 12 --max-bytes 1200
+python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --diff-file 5 --diff-hunk 12 --max-bytes 1200
 ```
 
-Use `--diff-start 1` alone on that log for an index even if the samples
-fit. Follow `[more: --diff-start N]` with the same file selector to
-continue reading the patch, or without it to page the index.
+`--diff-hunk 12` stops before the next hunk. Follow `[more: --diff-start N]`
+with the same file and hunk selectors to continue within it. To read the
+rest of the file patch instead, use `--diff-file 5 --diff-start 12`.
+Without a file selector, `--diff-start 1` requests the index even when
+the samples fit.
 See the shared execution contract for supported patch formats and JSON views.
 
 For a crowded search, `matches` switches from samples to a numbered file
