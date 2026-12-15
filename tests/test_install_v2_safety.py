@@ -33,7 +33,7 @@ class InstallV2SafetyTest(unittest.TestCase):
                         config.symlink_to(root / "user.json")
                     result = subprocess.run(
                         ["bash", str(ROOT / "install.sh"), "--non-interactive"],
-                        env=env, capture_output=True, text=True, timeout=10,
+                        env=env, capture_output=True, text=True, check=False, timeout=10,
                     )
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("refusing to replace existing config", result.stderr)
@@ -105,10 +105,13 @@ class InstallV2SafetyTest(unittest.TestCase):
             binary_dir = root / "bin"
             binary_dir.mkdir()
             binary = binary_dir / "opencode"
-            binary.write_text("#!/bin/sh\n/bin/sleep 30 & wait\n", encoding="utf-8")
+            binary.write_text("#!/bin/sh\n/bin/sleep 30 & printf '!'; wait\n", encoding="utf-8")
             binary.chmod(0o700)
+            (binary_dir / "python3").symlink_to(sys.executable)
+            (binary_dir / "sitecustomize.py").symlink_to(ROOT / "tests/fixtures/probe_clock.py")
             env = os.environ.copy()
-            env.update(HOME=str(home), PATH=f"{binary_dir}{os.pathsep}{env['PATH']}")
+            env.update(HOME=str(home), PATH=f"{binary_dir}{os.pathsep}{env['PATH']}",
+                       PYTHONPATH=str(binary_dir), PYTHONDONTWRITEBYTECODE="1")
             env.pop("INSTALL_DIR", None)
             result = subprocess.run(
                 ["/bin/bash", str(ROOT / "install.sh"), "--skip-self-check"],
@@ -116,6 +119,7 @@ class InstallV2SafetyTest(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("unable to determine OpenCode compatibility", result.stderr)
+            self.assertTrue((binary_dir / "expired-and-closed").is_file(), result.stderr)
             self.assertEqual(list(home.iterdir()), [])
 
     def test_zero_major_is_not_treated_as_v1(self) -> None:

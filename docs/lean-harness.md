@@ -1576,6 +1576,38 @@ without changing source files. Six healthy checkpointed previews per
 revision returned identical reports (106.5 → 105.4 ms median). Active
 WAL previews still pin the snapshot and validate headers and frames.
 
+### Hung version probes
+
+```sh
+python3 -B scripts/isolated_unittest.py \
+  tests.test_setup_v2_safety.SetupV2SafetyTest.test_hung_probe_and_inherited_stdout_are_bounded_without_writes \
+  tests.test_install_v2_safety.InstallV2SafetyTest.test_hung_installer_version_probe_refuses_without_writes
+```
+
+The installer and both setup commands use a five-second version deadline.
+In these two tests only, the disposable Python process loads
+[`probe_clock.py`](../tests/fixtures/probe_clock.py) as `sitecustomize`.
+It consumes a readiness byte from the stub, then counts startup as 4.75 s
+elapsed. Waiting for the byte matters: the shell may take longer to start
+than the remaining quarter second. The real selector must time out, and
+a duplicate of the pipe must reach EOF after cleanup. Killing just the
+leader leaves a writer open and fails the test.
+
+Median unittest time over four alternating comparisons per Python on
+macOS, using the same paths and entrypoints as `4e2c934d`:
+
+| Python | Original five cases | Same five, test clock | With two exited-leader cases |
+| --- | ---: | ---: | ---: |
+| 3.12 | 10.1245 s | 1.3485 s | 1.4405 s |
+| 3.14 | 10.1400 s | 1.1540 s | 1.5965 s |
+
+The two extra cases emit a version and exit while a child holds stdout.
+Separate runs without the fixture exercised silent, inherited, exited-leader
+and closed-stdout probes on all three commands. All 24 timeouts took
+5.04–5.09 s, preserved the disposable configurations and left no group
+members. One heavily concurrent control run missed a startup signal and
+was excluded; its replacement used three concurrent processes.
+
 ### Navigation test startup
 
 `python3 scripts/isolated_unittest.py discover -s tests -p 'test_code_context.py' -v`
