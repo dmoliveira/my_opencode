@@ -18,6 +18,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 import autopilot_command
 import codememory_task_graph_projection as projection
 import start_work_command
+import task_graph_bridge
 import task_graph_command
 import task_graph_runtime
 import workflow_runtime
@@ -379,16 +380,18 @@ class TaskGraphProjectionTests(unittest.TestCase):
             root = Path(tmp)
             path = runtime_path(root)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("{broken", encoding="utf-8")
-            with self.assertRaises(task_graph_runtime.TaskGraphStateError):
-                projection.check_projection(write_path(root), projected)
-            with self.assertRaises(task_graph_runtime.TaskGraphStateError):
-                task_graph_runtime.load_state(write_path(root))
-            with self.assertRaises(task_graph_runtime.TaskGraphStateError):
-                task_graph_runtime.with_locked_state(
-                    write_path(root), lambda state: state
-                )
-            self.assertEqual("{broken", path.read_text(encoding="utf-8"))
+            for invalid in (b"{broken", b"\xff"):
+                with self.subTest(invalid=invalid):
+                    path.write_bytes(invalid)
+                    with self.assertRaises(task_graph_runtime.TaskGraphStateError):
+                        projection.check_projection(write_path(root), projected)
+                    with self.assertRaises(task_graph_runtime.TaskGraphStateError):
+                        task_graph_runtime.load_state(write_path(root))
+                    with self.assertRaises(task_graph_runtime.TaskGraphStateError):
+                        task_graph_runtime.with_locked_state(
+                            write_path(root), lambda state: state
+                        )
+                    self.assertEqual(invalid, path.read_bytes())
 
             write_raw_state(root, [local_task("same"), local_task("same")])
             with self.assertRaises(task_graph_runtime.TaskGraphStateError):
@@ -465,6 +468,97 @@ class TaskGraphProjectionTests(unittest.TestCase):
         self.assertEqual("codememory_blocked", by_id["blocked"])
         self.assertEqual("dependency_failed", by_id["dependent"])
         self.assertEqual("dependency_canceled", by_id["canceled-dependent"])
+
+    def test_lane_roots_and_blockers_use_the_same_reservations(self) -> None:
+        paths = ["src/owned.py", "src/main.py", "notes.md"]
+        tasks = [
+            {**local_task("writer"), "metadata": {"write_paths": paths}},
+            {**local_task("review"), "blockedBy": ["writer"]},
+        ]
+        tasks = task_graph_runtime.normalize_state({"tasks": tasks})["tasks"]
+        held = {
+            "reservationActive": True,
+            "ownPaths": ["src/owned.py"],
+            "activePaths": ["src/*"],
+        }
+        with patch.object(
+            task_graph_runtime, "_load_reservation_state", side_effect=[held, {}]
+        ):
+            blocked = task_graph_runtime.graph_snapshot(tasks)
+            self.assertEqual([], blocked["ready"])
+            self.assertEqual([], blocked["runnable_lanes"])
+            by_id = {item["id"]: item for item in blocked["blocked"]}
+            self.assertEqual("dependency_pending", by_id["review"]["reason_code"])
+            self.assertEqual("reservation_conflict", by_id["writer"]["reason_code"])
+            self.assertEqual(
+                {
+                    "reservation_uncovered": ["src/main.py", "notes.md"],
+                    "reservation_conflict": ["src/main.py"],
+                },
+                {b["reason_code"]: b["paths"] for b in by_id["writer"]["blocked_by"]},
+            )
+            released = task_graph_runtime.graph_snapshot(tasks)
+            self.assertEqual(["writer"], [task["id"] for task in released["ready"]])
+            self.assertEqual(
+                ["writer", "review"], released["runnable_lanes"][0]["task_ids"]
+            )
+
+    def test_projection_keeps_one_identity_after_path_replacement(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            workflow = root / "plan.json"
+            workflow.touch()
+            other = root / "other.json"
+            other.touch()
+            prefix = f"workflow:{workflow}#"
+
+            def replace_before_lock(path, mutate):
+                workflow.unlink()
+                workflow.symlink_to(other)
+                return task_graph_runtime.with_locked_state(path, mutate)
+
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        task_graph_runtime.RUNTIME_ENV_VAR: str(root / "graph.json"),
+                        task_graph_runtime.LOCK_ENV_VAR: str(root / "graph.lock"),
+                    },
+                ),
+                patch.object(
+                    task_graph_bridge,
+                    "resolve_write_path",
+                    return_value=write_path(root),
+                ),
+                patch.object(
+                    task_graph_bridge, "with_locked_state", replace_before_lock
+                ),
+            ):
+                write_raw_state(
+                    root, [local_task(prefix + "old"), local_task("unrelated")]
+                )
+                task_graph_bridge.sync_workflow_run_to_task_graph(
+                    workflow_path=workflow,
+                    workflow={},
+                    ordered_steps=[
+                        {"id": "prep"},
+                        {"id": "check", "depends_on": ["prep"]},
+                        {"id": "finish", "when": "on_success", "depends_on": ["prep"]},
+                    ],
+                    step_results=[],
+                    run_record={},
+                )
+                state = task_graph_runtime.load_state(write_path(root)).state
+            edges = {task["id"]: task["blockedBy"] for task in state["tasks"]}
+            self.assertEqual(
+                {
+                    "unrelated": [],
+                    prefix + "prep": [],
+                    prefix + "check": [prefix + "prep"],
+                    prefix + "finish": [prefix + "check", prefix + "prep"],
+                },
+                edges,
+            )
 
     def test_atomic_replace_failure_preserves_old_bytes_and_cleans_temp(self) -> None:
         projected = make_projection()
@@ -594,6 +688,54 @@ class TaskGraphProjectionTests(unittest.TestCase):
                 "task_projection_source_unsupported_edge", payload["reason_code"]
             )
             self.assertEqual(before, path.read_bytes())
+
+    def test_invalid_graph_preview_preserves_history_and_resume_point(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan = root / "plan.json"
+            plan.write_text(
+                '{"name":"preview","steps":[{"id":"one","action":"check"}]}',
+                encoding="utf-8",
+            )
+            state = root / "workflow.json"
+            graph = root / "graph.json"
+            invalid = b'{"format_version":1,"updated_at":"","tasks":"invalid"}'
+            graph.write_bytes(invalid)
+            source = {"path": str(plan), "failed_step_id": "one"}
+            initial = json.dumps(
+                {
+                    "active": {**source, "status": "interrupted", "run_id": "current"},
+                    "history": [{**source, "status": "failed", "run_id": "previous"}],
+                }
+            ).encode()
+            state.write_bytes(initial)
+            with (
+                patch.object(workflow_runtime, "DEFAULT_STATE_PATH", state),
+                patch.object(
+                    workflow_runtime, "entrypoint_model_routing", return_value={}
+                ),
+                patch.dict(
+                    os.environ, {task_graph_runtime.RUNTIME_ENV_VAR: str(graph)}
+                ),
+                patch.object(workflow_runtime, "append_event") as audit,
+            ):
+                for args in (
+                    ["run", "--file", str(plan)],
+                    ["resume", "--run-id", "current"],
+                    ["resume", "--run-id", "previous"],
+                ):
+                    out = io.StringIO()
+                    with self.subTest(args=args), contextlib.redirect_stdout(out):
+                        self.assertEqual(1, workflow_runtime.main([*args, "--json"]))
+                        self.assertEqual(
+                            "task_graph_state_invalid",
+                            json.loads(out.getvalue())["reason_code"],
+                        )
+                        self.assertEqual(initial, state.read_bytes())
+                        self.assertEqual(invalid, graph.read_bytes())
+                        audit.assert_not_called()
 
     def test_workflow_preflight_blocks_execution_and_commands_return_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

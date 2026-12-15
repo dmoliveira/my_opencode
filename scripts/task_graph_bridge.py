@@ -46,10 +46,6 @@ def task_graph_status_snapshot() -> dict[str, Any]:
     }
 
 
-def _workflow_task_id(workflow_path: Path, step_id: str) -> str:
-    return f"workflow:{workflow_path.resolve()}#{step_id}"
-
-
 def _step_status_to_task_status(step_status: str) -> str:
     normalized = str(step_status or "").strip().lower()
     if normalized == "passed":
@@ -77,6 +73,9 @@ def sync_workflow_run_to_task_graph(
     run_record: dict[str, Any],
 ) -> Path:
     workflow_resolved = workflow_path.expanduser().resolve()
+    # Use the same workflow identity for removal, task IDs and dependency
+    # edges throughout this projection, including conditional prefixes.
+    workflow_prefix = f"workflow:{workflow_resolved}#"
     step_results_by_id = {
         str(item.get("id") or "").strip(): item
         for item in step_results
@@ -90,37 +89,29 @@ def sync_workflow_run_to_task_graph(
     def mutate(state: dict[str, Any]) -> dict[str, Any]:
         tasks = [item for item in state.get("tasks", []) if isinstance(item, dict)]
         existing_by_id = {str(item.get("id") or ""): item for item in tasks}
-        workflow_prefix = f"workflow:{workflow_resolved}#"
-        retained = [
+        next_tasks = [
             item
             for item in tasks
             if not str(item.get("id") or "").startswith(workflow_prefix)
         ]
-        next_tasks = list(retained)
 
-        prior_step_ids: list[str] = []
+        prior_task_ids: list[str] = []
         for step in ordered_steps:
             step_id = str(step.get("id") or "").strip()
             if not step_id:
                 continue
-            task_id = _workflow_task_id(workflow_resolved, step_id)
+            task_id = workflow_prefix + step_id
             existing = existing_by_id.get(task_id, {})
             result = step_results_by_id.get(step_id, {})
             task_status = _step_status_to_task_status(str(result.get("status") or ""))
             blocked_by = [
-                _workflow_task_id(workflow_resolved, str(dep).strip())
+                workflow_prefix + str(dep).strip()
                 for dep in step.get("depends_on", [])
                 if str(dep).strip()
             ]
             when = str(step.get("when") or "always").strip().lower()
-            if prior_step_ids and when in {"on_success", "on_failure"}:
-                blocked_by = sorted(
-                    set(blocked_by)
-                    | {
-                        _workflow_task_id(workflow_resolved, dep_id)
-                        for dep_id in prior_step_ids
-                    }
-                )
+            if prior_task_ids and when in {"on_success", "on_failure"}:
+                blocked_by = sorted(set(blocked_by).union(prior_task_ids))
             metadata = (
                 dict(existing.get("metadata", {}))
                 if isinstance(existing.get("metadata"), dict)
@@ -161,7 +152,7 @@ def sync_workflow_run_to_task_graph(
                     "updated_at": now_iso(),
                 }
             )
-            prior_step_ids.append(step_id)
+            prior_task_ids.append(task_id)
 
         state["tasks"] = next_tasks
         return state

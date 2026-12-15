@@ -2297,6 +2297,42 @@ In two opposite-order Python 3.12 self-test pairs, workflow children took
 48.844 → 55.874 s and 60.048 → 54.119 s. All four runs passed with
 the same 742 child exits; the timings measure a workflow improvement.
 
+#### Workflow previews and task graph snapshots
+
+`/workflow run` and `/workflow resume` check the graph before writing
+workflow state, including in dry runs. A malformed or unreadable graph
+returns `task_graph_state_invalid` without recording a completed preview
+or losing the interrupted run. Executions still read the current graph
+under each write lock and load the final report after the commit.
+
+Each projection resolves the workflow path once for removal, task IDs
+and dependency edges. A separate 28-step conditional trace reduced path
+resolutions from 11,803 to 29 and graph reads from 32 to 31, retaining
+all 29 locked updates. Within a report, ready tasks, reservation blockers
+and lane roots use one reservation read. Matching reuses compiled patterns
+for that report only. The next report reads reservations again.
+
+Against `5435b016` on macOS, 576 fresh CLI pairs used Python 3.11, 3.12
+and 3.14 with warm bytecode, a fixed clock and restored inputs at the same
+paths. Half ran the baseline first. Exits, output and resulting files
+matched in all pairs. Selected medians (18 pairs each):
+
+| Command and fixture | Before | After | Median paired change |
+| --- | ---: | ---: | ---: |
+| Workflow run, 28 steps with conditional dependencies | 326.1 ms | 88.9 ms | −71.8% |
+| Workflow resume, 18-step plan | 112.6 ms | 54.0 ms | −53.8% |
+| Task ready, 4,000 tasks, half reserved by others | 308.3 ms | 85.3 ms | −73.7% |
+| Task doctor, same graph | 284.9 ms | 65.1 ms | −77.4% |
+
+One-step runs, previews, empty and small ready lists, and frontier checks
+were flat (360 pairs, median paired change +0.06%). A separate replay of
+192 self-test workflow commands took 5.719 → 5.692 s in total.
+
+In separate fault checks, all 63 rejected previews preserved workflow
+state (previously zero). Switching reservations between reads made lane
+roots disagree with ready tasks in 60/60 baseline reports and 0/60
+updated reports. The next report observed the new reservations each time.
+
 ### Task, plan and session startup
 
 Task and session commands use `config_reader` for lookups. Commands that
