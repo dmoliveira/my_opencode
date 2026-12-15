@@ -23,7 +23,7 @@ from autopilot_runtime import (  # type: ignore
     load_runtime,
     save_runtime,
 )
-from config_layering import load_layered_config, resolve_write_path  # type: ignore
+from config_reader import load_layered_config, resolve_write_path  # type: ignore
 from gateway_command import mode_loop_state, plugin_status  # type: ignore
 from gateway_plugin_bridge import (  # type: ignore
     bridge_start_loop,

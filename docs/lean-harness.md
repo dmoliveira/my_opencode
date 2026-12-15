@@ -2098,6 +2098,38 @@ On a separate 20,000-event fixture, all 24 paired reports matched and
 ran faster. On Python 3.12, median report time fell from 46.0 to 42.0 ms
 and median peak RSS from 72.9 to 46.5 MiB.
 
+### Gateway and Autopilot startup
+
+Gateway and Autopilot read the current configuration through `config_reader`.
+Gateway loads the transaction writer when it commits a change. The session
+database scanner loads for Gateway Doctor, which resolves the active database
+path and Gateway thresholds at scan time. The plugin smoke helper loads its
+argument parser, socket support and contract executor only where needed.
+
+Alternating fresh processes on macOS compared the same paths and fixtures
+against `22950493` on Python 3.11, 3.12 and 3.14. Each row sums child wall
+times across matched pairs. Dependency bytecode was either absent or
+precompiled for each revision.
+
+| Workload | Faster pairs | Baseline → current, s |
+| --- | ---: | ---: |
+| Status, reports and Autopilot doctor, source only | 180/180 | 22.964 → 15.029 |
+| Gateway, watchdog and Autopilot status, precompiled | 89/90 | 6.788 → 5.417 |
+| Autopilot sequence, 16 commands per run | 189/192 | 34.986 → 25.197 |
+| Status with installed OpenCode 2.5.1 version probe | 38/48 | 19.745 → 17.443 |
+
+The first two rows used fixed version and process fixtures. The sequence
+replayed the self-test on Python 3.12 with Gateway disabled, V1 and V2.
+All 1,924 JSON file comparisons matched. Each enabled sequence kept all
+22 version checks; disabled routing made none. The last row used real
+version probes on 3.12 and 3.14 with the same synthetic process tree.
+
+All 48 Gateway Doctor pairs matched after accounting for scan duration,
+cache timestamps and source fingerprints. These exercised the SQLite
+scanner and smoke subprocesses with a local CLI fixture, including cache
+hits, forced refresh, deep checks, a failed probe and recovery. Another
+42 pairs matched configuration results, file contents and modes.
+
 ### Autopilot routing
 
 `/autopilot` needs the current Gateway plugin capabilities to choose

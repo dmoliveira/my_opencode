@@ -2734,6 +2734,7 @@ class RuntimeDatabaseConnectionTest(unittest.TestCase):
         if str(SCRIPTS_DIR) not in sys.path:
             sys.path.insert(0, str(SCRIPTS_DIR))
         gateway = importlib.reload(importlib.import_module("gateway_command"))
+        session = importlib.import_module("session_command")
         runtime = {
             "stuck_findings": [
                 {
@@ -2757,7 +2758,7 @@ class RuntimeDatabaseConnectionTest(unittest.TestCase):
             "runtime_permission_quick_fixes": [],
         }
         with patch.object(
-            gateway,
+            session,
             "_scan_runtime_stuck_sessions",
             return_value=runtime,
         ):
@@ -2765,7 +2766,7 @@ class RuntimeDatabaseConnectionTest(unittest.TestCase):
                 db_path=Path("/tmp/missing-runtime.db")
             )
         with patch.object(
-            gateway,
+            session,
             "_scan_runtime_stuck_sessions",
             return_value={
                 **runtime,

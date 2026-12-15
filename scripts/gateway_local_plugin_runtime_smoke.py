@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
 import shutil
 import signal
-import socket
 import stat
 import subprocess
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import argparse
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
@@ -44,6 +44,8 @@ def ensure_private_directory(path: Path) -> None:
 
 
 def parse_args() -> argparse.Namespace:
+    import argparse
+
     parser = argparse.ArgumentParser(
         description="Reproduce local gateway plugin runtime loading issues.",
     )
@@ -75,6 +77,8 @@ def parse_args() -> argparse.Namespace:
 
 
 def reserve_port() -> int:
+    import socket
+
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
@@ -445,6 +449,8 @@ def collect_contract_results(
     run_timeout: int,
     aggregate_timeout: int,
 ) -> list[dict[str, Any]]:
+    from concurrent.futures import ThreadPoolExecutor
+
     outer_root = Path(
         tempfile.mkdtemp(prefix="my-opencode-gateway-contract-")
     ).resolve()

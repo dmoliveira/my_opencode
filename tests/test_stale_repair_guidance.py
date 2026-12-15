@@ -4,6 +4,7 @@ import contextlib
 import importlib
 import io
 import json
+import os
 import shlex
 import sqlite3
 import sys
@@ -80,10 +81,41 @@ class StaleRepairGuidanceTest(unittest.TestCase):
         return json.loads(output.getvalue())
 
     def gateway_doctor(self, scan: dict) -> dict:
-        with patch.object(gateway, "_scan_runtime_stuck_sessions", return_value=scan):
+        with patch.object(session, "_scan_runtime_stuck_sessions", return_value=scan):
             return gateway.runtime_session_health_summary(
                 db_path=self.db_path, stale_seconds=900
             )
+
+    def test_gateway_scan_resolves_current_defaults_and_honors_overrides(self) -> None:
+        with (
+            patch.dict(
+                os.environ,
+                MY_OPENCODE_RUNTIME_DB_PATH=str(self.db_path),
+                MY_OPENCODE_GATEWAY_DOCTOR_STALE_SECONDS="45",
+                MY_OPENCODE_GATEWAY_DOCTOR_SESSION_HEALTH_SAMPLE_LIMIT="1",
+            ),
+            patch.object(session, "_scan_runtime_stuck_sessions") as scan,
+        ):
+            scan.return_value = {"stuck_findings": [{"issue_type": "stale"}] * 2}
+            first = gateway.runtime_session_health_summary()
+            scan.assert_called_once_with(
+                self.db_path, 60, session.DEFAULT_GENERIC_STALE_PROBLEM_THRESHOLD
+            )
+            self.assertEqual(1, len(first["sample_findings"]))
+
+            other = self.root / "other.db"
+            os.environ["MY_OPENCODE_RUNTIME_DB_PATH"] = str(other)
+            os.environ["MY_OPENCODE_GATEWAY_DOCTOR_STALE_SECONDS"] = "720"
+            gateway.runtime_session_health_summary()
+            scan.assert_called_with(other, 720, session.DEFAULT_GENERIC_STALE_PROBLEM_THRESHOLD)
+            explicit = gateway.runtime_session_health_summary(
+                db_path=self.db_path,
+                stale_seconds=900,
+                generic_stale_problem_threshold=7,
+                sample_limit=2,
+            )
+            scan.assert_called_with(self.db_path, 900, 7)
+            self.assertEqual(2, len(explicit["sample_findings"]))
 
     def assert_preview_invocation(self, command: str, *, generic: bool) -> None:
         args = shlex.split(command)
