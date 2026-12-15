@@ -2061,6 +2061,43 @@ gateway commands. In the reverse pair, none of the 734 other subprocess
 calls per arm inherited the fixture path. The samples show less time in
 gateway checks, with inconsistent end-to-end timing.
 
+### Gateway audit reads
+
+`/gateway status` and `/gateway doctor` read hook latency and guard
+counters from one open audit file. If the log rotates during a read,
+both views describe the same file. The next call opens the current file.
+An interrupted read discards both partial results and sets `read_error`
+on the counters. The latency summary keeps only the latest validated
+aggregate per hook and event class.
+
+Against `3cf5e67f`, ten alternating pairs per Python version on macOS
+used the same 25,000 synthetic events (5,221,827 bytes, just below the
+default rotation limit). Both summaries matched in every pair, including
+258 accepted and 228 rejected latency records. File opens fell from two
+to one and JSON decodes from 50,000 to 25,000 per report.
+
+| Python | Both summaries, median ms | Process peak RSS, median MiB |
+| --- | ---: | ---: |
+| 3.11 | 99.3 → 62.8 | 89.0 → 42.9 |
+| 3.12 | 108.2 → 72.0 | 85.9 → 43.6 |
+| 3.14 | 116.5 → 71.8 | 88.8 → 46.3 |
+
+With fixed process and version fixtures, median `status --json` wall time
+fell from 326.3 to 269.3 ms on Python 3.12 and 322.8 to 300.3 ms on 3.14.
+All 40 CLI pairs, including missing-file controls, returned identical
+output and exit codes.
+
+Separate status calls that probed the installed OpenCode 2.5.1 had mixed
+timings. With the populated file, median time changed by −20.0% on 3.12
+and +0.6% on 3.14. On 3.14 the version probe itself took 184.3 → 227.7 ms
+and the rest of status took 123.5 → 86.2 ms. With no audit file, overall
+medians increased 4.3% and 1.9% respectively.
+
+`/gateway continuation report` drops unrelated hooks during decoding.
+On a separate 20,000-event fixture, all 24 paired reports matched and
+ran faster. On Python 3.12, median report time fell from 46.0 to 42.0 ms
+and median peak RSS from 72.9 to 46.5 MiB.
+
 ### Autopilot routing
 
 `/autopilot` needs the current Gateway plugin capabilities to choose
