@@ -2029,6 +2029,33 @@ gateway commands. In the reverse pair, none of the 734 other subprocess
 calls per arm inherited the fixture path. The samples show less time in
 gateway checks, with inconsistent end-to-end timing.
 
+### Autopilot routing
+
+`/autopilot` needs the current Gateway plugin capabilities to choose
+between the plugin and Python bridge. It reads loop state after orphan
+cleanup and applies the same mode filter as `/gateway status`. Autopilot
+doctor uses the hook diagnostics from that routing decision. For process
+pressure, event counters or hook latency, use `/gateway status`.
+
+One instrumented `scripts/selftest.py` pair on macOS/Python 3.12, against
+`2eda620b`, passed with the same 742 direct subprocess names and exits.
+The 16 Autopilot commands took 48.931 → 5.525 s (−88.7%), all faster.
+The whole run took 114.636 → 68.868 s (−39.9%).
+
+Replaying those 16 CLI argument lists with fixed timestamps, a V2
+version stub and real host sampling in the baseline gave:
+
+| Order | Baseline seconds | Routing only, seconds |
+| --- | ---: | ---: |
+| Baseline first | 45.459 | 2.816 |
+| Candidate first | 47.089 | 2.878 |
+
+All 32 reports and exit codes matched. With the synthetic process fixture,
+`ps`, `top`, `sysctl` and `lsof` calls fell from 22 each to zero per
+sequence. All 22 version checks still ran. The same comparison with a V1
+stub on Python 3.14 also preserved the results. Timing depends on the
+host; these are local measurements, not CI estimates.
+
 ## Model routing
 
 To change only the model, use `--candidate-model` instead of `--baseline`.
