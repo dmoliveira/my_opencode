@@ -91,17 +91,6 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile(f"^{escaped}$")
 
 
-def _matches_any(path: str, patterns: list[str]) -> bool:
-    normalized = _normalize_path(path)
-    for pattern in patterns:
-        try:
-            if _glob_to_regex(pattern).match(normalized):
-                return True
-        except re.error:
-            continue
-    return False
-
-
 def _reservation_state_path() -> Path:
     override = _env_override_path(RESERVATION_STATE_ENV_VAR)
     if override is not None:
@@ -419,7 +408,7 @@ def _read_raw_state(runtime: Path, *, strict: bool) -> dict[str, Any]:
         return {}
     try:
         raw = json.loads(runtime.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
         if strict:
             raise TaskGraphStateError("task graph state is unreadable") from exc
         return {}
@@ -794,20 +783,39 @@ def blocked_details(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def reservation_blocked_details(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return _reservation_blockers(ready_tasks(tasks))
+
+
+def _reservation_blockers(ready: list[dict[str, Any]]) -> list[dict[str, Any]]:
     reservation_state = _load_reservation_state()
     if not reservation_state.get("reservationActive"):
         return []
-    own_paths = _string_list(reservation_state.get("ownPaths") or [])
-    active_paths = _string_list(reservation_state.get("activePaths") or [])
+    own_paths = reservation_state.get("ownPaths", [])
+    active_paths = reservation_state.get("activePaths", [])
+    compiled: dict[str, re.Pattern[str]] = {}
+
+    def matches_any(path: str, patterns: list[str]) -> bool:
+        normalized = _normalize_path(path)
+        for pattern in patterns:
+            if pattern not in compiled:
+                try:
+                    compiled[pattern] = _glob_to_regex(pattern)
+                except re.error:
+                    continue
+            if compiled[pattern].match(normalized):
+                return True
+        return False
+
     blocked: list[dict[str, Any]] = []
-    for task in ready_tasks(tasks):
+    for task in ready:
         reservation_paths = _task_reservation_paths(task)
         if not reservation_paths:
             continue
         blockers: list[dict[str, Any]] = []
+        uncovered = reservation_paths
         if own_paths:
             uncovered = [
-                path for path in reservation_paths if not _matches_any(path, own_paths)
+                path for path in reservation_paths if not matches_any(path, own_paths)
             ]
             if uncovered:
                 blockers.append(
@@ -816,11 +824,7 @@ def reservation_blocked_details(tasks: list[dict[str, Any]]) -> list[dict[str, A
                         "paths": uncovered,
                     }
                 )
-        conflicting = [
-            path
-            for path in reservation_paths
-            if _matches_any(path, active_paths) and not _matches_any(path, own_paths)
-        ]
+        conflicting = [path for path in uncovered if matches_any(path, active_paths)]
         if conflicting:
             blockers.append(
                 {
@@ -829,35 +833,39 @@ def reservation_blocked_details(tasks: list[dict[str, Any]]) -> list[dict[str, A
                 }
             )
         if blockers:
-            strongest_reason = next(
-                (
-                    reason
-                    for reason in ["reservation_conflict", "reservation_uncovered"]
-                    if any(item.get("reason_code") == reason for item in blockers)
-                ),
-                blockers[0]["reason_code"],
-            )
             blocked.append(
                 {
                     "id": task["id"],
-                    "reason_code": strongest_reason,
+                    "reason_code": (
+                        "reservation_conflict"
+                        if conflicting
+                        else "reservation_uncovered"
+                    ),
                     "blocked_by": blockers,
                 }
             )
     return blocked
 
 
+def _schedulable_tasks(
+    tasks: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    ready = ready_tasks(tasks)
+    blocked = _reservation_blockers(ready)
+    if blocked:
+        blocked_ids = {item["id"] for item in blocked}
+        ready = [task for task in ready if task["id"] not in blocked_ids]
+    return ready, blocked
+
+
 def runnable_lanes(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    reservation_blocked_ids = {
-        item.get("id")
-        for item in reservation_blocked_details(tasks)
-        if isinstance(item, dict)
-    }
-    ready = [
-        task
-        for task in ready_tasks(tasks)
-        if task.get("id") not in reservation_blocked_ids
-    ]
+    ready, _ = _schedulable_tasks(tasks)
+    return _runnable_lanes(tasks, ready)
+
+
+def _runnable_lanes(
+    tasks: list[dict[str, Any]], ready: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     by_id = {task["id"]: task for task in tasks}
     pending_ids = {
         str(task.get("id") or "") for task in tasks if task.get("status") == "pending"
@@ -913,14 +921,11 @@ def runnable_lanes(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def graph_snapshot(tasks: list[dict[str, Any]]) -> dict[str, Any]:
-    reservation_blocked = reservation_blocked_details(tasks)
-    ready = [
-        task
-        for task in ready_tasks(tasks)
-        if task.get("id") not in {item.get("id") for item in reservation_blocked}
-    ]
+    # A reservation can change between reads. Lane roots and blocker reports
+    # must describe the same set of ready tasks.
+    ready, reservation_blocked = _schedulable_tasks(tasks)
     blocked = blocked_details(tasks) + reservation_blocked
-    lanes = runnable_lanes(tasks)
+    lanes = _runnable_lanes(tasks, ready)
     return {
         "ready": ready,
         "ready_count": len(ready),

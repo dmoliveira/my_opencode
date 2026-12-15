@@ -1104,14 +1104,6 @@ def lane_failure_policy(
     lanes = sorted(lane_rows(active), key=_lane_sort_key)
     lane_by_id = lane_map(active)
     failed_lane_id = str(failed_lane.get("lane_id") or "")
-    failed_index = next(
-        (
-            idx
-            for idx, lane in enumerate(lanes)
-            if str(lane.get("lane_id") or "") == failed_lane_id
-        ),
-        -1,
-    )
     blockers: list[str] = []
     for lane in lanes:
         lane_id = str(lane.get("lane_id") or "")
@@ -1973,8 +1965,9 @@ def cmd_run(argv: list[str]) -> int:
             as_json,
         )
 
-    if execute_commands:
-        graph.task_graph_runtime_path()
+    # Previews also record workflow history. Reject an invalid graph before
+    # replacing the active run, even when no steps will be executed.
+    graph.task_graph_runtime_path()
 
     run_id = next_run_id(state)
     started_at = now_iso()
@@ -2069,7 +2062,6 @@ def cmd_run(argv: list[str]) -> int:
         state["history"] = history[:50]
         state["active"] = {}
         save_json_file(DEFAULT_STATE_PATH, state)
-    task_graph_path = graph.task_graph_runtime_path()
     if execute_commands:
         task_graph_path = graph.sync_workflow_run_to_task_graph(
             workflow_path=workflow_path,
@@ -2243,8 +2235,8 @@ def cmd_resume(argv: list[str]) -> int:
         if prior_status:
             prior_step_statuses[prior_step_id] = prior_status
 
-    if execute_commands:
-        graph.task_graph_runtime_path()
+    # An unsuccessful preview must not clear an interrupted run.
+    graph.task_graph_runtime_path()
 
     started_at = now_iso()
     active_resume = {
@@ -2340,7 +2332,6 @@ def cmd_resume(argv: list[str]) -> int:
         state["history"] = history[:50]
         state["active"] = {}
         save_json_file(DEFAULT_STATE_PATH, state)
-    task_graph_path = graph.task_graph_runtime_path()
     if execute_commands:
         previous_step_results = [
             item for item in source_run.get("steps", []) if isinstance(item, dict)
