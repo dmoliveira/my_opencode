@@ -260,6 +260,12 @@ from the local label. `remote=unlisted` means the exact branch was not
 advertised. `remote=skipped` means this checkout had no matching upstream
 branch. A failed lookup stops the batch without a partial report.
 
+From `0390f03b`, pass linked worktrees together to share one listing
+when Git reports the same common config and a single absolute remote
+URL. Each worktree keeps its own status and tracking comparison. Separate
+clones, relative targets, includes, URL rewrites and worktree overrides
+use independent queries. No listing carries over to the next invocation.
+
 Across eight disposable worktrees on macOS, the previous local summary
 plus upstream mappings, tracking IDs where needed and remote listings
 took 1,553 bytes (1,133 with mappings known). The new report took 885
@@ -273,9 +279,9 @@ python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unkn
 
 The reader fixture has five worktrees with one known local remote. The
 baseline attaches the local summary, `show-ref` tracking IDs and one
-`ls-remote` branch list. The helper checks each worktree independently
-because remote configuration can differ. Preparing those reports outside
-the model timer took 63.67 → 92.94 ms median in ten alternating pairs.
+`ls-remote` branch list. With the original independent checks, preparing
+those reports outside the model timer took 63.67 → 92.94 ms median in ten
+alternating pairs.
 
 OpenCode 2.5.1 returned four exact answers in one request each, with no
 tools or cache reads. Evidence fell from 979 to 564 bytes and uncached
@@ -283,6 +289,26 @@ input from 1,978 to 1,534 tokens (22.4%). Total tokens fell from 2,006
 to 1,562. Elapsed time fell from 6.285 to 5.010 s, but **strict evaluation
 failed** on one latency regression: −1.299 s baseline-first and +0.024 s
 candidate-first.
+
+#### Shared remote listing cost
+
+Against `2be33bb6`, five disposable worktrees tracking the same GitHub
+branch over HTTPS took 1,176.59 → 674.68 ms median (−42.7%). All four
+alternating pairs were faster. Each CLI run returned the same 705 bytes.
+These measurements include Python startup and network time.
+
+On file transport, the extra local config probes cost slightly more than
+the saved queries. In 12 alternating pairs per case on macOS/Python 3.12:
+
+| Workload | Remote listings | Median CLI ms | Report bytes |
+| --- | ---: | ---: | ---: |
+| Five linked reader fixtures | 5 → 1 | 86.15 → 88.18 | 564 |
+| Eight mixed worktrees | 6 → 1 | 94.24 → 95.14 | 885 |
+| Eight offline | 0 → 0 | 44.58 → 44.90 | 620 |
+| One remote check | 1 → 1 | 50.12 → 50.33 | 143 |
+
+Git traces on Python 3.12 and 3.14 agreed on query counts. Both reader
+attachments, the question and expected answer stayed byte-identical.
 
 ### Verified writer tips
 

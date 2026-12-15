@@ -279,8 +279,10 @@ unknown. A path with changes in both the index and worktree counts in both.
 The command skips filenames and does not fetch.
 
 To [check for stale tracking refs](lean-harness.md#live-remote-handoffs),
-add `--remote origin` before the roots. This contacts the named remote
-for each matching upstream branch. `+0 -0 clean tracking=stale live=…`
+add `--remote origin` before the roots. Pass linked worktrees together:
+the helper can check their branches in one remote listing when they
+share the same configuration and absolute URL.
+`+0 -0 clean tracking=stale live=…`
 means the local checkout matches its cached ref but the remote advertises
 a different tip. `tracking=current` checks the tracking ref, not HEAD.
 `remote=unlisted` and `remote=skipped` do not confirm a match.
