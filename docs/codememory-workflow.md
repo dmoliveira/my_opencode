@@ -3,6 +3,9 @@
 Opt in only for durable tracking or recovery. Ordinary work uses the
 conversation and worktree Markdown. GitHub tracks delivery.
 
+To capture a request while the main session is busy, use the optional
+[`/idea` plugin](ideas.md). It uses this same store and scope.
+
 ## Choose one read
 
 | Need | Command |

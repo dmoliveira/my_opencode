@@ -1,0 +1,149 @@
+"""Private V2 terminal, localhost models, real oc and a disposable SQLite graph."""
+
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import threading
+import time
+
+from live_smoke import PLUGIN, PrivateRuntime, ProfileProvider, ProfileState, preflight, terminal
+from rolling_decomposition_qualification import NativeScope
+
+sys.path.insert(0, str(PLUGIN.parents[1] / "tests"))
+from benchmark_lean_prompt import capture
+
+
+class Main(ProfileState):
+    def answer(self, payload):
+        if not self.requests:
+            return super().answer(payload)  # A completed, harmless fixture tool.
+        self.requests += 1
+        if self.requests == 2:
+            self.model.arrived.set()
+            if not self.model.released.wait(30):
+                self.failure = "main gate timed out"
+            reply = "Verified the fixture.\n[persistent:done]"
+        else:
+            self.continuation = json.dumps(payload["messages"])
+            reply = "End fixture.\n[persistent:blocked]"
+        return {"role": "assistant", "content": reply}, "stop"
+
+
+def response(text):
+    output = {"type": "output_text", "text": text, "annotations": []}
+    item = {"id": "msg_test", "type": "message", "role": "assistant", "status": "completed", "content": [output]}
+    completed = {"id": "resp_test", "object": "response", "model": "gpt-6-luna", "status": "completed", "output": [item]}
+    events = [
+        {"type": "response.output_item.added", "output_index": 0, "item": {**item, "content": [], "status": "in_progress"}},
+        {"type": "response.output_text.delta", "item_id": "msg_test", "output_index": 0, "content_index": 0, "delta": text},
+        {"type": "response.output_item.done", "output_index": 0, "item": item},
+        {"type": "response.completed", "response": completed},
+    ]
+    return "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events).encode()
+
+
+def exercise(root):
+    for name in ("home", "tmp", "bin", "project/.codememory", "project/.opencode/plugins"):
+        (root / name).mkdir(parents=True)
+    binary = shutil.which("oc")
+    if not binary:
+        raise RuntimeError("The standalone oc CLI is required.")
+    db = NativeScope(root / "project/.codememory", binary)
+    db.config = db.config.rename(db.root / "config.yaml")
+    (root / "bin/oc").symlink_to(binary)
+    (root / "bin/python3").symlink_to(sys.executable)
+    (root / "project/.opencode/plugins/idea").symlink_to(PLUGIN / "idea", target_is_directory=True)
+    side = []
+    state = Main("ideas", root, time.monotonic() + 50)
+
+    def respond(request):
+        side.append(request)
+        state.callback.arrived.set()
+        state.callback.released.wait(8)
+        return response(json.dumps({
+            "priority": "P2", "matches": [], "epic": "Support exports",
+            "tasks": [
+                {"title": "Build exporter", "goal": "Write CSV output", "after": []},
+                {"title": "Wire download button", "goal": "Download exported CSV", "after": [1]},
+            ],
+        }))
+
+    with ProfileProvider(state) as provider, capture("/v1/responses", respond) as port:
+        config = {
+            "update": "disable", "snapshots": False, "model": "probe/mock", "plugins": [str(PLUGIN)],
+            "permissions": [{"action": "shell", "resource": "*", "effect": "allow"}],
+            "providers": {
+                "probe": {
+                    "name": "Local fixture", "package": "@opencode/ai/providers/openai-compatible",
+                    "settings": {"apiKey": "synthetic-only", "baseURL": f"http://127.0.0.1:{provider.server_port}/v1"},
+                    "models": {"mock": {"name": "mock", "capabilities": {"tools": True}}},
+                },
+                "openai": {
+                    "package": "@opencode/ai/providers/openai/responses",
+                    "settings": {"apiKey": "fixture", "transport": "http", "baseURL": f"http://127.0.0.1:{port}/v1"},
+                },
+            },
+        }
+        (root / "project/opencode.json").write_text(json.dumps(config))
+        runtime = PrivateRuntime(shutil.which("opencode"), root, state.deadline)
+        worker = threading.Thread(target=provider.serve_forever, args=(0.05,), daemon=True)
+        worker.start()
+        try:
+            runtime.start()
+            runtime.ready()
+            session = runtime.mutate("POST", "/api/session", {
+                "location": {"directory": str(root / "project")}, "title": "Synthetic goal",
+                "model": {"id": "mock", "providerID": "probe"},
+            })["data"]["id"]
+            route = f"/api/session/{session}"
+            with terminal(runtime, session) as (screen, _, slash):
+                slash("continuous 4h MAIN_ONLY")
+                if not state.model.arrived.wait(6):
+                    raise RuntimeError(state.failure or "main fixture did not run")
+                slash("p1 SIDE_ONLY export CSV", name="idea")
+                screen("Captured")
+                if not state.callback.arrived.wait(5):
+                    raise RuntimeError("missing side request")
+                slash("p1 SIDE_ONLY export CSV", name="idea")
+                screen("already processing")
+                state.callback.released.set()
+                screen("P1 created task_1, task_2")
+                slash("p1 SIDE_ONLY export CSV", name="idea")
+                screen("Already tracked")
+                slash("status", name="idea")
+                screen("Project ready: P1 task_1")
+                rows = db.invoke(["queue", "--label", "idea", "--format", "json"])["items"]
+                assert [(r["priority"], r["ready"]) for r in rows] == [("P1", True), ("P1", False)]
+                assert rows[0]["epic_id"] == rows[1]["epic_id"] and rows[0]["unlock_count"] == 1
+                assert state.requests == 2 and len(side) == 1
+                assert side[0]["model"] == "gpt-6-luna" and side[0]["reasoning"]["effort"] == "low"
+                assert "SIDE_ONLY" in str(side) and "MAIN_ONLY" not in str(side) and not side[0].get("tools")
+                state.model.release()
+                runtime.mutate("POST", f"/api/experimental/session/{session}/wait")
+                screen("Input needed")
+                assert not state.failure and state.requests == 3
+                assert "Ready /idea P1" in state.continuation and "task_1" in state.continuation
+                assert "task_2" not in state.continuation and "SIDE_ONLY" not in state.continuation
+                history = runtime.request("GET", route + "/context")
+                assert "SIDE_ONLY" not in str(history) and "Build exporter" not in str(history)
+                slash("read-only", name="permissions")
+                screen("Permissions · Read-only")
+                slash("p0 Unrelated follow-up", name="idea")
+                screen("does not allow /idea writes")
+                assert len(side) == 1
+        finally:
+            state.stop()
+            provider.shutdown()
+            provider.close_connections()
+            worker.join(2)
+            runtime.close(time.monotonic() + 5)
+
+
+if __name__ == "__main__":
+    parent = Path(tempfile.gettempdir()).resolve()
+    preflight(parent)
+    with tempfile.TemporaryDirectory(prefix="idea-", dir=parent) as path:
+        exercise(Path(path))
+    print("PASS: busy TUI, isolated Luna request, deduplication, real oc priority/dependency and checkpoint pickup")
