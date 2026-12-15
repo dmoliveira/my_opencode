@@ -27,7 +27,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import session_sidecar_security as sidecar_security  # type: ignore
-from config_layering import load_layered_config  # type: ignore
+from config_reader import load_layered_config  # type: ignore
 from task_lease_command import (  # type: ignore
     DEFAULT_OC_BIN,
     DEFAULT_OC_CONFIG,

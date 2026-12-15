@@ -12,12 +12,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from config_layering import (  # type: ignore
-    ConfigFileParticipant,
-    edit_layered_config,
-    load_layered_config,
-    resolve_write_path,
-)
+from config_reader import load_layered_config  # type: ignore
 from model_routing_schema import (  # type: ignore
     default_schema,
     resolve_model_settings,
@@ -93,6 +88,8 @@ def _load_json_file(path: Path) -> dict[str, Any] | None:
 
 
 def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    from config_layering import ConfigFileParticipant, edit_layered_config  # type: ignore
+
     replacement = json.loads(json.dumps(payload))
 
     def replace(data: dict[str, Any]) -> None:
@@ -109,7 +106,6 @@ def load_state_snapshot(
     *, persist_missing: bool = False
 ) -> tuple[dict[str, Any], dict[str, Any], Path]:
     config, _ = load_layered_config()
-    write_path = resolve_write_path()
     if LEGACY_ENV_SET and CONFIG_PATH.exists():
         loaded = _load_json_file(CONFIG_PATH)
         if loaded is not None:
@@ -144,6 +140,8 @@ def save_state(config: dict[str, Any], state: dict[str, Any], write_path: Path) 
 
 
 def edit_state(mutator) -> tuple[dict[str, Any], Path]:
+    from config_layering import ConfigFileParticipant, edit_layered_config  # type: ignore
+
     seed = _merged_state({})
     state: dict[str, Any] = {}
 
