@@ -206,13 +206,20 @@ def measure_turns(task: str, project: Path, home: Path, model: str,
         counts.append(len(completed))
         answers.append(" ".join(e["part"]["text"] for e in events if e["type"] == "text"))
         tools.append([e["part"] for e in events if e["type"] == "tool_use"])
+    row = usage_row(task, model, steps, [tool["tool"] for group in tools for tool in group], elapsed)
+    if len(messages) > 1:
+        row["user_turn_steps"] = counts
+    return row, answers, tools
+
+
+def usage_row(task: str, model: str, steps: list[dict], tools: list[str], elapsed: float) -> dict:
+    """CLI step_finish parts and native assistant messages share the same usage fields."""
     usage = [step["tokens"] for step in steps]
     prompts = [t["input"] + t["cache"]["read"] + t["cache"]["write"] for t in usage]
     reads = [t["cache"]["read"] for t in usage]
     return {
         "task_id": task, "model": model, "elapsed_seconds": round(elapsed, 3), "turns": len(steps),
-        "tools": [tool["tool"] for group in tools for tool in group],
-        **({"user_turn_steps": counts} if len(messages) > 1 else {}),
+        "tools": tools,
         "prompt_tokens": sum(prompts),
         "cached_prompt_tokens": sum(reads),
         "initial_prompt_tokens": prompts[0],
@@ -220,7 +227,7 @@ def measure_turns(task: str, project: Path, home: Path, model: str,
         "session_prompts": [[[prompt, read] for prompt, read in zip(prompts, reads, strict=True)]],
         "completion_tokens": sum(t["output"] + t["reasoning"] for t in usage),
         "cost_usd": sum(step["cost"] for step in steps),
-    }, answers, tools
+    }
 
 
 def run(task: str, model: str, fixtures: dict[str, bytes], selected: Profile, home: Path) -> dict:

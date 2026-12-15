@@ -1,0 +1,10 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "commands": {
+    "eval": {
+      "description": "Historical /review pilot: discover, review (6), compare (12), report ID",
+      "template": "{file:../optional/eval.md}",
+      "subagent": false
+    }
+  }
+}
