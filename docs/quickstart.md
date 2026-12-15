@@ -188,7 +188,25 @@ describes rendering only. The focused views require logs up to 4 MiB.
 For an explicitly requested OpenCode run about a short, reviewed preview,
 [attach that preview with `--file`](lean-harness.md#one-request-handoffs)
 to avoid a separate read.
-See the shared execution contract for JSON and Git views.
+
+For a crowded Git patch, `diff` switches from change samples to a
+[file index](lean-harness.md#indexed-git-diffs). Save the printed log
+path as `log`. In the example below, the second hunk starts at patch
+row 12 within file 5. Its old and new source lines start at 13 and 15.
+
+```text
+#5 profiles/queue.toml +4 -2 | 5:-1,3 +1,5; 12:-13,3 +15,3
+```
+
+```sh
+python3 "${shared_scripts}/agent_bash.py" --view diff --max-bytes 1200 -- git --no-pager diff --no-color --no-ext-diff --no-textconv -- .
+python3 "${shared_scripts}/agent_bash.py" --from-log "$log" --diff-file 5 --diff-start 12 --max-bytes 1200
+```
+
+Use `--diff-start 1` alone on that log for an index even if the samples
+fit. Follow `[more: --diff-start N]` with the same file selector to
+continue reading the patch, or without it to page the index.
+See the shared execution contract for supported patch formats and JSON views.
 
 For a crowded search, `matches` switches from samples to a numbered file
 index. Each entry shows the first matching line and hit count. Set `log`
