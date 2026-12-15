@@ -164,7 +164,7 @@ def print_debug_command(argv: list[str]) -> None:
 def gateway_plugin_status(config: dict[str, Any]) -> dict[str, Any]:
     """Route using current plugin capabilities, without sampling host pressure or event logs."""
     home = Path(os.environ.get("HOME") or str(Path.home())).expanduser()
-    return plugin_status(config, home)
+    return plugin_status(config, home, probe_when_disabled=False)
 
 
 def gateway_state_snapshot(cwd: Path, config: dict[str, Any]) -> dict[str, Any]:
