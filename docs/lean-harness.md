@@ -2420,6 +2420,43 @@ the command and its children rose from 62.9 to 89.6 MiB at 400 rows and
 from 157.1 to 194.4 MiB at 75,000 rows. This sum can count shared pages
 more than once. Median paired CPU time rose 3.8% and 5.0%, respectively.
 
+### SQLite dashboard startup
+
+The parent process reads the same path and retention defaults as the
+store owners without loading SQLite, the memory runtime or the session
+index writer. Status resolves Codememory configuration once per report
+while the other checks run. Memory commands load the bounded Git helper
+only when looking up a repository.
+
+On macOS, Python 3.11, 3.12 and 3.14 alternated both orders against
+`b7176b66` in fresh processes, with source-only and precompiled scripts.
+Dashboard fixtures covered missing stores and 400- and 75,000-row
+databases. The direct script, worker and owner commands used 400 rows.
+Times are per-version medians. Changes are median paired differences;
+CPU includes child processes.
+
+| Command | Faster pairs | Baseline → current, ms | Wall time | CPU time |
+| --- | ---: | ---: | ---: | ---: |
+| `/doctor sqlite --json` | 133/144 | 109.85 → 99.42 | −7.9% | −6.3% |
+| `/doctor sqlite status --json --redact` | 143/144 | 130.49 → 97.78 | −15.1% | −11.1% |
+| Direct SQLite Doctor | 32/36 | 101.64 → 93.33 | −8.3% | −6.8% |
+| Shared-memory worker | 31/36 | 41.34 → 39.68 | −3.9% | −3.9% |
+| Memory lifecycle Doctor | 32/36 | 48.35 → 44.87 | −8.2% | −8.7% |
+| Memory lifecycle stats | 32/36 | 45.15 → 42.66 | −7.5% | −8.0% |
+| Session Doctor | 19/36 | 56.89 → 57.50 | −0.4% | −0.2% |
+
+All 468 pairs matched exit status and JSON except for the measured
+runtime scan duration. Redacted status improved 21.6% with source-only
+scripts and 13.2% with precompiled scripts. The three dashboard slowdowns
+over 10 ms were on the large precompiled Python 3.14 fixture. A separate
+repeat on that fixture favored Doctor in 17/20 pairs and status in 18/20.
+
+Peak summed process-tree RSS fell in all 32 separate Python 3.12 samples.
+At 400 rows, the median fell from 88.3 to 83.2 MiB for Doctor and from
+92.9 to 83.2 MiB for status. At 75,000 rows, it fell from 193.0 to
+188.9 MiB and from 197.6 to 188.7 MiB, respectively. The sum can count
+shared pages more than once.
+
 ### Doctor handoff evidence
 
 For a delivery handoff, ask for just the four checks behind `ops_readiness`:

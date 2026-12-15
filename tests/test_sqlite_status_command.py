@@ -122,9 +122,7 @@ class SqliteStatusTests(unittest.TestCase):
             "max_reasons_per_session": 3,
             "max_plan_ids_per_session": 2,
         }
-        with patch.object(
-            status.session_metadata_index, "_load_policy", return_value=policy
-        ):
+        with patch.object(status, "session_index_policy", return_value=policy):
             report = status.build_status(self.owner_report(), self.owner_config())
         self.assertEqual(policy, report["stores"][1]["retention"]["values"])
         self.assertEqual(
@@ -132,9 +130,7 @@ class SqliteStatusTests(unittest.TestCase):
             report["stores"][1]["retention"]["state"],
         )
         policy["max_sessions"] = True
-        with patch.object(
-            status.session_metadata_index, "_load_policy", return_value=policy
-        ):
+        with patch.object(status, "session_index_policy", return_value=policy):
             report = status.build_status(self.owner_report(), self.owner_config())
         self.assertEqual("unknown", report["stores"][1]["retention"]["state"])
 
@@ -250,7 +246,7 @@ class SqliteStatusTests(unittest.TestCase):
                 status.doctor, "_run_bounded_command", return_value=result
             ) as run,
         ):
-            actual = status._owner_config()
+            actual = status.doctor.codememory_config()
         self.assertEqual(dict(self.owner_config(), config_path=None, scope=None), actual)
         self.assertEqual(
             ["/usr/bin/oc", "--config", str(config), "config", "--format", "json"],
@@ -272,10 +268,10 @@ class SqliteStatusTests(unittest.TestCase):
                 ),
             ):
                 self.assertIn(
-                    status._owner_config()["state"], {"unavailable", "invalid"}
+                    status.doctor.codememory_config()["state"], {"unavailable", "invalid"}
                 )
         with patch.object(status.doctor.shutil, "which", return_value=None):
-            self.assertEqual("unavailable", status._owner_config()["state"])
+            self.assertEqual("unavailable", status.doctor.codememory_config()["state"])
 
     def test_native_config_runtime_override_is_resolved_without_creating_database(self):
         oc = shutil.which("oc")
@@ -299,7 +295,7 @@ class SqliteStatusTests(unittest.TestCase):
         }
         before = {path.name: path.read_bytes() for path in self.root.iterdir()}
         with patch.dict(os.environ, env, clear=True):
-            actual = status._owner_config()
+            actual = status.doctor.codememory_config()
         self.assertEqual(
             {"state": "resolved", "backend": "sqlite", "path": str(override),
              "scope": "local", "config_path": str(config)}, actual
@@ -319,7 +315,7 @@ class SqliteStatusTests(unittest.TestCase):
             ),
             patch.object(status.doctor.shutil, "which", return_value="/usr/bin/oc"),
         ):
-            result = status._owner_config()
+            result = status.doctor.codememory_config()
         self.assertEqual(
             {"state": "unavailable", "backend": None, "path": None}, result
         )
@@ -376,12 +372,15 @@ class SqliteStatusTests(unittest.TestCase):
 
     def test_cli_redaction_and_human_output_do_not_include_paths_or_secrets(self):
         with (
-            patch.object(status.doctor, "build_report", return_value=self.owner_report()) as build,
-            patch.object(status, "_owner_config", side_effect=self.owner_config),
+            patch.object(
+                status.doctor,
+                "build_report_with_config",
+                return_value=(self.owner_report(), self.owner_config()),
+            ) as build,
             redirect_stdout(io.StringIO()) as output,
         ):
             self.assertEqual(0, status.main(["--json", "--redact"]))
-            build.assert_called_once_with(owner_config=self.owner_config())
+            build.assert_called_once_with()
         report = json.loads(output.getvalue())
         self.assertNotIn(str(self.root), output.getvalue())
         self.assertNotIn("PRIVATE-", output.getvalue())
@@ -393,8 +392,11 @@ class SqliteStatusTests(unittest.TestCase):
             "metadata-only-not-automatically-share-safe", report["sensitivity"]
         )
         with (
-            patch.object(status.doctor, "build_report", return_value=self.owner_report()),
-            patch.object(status, "_owner_config", side_effect=self.owner_config),
+            patch.object(
+                status.doctor,
+                "build_report_with_config",
+                return_value=(self.owner_report(), self.owner_config()),
+            ),
             redirect_stdout(io.StringIO()) as output,
         ):
             self.assertEqual(0, status.main([]))
@@ -413,7 +415,7 @@ class SqliteStatusTests(unittest.TestCase):
         with (
             patch.object(
                 status.doctor,
-                "build_report",
+                "build_report_with_config",
                 side_effect=RuntimeError("PRIVATE-CANARY /private/path"),
             ),
             redirect_stdout(io.StringIO()) as output,

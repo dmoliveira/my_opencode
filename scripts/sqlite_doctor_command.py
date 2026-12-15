@@ -8,7 +8,6 @@ import os
 import selectors
 import shutil
 import signal
-import sqlite3
 import subprocess
 import sys
 import time
@@ -16,14 +15,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from shared_memory_limits import MAX_SOURCE_BYTES, enforce_worker_limits
-from shared_memory_runtime import (  # type: ignore
-    DEFAULT_DB_PATH,
-    connect_readonly,
-    doctor_report,
-)
+from storage_defaults import shared_memory_path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DB_PATH = shared_memory_path()
 DEFAULT_SCOPE = "dmoliveira/my_opencode"
 CHILD_TIMEOUT_SECONDS = 60.0
 MAX_CHILD_OUTPUT_BYTES = 64 * 1024
@@ -547,6 +542,10 @@ def _session_reports() -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def _apply_worker_memory_limit() -> str | None:
+    import sqlite3
+
+    from shared_memory_limits import enforce_worker_limits
+
     try:
         enforce_worker_limits(require_sqlite_heap=False)
         return None
@@ -555,6 +554,12 @@ def _apply_worker_memory_limit() -> str | None:
 
 
 def _inspect_shared_memory() -> dict[str, Any]:
+    # Only the isolated worker opens SQLite. The parent consumes its JSON.
+    import sqlite3
+
+    from shared_memory_limits import MAX_SOURCE_BYTES
+    from shared_memory_runtime import connect_readonly, doctor_report
+
     path = Path(DEFAULT_DB_PATH).expanduser()
     base = {"path": str(path), "quick_fixes": []}
     connection = None
@@ -760,6 +765,14 @@ def _codememory_store(config: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 def build_report(*, owner_config: dict[str, Any] | None = None) -> dict[str, Any]:
+    report, _ = build_report_with_config(owner_config=owner_config)
+    return report
+
+
+def build_report_with_config(
+    *, owner_config: dict[str, Any] | None = None
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Keep the resolved owner configuration out of the public report."""
     from concurrent.futures import ThreadPoolExecutor
 
     # Each owner runs in a separate bounded process. Keep the two session
@@ -767,6 +780,8 @@ def build_report(*, owner_config: dict[str, Any] | None = None) -> dict[str, Any
     with ThreadPoolExecutor(max_workers=2) as pool:
         session = pool.submit(_session_reports)
         shared = pool.submit(_shared_memory_store)
+        if owner_config is None:
+            owner_config = codememory_config()
         codememory = _codememory_store(owner_config)
         runtime_history, session_sidecars = session.result()
         shared_memory = shared.result()
@@ -795,7 +810,7 @@ def build_report(*, owner_config: dict[str, Any] | None = None) -> dict[str, Any
             _append_unique(problems, f"{name}: {problem}")
         for quick_fix in store.get("quick_fixes", []):
             _append_unique(quick_fixes, quick_fix)
-    return {
+    report = {
         "result": result,
         "command": "sqlite-doctor",
         "schema_version": 1,
@@ -805,6 +820,7 @@ def build_report(*, owner_config: dict[str, Any] | None = None) -> dict[str, Any
         "problems": problems,
         "quick_fixes": quick_fixes,
     }
+    return report, owner_config
 
 
 def _usage() -> int:
