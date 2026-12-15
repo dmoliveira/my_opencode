@@ -2,6 +2,7 @@
 
 import { Plugin } from "@opencode/plugin/tui"
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
+import { indicatorReader } from "./indicator.ts"
 import { countdown, hours, modes, progressLine, statusLine, type Goal, type Mode, type Status } from "./mode.ts"
 import { accessModes, isAccess, type Access } from "./permissions.ts"
 import { Persistent } from "./rpc.ts"
@@ -32,25 +33,19 @@ function Indicator(props: { ctx: Plugin.Context; sessionID: string }) {
     setStatus({ state: "off" })
     if (!path) return
     const api = props.ctx.client.rpc(Persistent)
-    const controller = new AbortController()
-    let latest = 0
-    const refresh = async () => {
-      const revision = ++latest
-      const result = await api.status({ sessionID }, {
-        location: { directory: path }, signal: controller.signal,
-      }).catch(() => undefined)
-      if (revision === latest && !controller.signal.aborted) setStatus((result ?? { state: "off" }) as Status)
-    }
+    const reader = indicatorReader(signal => api.status({ sessionID }, {
+      location: { directory: path }, signal,
+    }) as Promise<Status>, setStatus)
     const unsubscribe = api.events.on("changed", event => {
-      if (event.data.sessionID === sessionID && event.location.directory === path) void refresh()
+      if (event.data.sessionID === sessionID && event.location.directory === path) reader.invalidate()
     })
     const reloaded = props.ctx.data.on("plugin.updated", event => {
-      if (!event.location || event.location.directory === path) void refresh()
+      if (!event.location || event.location.directory === path) void reader.refresh()
     })
-    const reconnected = props.ctx.data.on("server.connected", () => { void refresh() })
-    void refresh()
+    const reconnected = props.ctx.data.on("server.connected", () => { void reader.refresh() })
+    void reader.refresh()
     onCleanup(() => {
-      controller.abort()
+      reader.dispose()
       unsubscribe()
       reloaded()
       reconnected()

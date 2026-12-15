@@ -2592,6 +2592,33 @@ input fell from 2,624 to 1,482 tokens (43.5%) and elapsed time from
 9.397 to 6.483 s. Strict evaluation passed. Neither arm used tools or
 reported cache reads; the saving came from reading less evidence.
 
+### Persistent indicator refreshes
+
+The [Persistent indicator](persistent-mode.md#steer-and-track-progress)
+groups changes to the displayed session and directory within one event-loop
+turn. A newer change cancels the old status request. Reconnects and plugin
+reloads read immediately. The server publishes once when a transition
+changes both activity and timing. Dialogs still check current state before
+applying a choice.
+
+Sixteen pairs of private OpenCode 2.5.1 terminals compared `059976e6`
+with these changes. Both orders used fresh homes and a local fixture
+provider for the goal lifecycle, a 16-tool burst, switching sessions across
+reload and changing permissions. The second set held each indicator reply
+for 40 ms after the RPC returned, including replies superseded in transit.
+
+| Indicator measurement | Local | With 40 ms hold |
+| --- | ---: | ---: |
+| Status calls | 94 → 64 | 94 → 64 |
+| Peak outstanding replies | 8 → 2 | 10 → 3 |
+| Median last notification to display | 2 → 2 ms | 42 → 43 ms |
+
+Across both sets, indicator calls fell 31.9% and the other 40 status calls
+were preserved. All 16 cases passed with 104 fixture requests per version.
+Strict elapsed-time comparison failed: 49.275 → 49.353 s including server
+and terminal startup. The measured improvement is fewer requests during
+bursts. There was no real model inference in this test.
+
 ### Permission hook overhead
 
 The [session permissions](persistent-mode.md) plugin skips a storage read
