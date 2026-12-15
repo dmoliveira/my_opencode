@@ -27,6 +27,7 @@ from lean_context import cache_breakdown
 
 NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
+HOOKS = ("hook-route", "hook-report")
 REPORTS = ("report", "compact-report", "mixed-report", "actions", "actions-report", "pr", "order")
 TRIAGE = ("triage", "gap", "totals")
 FOCUS = ("focus", "focus-fit", "focus-resume", "focus-owners", "continue", "group", "group-full")
@@ -60,7 +61,8 @@ LOOKUPS = {"related", "symbols", "resolve", *FOCUS, *TRIAGE, "receipt", *GUIDES}
 SECTIONS = ("Mailbox backfill", "Index repair")
 CASES = ("review", "checks", *REPORTS, "traceback", "outline", "definition", "sections", "related", "resolve",
          "callers", "together", "cache", "reuse", "turn-cache", *TRIAGE, "shrink", "ci", "matches",
-         "symbols", *FOCUS, "receipt", *FRESH, *INLINE, *READERS, "reader-batch", *READER_REPORTS, *GUIDES, "skills", "parallel")
+         "symbols", *FOCUS, "receipt", *FRESH, *HOOKS, *INLINE, *READERS, "reader-batch", *READER_REPORTS,
+         *GUIDES, "skills", "parallel")
 EXACT_ANSWERS = {"callers", "together", "cache", "reuse", "turn-cache", "shrink", "ci", "matches", "sections",
                  *REPORTS, *FRESH, *INLINE}
 SOURCE = {
@@ -1536,6 +1538,84 @@ def triage_commands(project: Path, case: str) -> tuple[dict, str, str]:
     return commands, question, "135840 52580 34085 26601"
 
 
+def hook_fixture(case: str, fixture: Path) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+    """Isolate the persistent label at the end of the system prompt. No running goal or clock."""
+    fixture.mkdir()
+    (fixture / "index.ts").write_text(r'''import { Plugin } from "@opencode/plugin"
+import { appendFileSync } from "node:fs"
+export default Plugin.define({ id: "lean-synthetic-label", async setup(ctx) {
+  await ctx.session.hook("context", event => {
+    const index = event.messages.filter(m => m.role === "user").length - 1
+    const label = ctx.options.labels[index]
+    if (!label) throw new Error("unexpected synthetic boundary")
+    event.system.push({ type: "text", text: "Synthetic run label: " + label })
+    appendFileSync(ctx.options.counts, String(index) + "\n")
+  })
+}})
+''')
+    # Choose a file by calculation before the read. Both arms must retrieve the
+    # same report, then resume twice without asking for another copy.
+    record = "".join(f"R{i:03d}: passed={(i*53+101)%997:03d} remaining={(i*29+37)%991:03d}\n" for i in range(820))
+    prompt = ("Use only this synthetic handoff and one read of the report it identifies. Keep the record for follow-ups.\n"
+              + record + "Eligible rows: R125, R358, R361, R555, R680, R724, R742. Calculate each eligible margin "
+              "as passed minus remaining. Find the eligible row with the maximum margin and sum all seven signed "
+              "margins, including the negative ones. Use the read tool exactly once to read report-ID-N.txt where ID "
+              "is the winning row ID and N is the absolute value of the sum (e.g., report-R123-478.txt). No other "
+              "tools. Reply only with the release code from that file.")
+    report = "Verified release code: LARCH-907\n"
+    if case == "hook-report":
+        report = "".join(f"Job {i:03d}: tested={(43*i+143)%991:03d} kept={(29*i+211)%997:03d}\n"
+                         for i in range(720)) + report
+        question = "Use the earlier tool result. For job {}, reply only with tested and kept as two three-digit numbers"
+        answers = ("082 203", "689 350")
+    else:
+        question = "From the same record, for R{} give only passed and remaining as two three-digit values"
+        answers = ("052 065", "080 290")
+    question += " separated by a space. No tools."
+    return report, (prompt, question.format(206), question.format(658)), ("LARCH-907", *answers)
+
+
+def hook_pair(case: str, root: Path, model: str, order: list[str], fixture: Path, prepared: tuple) -> dict:
+    from hashlib import sha256
+
+    report, messages, expected = prepared
+    pair = {}
+    for arm in order:
+        project = root / "work"
+        project.mkdir()
+        target = project / "report-R724-814.txt"
+        target.write_text(report)
+        directory = home(root, "home", ["read"])
+        config = directory / ".config/opencode/opencode.json"
+        settings = json.loads(config.read_bytes())
+        counts = directory / "indexes"
+        labels = ([f"Continuous improvement, iteration {n}." for n in range(1, 4)]
+                  if arm == "baseline" else ["Continuous improvement."] * 3)
+        plugin = {"package": str(fixture), "options": {"labels": labels, "counts": str(counts)}}
+        settings.update(plugins=[plugin], snapshots=False, update="disable")
+        config.write_text(json.dumps(settings))
+        row, answers, tools = measure_turns(case, project, directory, model, messages)
+        steps = row["user_turn_steps"]
+        indexes = [str(i) for i, n in enumerate(steps) for _ in range(n)]
+        if not counts.is_file() or counts.read_text().splitlines() != indexes:
+            raise RuntimeError("progress label hook did not follow user message boundaries")
+        if list(project.iterdir()) != [target] or target.is_symlink() or target.read_text() != report:
+            raise RuntimeError("report fixture changed during lookup")
+        calls = [call for group in tools for call in group]
+        state = calls[0]["state"] if len(calls) == 1 and calls[0]["tool"] == "read" else {}
+        output = state.get("output") or ""
+        row["passed"] = (steps == [2, 1, 1] and len(tools[0]) == 1 and state.get("status") == "completed"
+                         and project / state.get("input", {}).get("path", "") == target
+                         and all(line in output for line in report.splitlines())
+                         and tuple(" ".join(answer.split()) for answer in answers) == expected)
+        row["evidence_bytes"] = len(output.encode())
+        row["evidence_digest"] = sha256(output.encode()).hexdigest()
+        pair[arm] = row
+        shutil.rmtree(directory)
+        shutil.rmtree(project)
+    return pair
+
+
 def question_pair(case: str, project: Path, directory: Path, model: str, prompt: str, *, grouped: bool):
     """Score the same ordered facts, whether asked together or in two messages."""
     names = "release_after test_release_after_override Deferred delivery"
@@ -1749,6 +1829,8 @@ def delivery(root: Path, shared: Path, model: str, split: bool) -> dict:
 
 def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool = False,
             both_orders: bool = False) -> dict:
+    if not both_orders and any(case in HOOKS for case in cases):
+        raise ValueError("progress label comparisons require --both-orders")
     if any(case in FRESH for case in cases) and (
         not both_orders or not re.fullmatch(r"openai/[a-zA-Z0-9][\w.-]*(?:#[\w.-]+)?", model)
     ):
@@ -1762,6 +1844,9 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
             fixture = root / "fixture"
             if case in LOOKUPS:
                 prepared = lookup_fixture(case, fixture)
+            elif case in HOOKS:
+                prepared = hook_fixture(case, fixture)
+                digests = set()
             elif case not in {"parallel", "reader-batch"}:
                 fixture.mkdir()
                 evidence = inputs(case, fixture, shared)
@@ -1771,6 +1856,11 @@ def compare(cases: list[str], model: str, shared: Path, *, candidate_first: bool
                     work.mkdir(mode=0o700)
                 if case in LOOKUPS:
                     pair = lookups(case, work, model, order, fixture, prepared)
+                elif case in HOOKS:
+                    pair = hook_pair(case, work, model, order, fixture, prepared)
+                    digests.update(row["evidence_digest"] for row in pair.values() if row["passed"])
+                    if len(digests) > 1:
+                        raise RuntimeError("progress label comparison received different tool results")
                 elif case == "reader-batch":
                     pair = reader_pair(case, model, work, BATCH_RECORDS, BATCH_QUESTION, order)
                 elif case == "parallel":

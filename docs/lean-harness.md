@@ -2460,6 +2460,50 @@ input fell from 2,624 to 1,482 tokens (43.5%) and elapsed time from
 9.397 to 6.483 s. Strict evaluation passed. Neither arm used tools or
 reported cache reads; the saving came from reading less evidence.
 
+### Persistent progress labels
+
+[Persistent mode](persistent-mode.md#steer-and-track-progress) keeps
+iteration counts in status. On a private OpenCode 2.5.1 server, a
+Continuous milestone increased the common prefix of the serialized
+system messages from 7,451/8,370 to 8,357/8,357 bytes with the new hook.
+A Monitor wake went from 2,211/2,959 to 2,950/2,950. Both reached
+iteration two with the same tool schemas and message roles.
+
+To isolate the label, run this opt-in test with `case=hook-report` or
+`case=hook-route` (one-line control):
+
+```sh
+case=hook-report
+python3 tests/benchmark_lean_flow.py --case "$case" --both-orders --model 'openai/gpt-6.3-astra#high' > "$case.json"
+python3 "$shared/scripts/evaluate_efficiency.py" --strict-tasks --zero-cost-unknown --brief --by-order --input "$case.json"
+```
+
+A disposable context hook appends just the changing or fixed label, without
+starting a timed goal. The model computes a filename, reads it once, then
+resumes twice. The hook records the user-message index for each request.
+The long case asks about the tool result; the control asks about the initial
+record. Compare arms within each case. Each row below covers two sessions
+per arm with six exact answers, eight requests and two reads on each side.
+
+| Read result | Uncached input | Total tokens | Seconds | Strict verdict |
+| --- | ---: | ---: | ---: | --- |
+| `hook-report` (24,452 bytes) | 57,141 → 38,333 | 133,597 → 134,045 | 36.476 → 46.083 | FAIL: tokens, latency |
+| `hook-route` (76 bytes) | 19,690 → 19,574 | 77,427 → 77,772 | 36.498 → 47.808 | FAIL: tokens, latency |
+
+The long result matched byte-for-byte across all four sessions. On the
+first resume, uncached input fell from 9,464 to 47 tokens in **both**
+orders. Counting all requests, it fell 32.9%. The first resume with the
+changing label shrank by 58 and 53 prompt tokens; with the fixed label
+both grew by 44. The second resume cost 17–19 more uncached tokens.
+
+This gain depends on the task. Three earlier probes also answered all
+questions correctly. At `#low`, a tool-free label change and a simple
+one-read lookup each saved eight uncached tokens on first requests only.
+The former failed on latency, the latter passed. At `#high`, calculating
+**after** the read increased uncached input by 231 and total tokens by
+438, failing both token checks despite saving 8.2 s. These probes isolate
+the label; they don't identify the cause of a live session's cache drop.
+
 ### Cache reads across user messages
 
 Use `--case turn-cache` to replay the four `continue` runs above using
