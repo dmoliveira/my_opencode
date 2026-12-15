@@ -83,7 +83,6 @@
         "baseURL": "https://api.portkey.ai/v1",
         "headers": {
           "x-portkey-api-key": "{env:PORTKEY_API_KEY}",
-          "x-portkey-virtual-key": "{env:PORTKEY_OPENAI_VIRTUAL_KEY}",
           "x-portkey-config": "{\"cache\":{\"mode\":\"simple\",\"max_age\":3600}}"
         }
       },
@@ -91,8 +90,8 @@
         "@azure-openai-useast2-nonprod/gpt-5-mini": {
           "name": "GPT-5 Mini (USEast2)"
         },
-        "@azure-openai-useast2-nonprod/gpt-5.3-codex": {
-          "name": "GPT-5.3 Codex (USEast2)"
+        "@azure-openai-useast2-nonprod/gpt-5.5": {
+          "name": "GPT-5.5 (USEast2)"
         }
       }
     },
@@ -104,12 +103,11 @@
         "baseURL": "https://api.portkey.ai/v1",
         "headers": {
           "x-portkey-api-key": "{env:PORTKEY_API_KEY}",
-          "x-portkey-virtual-key": "{env:PORTKEY_OPENAI_DIRECT_VIRTUAL_KEY}",
           "x-portkey-config": "{\"cache\":{\"mode\":\"simple\",\"max_age\":3600}}"
         }
       },
       "models": {
-        "@ws-xp-ai-experimentation-openai/gpt-6-luna": {
+        "@azure-openai-australiaeast-nonprod-196/gpt-6-luna": {
           "name": "GPT-6 Luna (Portkey OpenAI)",
           "reasoning": true,
           "variants": {
@@ -133,7 +131,7 @@
             }
           }
         },
-        "@ws-xp-ai-experimentation-openai/gpt-6.1-terra": {
+        "@azure-openai-australiaeast-nonprod-196/gpt-6.1-terra": {
           "name": "GPT-6.1 Terra (Portkey OpenAI)",
           "reasoning": true,
           "variants": {
@@ -154,7 +152,7 @@
             }
           }
         },
-        "@ws-xp-ai-experimentation-openai/gpt-6.1-sol": {
+        "@azure-openai-australiaeast-nonprod-196/gpt-6.1-sol": {
           "name": "GPT-6.1 Sol (Portkey OpenAI)",
           "reasoning": true,
           "variants": {
@@ -175,7 +173,7 @@
             }
           }
         },
-        "@ws-xp-ai-experimentation-openai/gpt-6.2-astra": {
+        "@azure-openai-australiaeast-nonprod-196/gpt-6.2-astra": {
           "name": "GPT-6.2 Astra (Portkey OpenAI)",
           "reasoning": true,
           "variants": {
@@ -196,7 +194,7 @@
             }
           }
         },
-        "@ws-xp-ai-experimentation-openai/gpt-6.2-sol": {
+        "@azure-openai-australiaeast-nonprod-196/gpt-6.2-sol": {
           "name": "GPT-6.2 Sol (Portkey OpenAI)",
           "reasoning": true,
           "variants": {
@@ -216,6 +214,26 @@
               "reasoningEffort": "max"
             }
           }
+        },
+        "@azure-openai-australiaeast-nonprod-196/gpt-5.6-luna": {
+          "name": "GPT-5.6 Luna (Australia East Catalog)",
+          "reasoning": true
+        },
+        "@azure-openai-australiaeast-nonprod-196/gpt-5.6-sol": {
+          "name": "GPT-5.6 Sol (Australia East Catalog)",
+          "reasoning": true
+        },
+        "@azure-openai-australiaeast-nonprod-196/gpt-5.6-terra": {
+          "name": "GPT-5.6 Terra (Australia East Catalog)",
+          "reasoning": true
+        },
+        "@azure-openai-australiaeast-nonprod-196/gpt-6-astra": {
+          "name": "GPT-6 Astra (Australia East Catalog)",
+          "reasoning": true
+        },
+        "@azure-openai-australiaeast-nonprod-196/gpt-6-sol": {
+          "name": "GPT-6 Sol (Australia East Catalog)",
+          "reasoning": true
         }
       }
     },
@@ -227,7 +245,6 @@
         "baseURL": "https://api.portkey.ai/v1",
         "headers": {
           "x-portkey-api-key": "{env:PORTKEY_API_KEY}",
-          "x-portkey-virtual-key": "{env:PORTKEY_OPENAI_FOUNDRY_VIRTUAL_KEY}",
           "x-portkey-config": "{\"cache\":{\"mode\":\"simple\",\"max_age\":3600}}"
         }
       },
@@ -251,13 +268,15 @@
         "baseURL": "https://api.portkey.ai/v1",
         "headers": {
           "x-portkey-api-key": "{env:PORTKEY_API_KEY}",
-          "x-portkey-virtual-key": "{env:PORTKEY_OPENAI_FOUNDRY_VIRTUAL_KEY}",
           "x-portkey-config": "{\"cache\":{\"mode\":\"simple\",\"max_age\":3600}}"
         }
       },
       "models": {
         "@azure-foundry-useast2-nonprod/gpt-5-mini": {
           "name": "GPT-5 Mini (Foundry USEast2)"
+        },
+        "@azure-foundry-useast2-nonprod/gpt-5.4": {
+          "name": "GPT-5.4 (Foundry USEast2)"
         }
       }
     },
@@ -269,7 +288,6 @@
         "baseURL": "https://api.portkey.ai/v1",
         "headers": {
           "x-portkey-api-key": "{env:PORTKEY_API_KEY}",
-          "x-portkey-virtual-key": "{env:PORTKEY_CLAUDE_VIRTUAL_KEY}",
           "x-portkey-config": "{\"cache\":{\"mode\":\"simple\",\"max_age\":3600}}"
         }
       },
@@ -311,7 +329,6 @@
         "baseURL": "https://api.portkey.ai/v1",
         "headers": {
           "x-portkey-api-key": "{env:PORTKEY_API_KEY}",
-          "x-portkey-virtual-key": "{env:PORTKEY_BEDROCK_VIRTUAL_KEY}",
           "x-portkey-config": "{\"cache\":{\"mode\":\"simple\",\"max_age\":3600}}"
         }
       },
@@ -329,7 +346,6 @@
         "baseURL": "https://api.portkey.ai/v1",
         "headers": {
           "x-portkey-api-key": "{env:PORTKEY_API_KEY}",
-          "x-portkey-virtual-key": "{env:PORTKEY_GEMINI_VIRTUAL_KEY}",
           "x-portkey-config": "{\"cache\":{\"mode\":\"simple\",\"max_age\":3600}}"
         }
       },
@@ -346,17 +362,20 @@
         "@vertex-ai-global-nonprod/gemini-3.1-pro-preview": {
           "name": "Gemini 3.1 Pro Preview (Vertex Global)"
         },
-        "@vertex-ai-global-nonprod/gemini-3.1-flash-lite-preview": {
-          "name": "Gemini 3.1 Flash Lite Preview (Vertex Global)"
-        },
         "@vertex-ai-global-nonprod/gemini-2.5-pro": {
           "name": "Gemini 2.5 Pro (Vertex Global)"
         },
-        "@vertex-ai-global-nonprod/gemini-2.5-flash": {
-          "name": "Gemini 2.5 Flash (Vertex Global)"
+        "@vertex-ai-global-nonprod/gemini-4-neon": {
+          "name": "Gemini 4 Neon (Vertex Global)",
+          "reasoning": true
         },
-        "@vertex-ai-global-nonprod/gemini-2.5-flash-lite": {
-          "name": "Gemini 2.5 Flash Lite (Vertex Global)"
+        "@vertex-ai-global-nonprod/gemini-4-carbon": {
+          "name": "Gemini 4 Carbon (Vertex Global)",
+          "reasoning": true
+        },
+        "@vertex-ai-global-nonprod/gemini-4-hydrogen": {
+          "name": "Gemini 4 Hydrogen (Vertex Global)",
+          "reasoning": true
         }
       }
     }
