@@ -26,7 +26,7 @@ SCRIPTS = ROOT / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import background_task_manager as bg
+import background_task_runtime as bg
 import task_lease_command as leases
 
 SCOPE = "dmoliveira/my_opencode"
@@ -51,13 +51,7 @@ class BackgroundTaskManagerTest(unittest.TestCase):
 
     @contextmanager
     def patched_store(self):
-        with (
-            patch.object(bg, "BG_ROOT", self.bg_root),
-            patch.object(bg, "JOBS_PATH", self.bg_root / "jobs.json"),
-            patch.object(bg, "LOCK_PATH", self.bg_root / "jobs.lock"),
-            patch.object(bg, "RUNS_DIR", self.bg_root / "runs"),
-            patch.dict(os.environ, self.env, clear=False),
-        ):
+        with patch.dict(os.environ, self.env, clear=False):
             yield
 
     def lease_paths(self) -> tuple[Path, Path]:
@@ -203,6 +197,65 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                 data["jobs"].append({"id": "must-not-commit"})
                 raise RuntimeError("stop")
             self.assertEqual(before, jobs_path.read_bytes())
+
+    def test_store_switch_takes_effect_only_after_locked_writeback(self) -> None:
+        second = self.root / "second"
+        with self.patched_store():
+            with bg.locked_jobs() as data:
+                data["jobs"].append({"id": "first"})
+                os.environ["MY_OPENCODE_BG_DIR"] = str(second)
+            self.assertFalse(second.exists())
+            with bg.locked_jobs(writeback=False) as data:
+                self.assertEqual([], data["jobs"])
+            self.assertTrue((second / "jobs.json").is_file())
+        first = json.loads((self.bg_root / "jobs.json").read_text())
+        self.assertEqual([{"id": "first"}], first["jobs"])
+
+    def test_workflow_handoff_and_status_follow_the_selected_store(self) -> None:
+        import workflow_runtime as workflow
+
+        second = self.root / "second"
+        with self.patched_store(), patch.object(subprocess, "Popen") as spawn:
+            spawn.return_value.pid = 42
+            for root in (self.bg_root, second):
+                os.environ["MY_OPENCODE_BG_DIR"] = str(root)
+                job = workflow.start_background_job(
+                    tokens=["synthetic"], cwd_value=str(self.root), labels=[]
+                )
+                assert job is not None
+                self.assertEqual(42, job["worker_pid"])
+                self.assertEqual(root / "runs", Path(job["log_path"]).parent)
+                self.assertEqual("queued", workflow.background_job_status(job["id"]))
+                self.assertEqual(
+                    [sys.executable, str(SCRIPTS / "background_task_manager.py"),
+                     "run", "--id", job["id"]],
+                    spawn.call_args.args[0],
+                )
+                self.assertEqual(str(root), spawn.call_args.kwargs["env"]["MY_OPENCODE_BG_DIR"])
+            os.environ["MY_OPENCODE_BG_DIR"] = str(self.bg_root)
+            self.assertEqual("unknown", workflow.background_job_status(job["id"]))
+
+    def test_relative_store_survives_gate_change_of_directory(self) -> None:
+        project = self.root / "project"
+        project.mkdir()
+        env = {**self.env, "MY_OPENCODE_BG_DIR": "bg"}
+
+        def run(*args: str) -> str:
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPTS / "background_task_manager.py"), *args],
+                cwd=self.root, env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            return result.stdout
+
+        text = run("enqueue", "--cwd", str(project), "--", sys.executable, "-c", "print('ok')")
+        job_id = text.splitlines()[0].removeprefix("id: ")
+        run("run", "--id", job_id)
+        job = json.loads(run("read", job_id, "--json"))["job"]
+        self.assertEqual("completed", job["status"])
+        self.assertEqual("ok", Path(job["log_path"]).read_text().strip())
+        self.assertFalse((project / "bg").exists())
 
     def test_atomic_publish_reports_post_replace_commit_ambiguity(self) -> None:
         target = self.root / "state.json"
@@ -1711,7 +1764,7 @@ class BackgroundTaskManagerTest(unittest.TestCase):
                 worker_code = """import json,sys,time
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-import background_task_manager as bg
+import background_task_runtime as bg
 barrier,release,ready,result=map(Path,sys.argv[2:])
 ready.write_text('ready')
 deadline=time.monotonic()+20

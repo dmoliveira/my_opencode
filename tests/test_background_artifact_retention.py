@@ -16,7 +16,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import background_task_manager as bg
+import background_task_runtime as bg
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -198,7 +198,7 @@ class BackgroundArtifactRetentionTest(unittest.TestCase):
             with (
                 patch.object(bg, "locked_jobs", side_effect=locked_jobs),
                 patch.object(bg, "now_utc", return_value=NOW),
-                patch.object(bg, "RUNS_DIR", root / "runs"),
+                patch.object(bg, "background_root", return_value=root),
                 patch.object(bg, "process_start_fingerprint", return_value="a" * 64),
                 patch.object(bg, "terminate_process", side_effect=AssertionError("must not signal")),
                 patch.object(Path, "unlink", autospec=True) as unlink,

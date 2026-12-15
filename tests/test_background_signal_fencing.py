@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import background_task_manager as bg
+import background_task_runtime as bg
 
 MALFORMED_FINGERPRINTS = (
     None, "", "   ", 123, "unrelated", "a" * 63, "g" * 64, "é" * 64,

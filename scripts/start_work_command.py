@@ -610,11 +610,18 @@ def command_start(args: list[str]) -> int:
 
     if background:
         bg_script = SCRIPT_DIR / "background_task_manager.py"
-        if not bg_script.exists():
+        if not all(
+            path.is_file()
+            for path in (
+                bg_script,
+                SCRIPT_DIR / "background_task_runtime.py",
+                SCRIPT_DIR / "background_paths.py",
+            )
+        ):
             report = {
                 "result": "FAIL",
                 "code": "background_manager_unavailable",
-                "hint": "install scripts/background_task_manager.py before using --background",
+                "hint": "install the background manager, runtime and paths before using --background",
             }
             decorate_report(report)
             print(json.dumps(report, indent=2) if json_output else report["hint"])
@@ -631,7 +638,7 @@ def command_start(args: list[str]) -> int:
             "--label",
             f"plan:{parsed['metadata'].get('id', 'unknown')}",
             "--label",
-            f"parent_command:/start-work",
+            "parent_command:/start-work",
             "--label",
             f"plan_path:{plan_path}",
             "--label",
