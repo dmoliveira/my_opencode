@@ -39,7 +39,8 @@ checkout on `main` for inspection and sync. See the [worktree guide](docs/parall
   `/tasks session all` or `/tasks closed` without a model call.
 - [Persistent mode](docs/persistent-mode.md) — use `/persistent` in OpenCode V2
   for continuous improvement, a finite goal or monitoring. Pick 4h, 12h, 24h, 48h or 7d.
-  Use `/permissions` to set access for one session, with or without a goal.
+  Use `/permissions` for one session or `/permissions global` to save a
+  default for all projects, with or without a goal.
 - [Codememory](docs/codememory-workflow.md) — `/pickup` shows the current
   binding. Use `/pickup next`, `/pickup task_123` or `/pickup session_123`
   for one other read. `/handoff` uses the chat; `/handoff task_123` adds task context.

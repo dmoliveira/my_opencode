@@ -279,7 +279,7 @@ def check_permissions(runtime, state, session, other):
     with terminal(runtime, session) as (screen, tmux, slash):
         slash(name="permissions")
         menu = screen("Permissions · this session")
-        if not all(option in menu for option in ("Default", "Read-only", "Auto", "Full access")):
+        if not all(option in menu for option in ("Default", "Read-only", "Auto", "Full access", "Deny prompts", "Global permissions")):
             raise RuntimeError("Missing permission option")
         tmux("send-keys", "Down", "Enter")
         screen("Permissions · Read-only · /permissions")
@@ -312,6 +312,21 @@ def check_permissions(runtime, state, session, other):
         screen("Permissions · Full access · /permissions")
         if clock_status(runtime, other) != {"state": "off"}:
             raise RuntimeError("Permission grant reached another session")
+
+        slash(name="permissions")
+        screen("Global permissions")
+        tmux("send-keys", "-l", "Global permissions")
+        screen("Global permissions", copies=2)
+        tmux("send-keys", "Enter")
+        screen("Global permissions · all projects")
+        # The session indicator and option already say "Full access". Wait
+        # for the lowercase search query before accepting the filtered row.
+        tmux("send-keys", "-l", "full access")
+        screen("full access")
+        tmux("send-keys", "Enter")
+        screen("This session overrides it")
+        slash("default", name="permissions")
+        screen("Permissions · Full access (global) · /permissions")
         prompt("outside")
         screen("Checked outside.")
         if (runtime.root / "tmp/outside.txt").read_text() != "outside":
@@ -328,23 +343,57 @@ def check_permissions(runtime, state, session, other):
         try:
             if not state.model.arrived.wait(4):
                 raise RuntimeError("The held model request did not start")
-            runtime.mutate("POST", route + "/command", {"name": "permissions", "text": "read-only"})
-            screen("Permissions · Read-only · /permissions")
+            runtime.mutate("POST", route + "/command", {"name": "permissions", "text": "global read-only"})
+            screen("Permissions · Read-only (global) · /permissions")
         finally:
             state.model.release()
         screen("Checked late.")
         if (runtime.root / "project/late.txt").exists():
             raise RuntimeError("Late tool bypassed Read-only")
 
-        slash("default", name="permissions")
-        screen("Session permissions · Default")
-        screen("Permissions · Read-only · /permissions", present=False)
+        slash("global default", name="permissions")
+        screen("Global permissions · Default")
+        screen("Permissions · Read-only (global) · /permissions", present=False)
         prompt("restored")
         screen("Allow once")
         tmux("send-keys", "Enter")
         screen("Checked restored.")
         if (runtime.root / "project/restored.txt").read_text() != "restored" or state.failure or state.requests != 15:
             raise RuntimeError("Default did not restore the original approval prompt")
+        slash("global deny", name="permissions")
+        screen("Permissions · Deny prompts (global) · /permissions")
+
+
+def check_global_restart(runtime, state, session):
+    """A cold server, a new project, and a terminal left open in the original one."""
+    runtime.start()
+    runtime.ready()
+    peer = runtime.mutate("POST", "/api/session", {
+        "location": {"directory": str(runtime.root / "peer")}, "title": "New project",
+    })["data"]
+    if peer["projectID"] == runtime.request("GET", f"/api/session/{session}")["data"]["projectID"]:
+        raise RuntimeError("Expected two independent projects")
+
+    def change(text):
+        runtime.mutate("POST", f"/api/session/{peer['id']}/command", {"name": "permissions", "text": text})
+
+    change("status")
+    if clock_status(runtime, peer["id"], "peer").get("globalAccess") != "deny":
+        raise RuntimeError("New project did not inherit the saved global choice")
+    with terminal(runtime, session) as (screen, tmux, slash):
+        screen("Permissions · Deny prompts (global) · /permissions")
+        slash("global", name="permissions")
+        screen("Global permissions · all projects")
+        change("global allow")
+        tmux("send-keys", "-l", "Auto")
+        screen("Auto", copies=2)
+        tmux("send-keys", "Enter")
+        screen("Permissions changed. Reopen")
+        screen("Permissions · Full access (global) · /permissions")
+        change("global default")
+        screen("Permissions · Full access (global) · /permissions", present=False)
+    if state.requests != 15 or state.failure:
+        raise RuntimeError("Permission controls invoked the model")
 
 
 def exercise(runtime, state, tui):
@@ -370,7 +419,8 @@ def exercise(runtime, state, tui):
         runtime.mutate("POST", f"/api/experimental/session/{target}/wait")
 
     if isinstance(state, PermissionModel):
-        return check_permissions(runtime, state, session, create("Independent session"))
+        check_permissions(runtime, state, session, create("Independent session"))
+        return (session,)
 
     if isinstance(state, WorktreeModel):
         runtime.mutate("POST", route + "/command", {"name": "permissions", "text": "auto"})
@@ -614,7 +664,7 @@ def main():
     group.add_argument("--parallel", action="store_true")
     group.add_argument("--recovery", action="store_true")
     group.add_argument("--worktree", action="store_true", help="move a live Continuous session (requires tmux)")
-    group.add_argument("--permissions", action="store_true", help="exercise session permissions (requires tmux)")
+    group.add_argument("--permissions", action="store_true", help="exercise session and global permissions (requires tmux)")
     group.add_argument("--ultra", action="store_true", help="verify GPT variants against a local Responses endpoint")
     args = parser.parse_args()
     if args.tui and (args.accelerated or args.recovery or args.ultra):
@@ -646,7 +696,7 @@ def main():
             metadata = json.loads(manifest.read_text())
             metadata["exports"]["."] = "./src/clock.ts"
             manifest.write_text(json.dumps(metadata))
-        state = model("persistent", root, time.monotonic() + 30)
+        state = model("persistent", root, time.monotonic() + (45 if args.permissions else 30))
         with ProfileProvider(state) as provider:
             config = {
                 "update": "disable", "snapshots": False, "model": "probe/mock",
@@ -678,6 +728,10 @@ def main():
                 ]
                 config["policies"] = [{"action": "tool.use", "resource": "shell:printf policy*", "effect": "deny"}]
             (root / "project/opencode.json").write_text(json.dumps(config))
+            if args.permissions:
+                (root / "peer").mkdir()
+                shutil.copy(root / "project/opencode.json", root / "peer")
+                make_worktree(root)
             if args.worktree:
                 make_worktree(root)
             runtime = PrivateRuntime(binary, root, state.deadline)
@@ -688,7 +742,10 @@ def main():
                 if restart:
                     runtime.close(time.monotonic() + 5)
                     runtime = PrivateRuntime(binary, root, state.deadline)
-                    check_restart(runtime, state, *restart)
+                    if args.permissions:
+                        check_global_restart(runtime, state, *restart)
+                    else:
+                        check_restart(runtime, state, *restart)
             finally:
                 state.stop()
                 provider.shutdown()
@@ -704,7 +761,7 @@ def main():
     elif model is WorktreeModel:
         print("PASS: Continuous milestone, active worktree handoff, rest, wake and blocker (4 local model requests)")
     elif model is PermissionModel:
-        print("PASS: four permission modes, isolation, denials, late tool call and restored prompt (15 local model requests)")
+        print("PASS: session and global permissions, denials, late tool, reset, restart and live cross-project updates (15 local model requests)")
     else:
         print("PASS: continue, finish, rest, pause and resume in one session (4 local model requests)")
 

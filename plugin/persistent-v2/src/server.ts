@@ -113,11 +113,11 @@ export async function setup(ctx: Plugin.Context, time = clock) {
       const run = runs.get(sessionID)
       if (run && run.window.directory !== directory) return { state: "off" }
       const [access, window] = await Promise.all([
-        permissions.get(sessionID),
+        permissions.status(sessionID),
         run?.window ?? ctx.storage.get(key(sessionID)),
       ])
       const current = status(savedWindow(window, directory, time.now()), run)
-      return access === "default" ? current : { ...current, access }
+      return { ...current, ...access }
     },
     list: async (_, { signal }) => {
       // Scan only this plugin's windows, including paused sessions after a reload.
@@ -139,8 +139,8 @@ export async function setup(ctx: Plugin.Context, time = clock) {
       return goals.sort((a, b) => a.deadline - b.deadline)
     },
   })
-  const changed = (sessionID: string) => {
-    void rpc.events.emit("changed", { sessionID }).catch(() => {})
+  const changed = (sessionID: string, global = false) => {
+    void rpc.events.emit("changed", { sessionID, ...(global && { global }) }).catch(() => {})
   }
   function notice(sessionID: string, message: string, menu?: string, snapshot?: Status) {
     // A slow terminal must never hold the session's control queue.
@@ -427,22 +427,33 @@ export async function setup(ctx: Plugin.Context, time = clock) {
   await ctx.command.transform(editor => {
     editor.add({
       name: "permissions",
-      description: "Session permissions · default | read-only | auto | full | status",
+      description: "Session permissions · default | global [mode] | read-only | auto | full | deny | status",
       execute: ({ sessionID, prompt }) => change(sessionID, async () => {
         // A permission error must never cancel the session's persistent goal.
         try {
-          const mode = prompt.text.trim().toLowerCase()
+          const args = prompt.text.trim().toLowerCase().split(/\s+/)
+          const global = args[0] === "global"
+          if (global) args.shift()
+          const input = args.join(" ")
+          const mode = input === "allow" ? "full" : input
           if (mode && mode !== "status" && !isAccess(mode)) {
-            return notice(sessionID, "Use /permissions default | read-only | auto | full | status.")
+            return notice(sessionID, "Use /permissions [global] default | read-only | auto | full (allow) | deny | status.")
           }
-          const selected = isAccess(mode) ? mode : await permissions.get(sessionID)
+          if (global && (await ctx.session.get({ sessionID })).parentID) {
+            return notice(sessionID, "Use /permissions global in a top-level session.")
+          }
           if (isAccess(mode)) {
-            await permissions.set(sessionID, mode)
-            changed(sessionID)
+            if (global) await permissions.setGlobal(mode)
+            else await permissions.set(sessionID, mode)
+            changed(sessionID, global)
           }
-          void rpc.events.emit("permissions", { sessionID, mode: selected, open: !mode }).catch(() => {})
+          const { access, globalAccess } = await permissions.status(sessionID)
+          void rpc.events.emit("permissions", {
+            sessionID, mode: access ?? "default", open: !mode,
+            ...(globalAccess && { globalAccess }), ...(global && { global }),
+          }).catch(() => {})
         } catch {
-          notice(sessionID, "Could not access session permissions. Check /permissions status.")
+          notice(sessionID, "Could not access permissions. Check /permissions status.")
         }
       }),
     })
