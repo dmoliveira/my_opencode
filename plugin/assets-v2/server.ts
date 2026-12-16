@@ -138,7 +138,12 @@ export default Plugin.define({
             }
             if (name === "image") await check("generate_image", "codex/subscription")
             if (name === "model") {
-              const { scene, engine = "auto" } = input as { scene: string, engine?: string }
+              const { scene, engine = "auto", transparent } = input as {
+                scene: string, engine?: string, transparent?: boolean,
+              }
+              if (transparent && (engine === "sculta" || !blender)) {
+                throw new Error("Transparent PNGs require Blender. Omit engine or use blender.")
+              }
               if (scene.startsWith("@")) {
                 const file = scene.slice(1)
                 if (!projectPath(file) || !file.endsWith(".sculta")) throw new Error("Use @relative/path.sculta.")
@@ -146,7 +151,8 @@ export default Plugin.define({
               }
               if (path.endsWith(".png")) {
                 // Authorize all possible routes before an automatic fallback.
-                if (engine !== "auto") await check("generate_image", `${engine}/preview`)
+                if (transparent) await check("generate_image", "blender/preview")
+                else if (engine !== "auto") await check("generate_image", `${engine}/preview`)
                 else if (sculta && blender) await check("generate_image", "sculta/preview", "blender/preview")
                 else await check("generate_image", blender ? "blender/preview" : "sculta/preview")
               }
@@ -204,14 +210,18 @@ export default Plugin.define({
       add("json", "assets/*.json or data/*.json: manifest playlist dataset", "data", { data: {} })
       const formats = [
         sculta || blender ? "mesh .sculta GLB OBJ STL" : ".sculta source",
-        sculta && "Sculta: STEP 3MF",
-        blender && "Blender: .blend",
+        sculta && "sculta: STEP 3MF",
+        blender && "blender: .blend, transparent sprites",
       ].filter(Boolean)
       const views = sculta || blender ? " PNG preview: iso quad front back left right top." : ""
-      add("model", `3D ${formats.join("; ")}.${views} @file.sculta or Sculta-Pipe m/Z-up lines: ball=sphere(1)|color(.2,.6,1). box(w,d,h), cyl(r,h), cone(r,R,h), torus(R,r); at=(x,y,z).`, "scene", {
-        scene: text, engine: { type: "string", enum: ["auto", "sculta", "blender"] },
+      add("model", `3D ${formats.join("; ")}.${views} @file.sculta or Sculta-Pipe m/Z-up lines: ` +
+        "ball=sphere(1)|color(.2,.6,1). box(w,d,h), cyl(r,h), cone(r,R,h), torus(R,r); at=(x,y,z).", "scene", {
+        scene: text, engine: text,
         ...(views && { view: text }),
-      })
+        // Code Mode can drop unknown properties. Keep the flag even without
+        // Blender so a request for a sprite cannot become an opaque preview.
+        transparent: { type: "boolean", enum: blender ? [false, true] : [false] },
+      }, { key: "engine", values: ["auto", "sculta", "blender"] })
     })
     return () => lifetime.abort()
   },

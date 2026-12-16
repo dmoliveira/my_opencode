@@ -101,14 +101,14 @@ def quad(scene, target):
         for row in range(half):
             start = offset + row * 2 * stride
             sheet[start:start + stride] = panel[row * stride:(row + 1) * stride]
-    image = bpy.data.images.new("Views", width=2 * half, height=2 * half, alpha=False)
+    image = bpy.data.images.new("Views", width=2 * half, height=2 * half, alpha=scene.render.film_transparent)
     image.pixels.foreach_set(sheet)
     image.file_format = "PNG"
     image.filepath_raw = str(target)
     image.save()
 
 
-def preview(target, direction):
+def preview(target, direction, mode):
     scene = bpy.context.scene
     bpy.context.view_layer.update()
     bpy.ops.object.camera_add()
@@ -136,7 +136,9 @@ def preview(target, direction):
     render.resolution_x = render.resolution_y = 512
     render.resolution_percentage = 100
     render.image_settings.file_format = "PNG"
-    render.image_settings.color_mode = "RGB"
+    render.film_transparent = mode == "RGBA"
+    render.image_settings.color_mode = mode
+    render.image_settings.color_depth = "8"
     render.dither_intensity = 0
     render.use_stamp_filename = False
     if direction == "quad":
@@ -155,7 +157,8 @@ else:
 if not any(obj.type == "MESH" and obj.data.polygons for obj in bpy.context.scene.objects):
     raise ValueError("Empty scene")
 
-target = Path.cwd() / sys.argv[-1]
+mode, view, name = sys.argv[sys.argv.index("--") + 1:]
+target = Path.cwd() / name
 options = {"filepath": str(target), "check_existing": False}
 if target.suffix == ".blend":
     bpy.ops.wm.save_as_mainfile(**options, compress=False)
@@ -166,4 +169,4 @@ elif target.suffix == ".obj":
 elif target.suffix == ".stl":
     bpy.ops.wm.stl_export(**options)
 elif target.suffix == ".png":
-    preview(target, sys.argv[-2])
+    preview(target, view, mode)
