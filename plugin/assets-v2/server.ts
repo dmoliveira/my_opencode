@@ -10,6 +10,10 @@ const exec = promisify(execFile)
 const renderer = fileURLToPath(new URL("./render.py", import.meta.url))
 const text = { type: "string" }
 
+function projectPath(path: string) {
+  return path.length > 0 && path.length <= 512 && path.split("/").every(part => /^[\w-][\w. -]*$/.test(part))
+}
+
 function executable(name: string, dirs: string[]) {
   if (!isAbsolute(name) && name.includes("/")) return
   const paths = isAbsolute(name) ? [name] : dirs.map(dir => join(dir, name))
@@ -77,7 +81,7 @@ export default Plugin.define({
             const signal = AbortSignal.any([call.signal, lifetime.signal])
             const { sessionID, agent, messageID, id } = call
             const { path } = input as { path: string }
-            if (!path || path.length > 512 || path.split("/").some(part => !/^[\w-][\w. -]*$/.test(part))) {
+            if (!projectPath(path)) {
               throw new Error("Use a new project-relative file path.")
             }
             const session = await ctx.session.get({ sessionID }, { signal })
@@ -89,7 +93,15 @@ export default Plugin.define({
             await check("edit", path)
             if (name === "sfx") await check("assets_sound", path)
             if (name === "image") await check("generate_image", "codex/subscription")
-            if (name === "model" && path.endsWith(".png")) await check("generate_image", "sculta/preview")
+            if (name === "model") {
+              const { scene } = input as { scene: string }
+              if (scene.startsWith("@")) {
+                const file = scene.slice(1)
+                if (!projectPath(file) || !file.endsWith(".sculta")) throw new Error("Use @relative/path.sculta.")
+                await check("read", file)
+              }
+              if (path.endsWith(".png")) await check("generate_image", "sculta/preview")
+            }
             signal.throwIfAborted()
 
             // Don't echo the request in argv, errors or the tool receipt.
@@ -130,7 +142,7 @@ export default Plugin.define({
         blender && (sculta ? "Blender: .blend or mesh fallback" : "Blender: .blend/GLB/OBJ/STL"),
         ".sculta source",
       ].filter(Boolean)
-      add("model", `3D → new path. ${formats.join("; ")}. Sculta-Pipe (m, Z up), one part/line: base=box(2,1,.2) | color(.2,.6,1). Also cyl(r,h), cone(r,R,h), sphere(r), torus(R,r); at=(x,y,z).`, "scene", {
+      add("model", `3D → ${formats.join("; ")}. @file.sculta or Sculta-Pipe (m, Z up), part/line: base=box(2,1,.2) | color(.2,.6,1). cyl(r,h), cone(r,R,h), sphere(r), torus(R,r); at=(x,y,z).`, "scene", {
         scene: text, engine: { type: "string", enum: ["auto", "sculta", "blender"] },
       })
     })

@@ -68,7 +68,7 @@ executable. Discovery checks for binaries at plugin setup; it doesn't call
 | `assets.sfx` | `effect`, optional `seconds` and `seed` | Local WAV synthesis for UI feedback, movement and ambient noise. |
 | `assets.speech` | `text` | Local default voice to WAV, on macOS with `/usr/bin/say`. Up to 4,000 characters of plain text. |
 | `assets.json` | `data` | JSON file under an `assets/` or `data/` directory. Useful for manifests and procedurally generated datasets. |
-| `assets.model` | `scene`, optional `engine` | Local 3D model, preview or source. Discovery lists the formats available on this machine. |
+| `assets.model` | `scene` (Sculta-Pipe or `@path.sculta`), optional `engine` | Local 3D model, preview or source. Discovery lists the formats available on this machine. |
 
 Only `assets.image` uses the Codex subscription. The model composes musical notes;
 the renderer synthesizes them locally. There is no verified Codex subscription
@@ -145,6 +145,20 @@ const edit = await tools.assets.model({path: "assets/lamp.blend", scene})
 return {web, edit}
 ```
 
+For a design you'll use again, save the text once with
+`tools.assets.model({path: "designs/lamp.sculta", scene})`. Later, ask
+“Export `designs/lamp.sculta` as `assets/lamp-v2.glb`.” The model can pass
+the saved path directly without reading the script into the conversation:
+
+```js
+return tools.assets.model({path: "assets/lamp-v2.glb", scene: "@designs/lamp.sculta"})
+```
+
+`@` refers to one existing, project-relative UTF-8 `.sculta` file. OpenCode
+checks `read` on that file as well as the destination permissions. The
+renderer takes one bounded copy for the entire call, including fallback.
+Nested references, symlinks and file imports inside scenes are refused.
+
 Use [Sculta-Pipe](https://github.com/wrong-nebula/sculta/blob/v0.4.7/docs/reference/language-and-formats.md),
 Z up, meters by default, up to 16 KiB of text. The portable subset uses
 one uniquely named part per line, literal numbers, `box(x,y,z)`, `cyl(r,h)`,
@@ -177,10 +191,10 @@ The model supplies scene data, never a Python script or an existing `.blend`.
 
 ## Files and permissions
 
-- Use new relative paths. Missing subdirectories are created. Existing files,
-  hidden paths, traversal and symlinks are refused. Calls reserve their name
-  before provider work and publish the completed file without overwriting a
-  competing writer. Input is bounded to 1 MiB.
+- Use new relative output paths. Missing output subdirectories are created.
+  Existing destinations, hidden paths, traversal and symlinks are refused.
+  Calls reserve their name before provider work and publish the completed
+  file without overwriting a competing writer. Input is bounded to 1 MiB.
 - Each call checks its `assets_image`, `assets_sound`, `assets_sfx`, `assets_speech`,
   `assets_model` or `assets_json` permission and `edit` against the relative path.
   Sound effects also respect `assets_sound` restrictions.
@@ -233,6 +247,20 @@ The GLB receipt shrank from 294 to 5 tokens. Looking up `assets.model`
 adds **one turn** versus the known CLI. For frequent 3D work,
 `"options":{"pin":["image","model"]}` saves that turn at a cost of 140
 extra idle tokens versus the default. Every route passed all three cases.
+
+Re-exporting the saved lamp produced **byte-identical GLBs** in each pair:
+
+| Saved scene, same user request | `read` then inline scene | `@designs/lamp.sculta` |
+| --- | ---: | ---: |
+| Model tool already known | 15,237 (3 turns) | 9,869 (2 turns, −35.2%) |
+| Search for the tool first | 20,817 (4 turns) | 15,224 (3 turns, −26.9%) |
+
+Each `@` call avoided a source-reading turn. The two scripted cases together
+took 0.280 s with `read` and 0.242 s with `@`; the known-tool case alone
+was 0.028 s slower with `@`. Image, idle and inline model replay token counts
+and turns matched the previous version. The savings above apply when a
+separate read would otherwise be necessary.
+
 Scripted calls do not measure model tool-selection accuracy, live image
 quality, provider latency, subscription usage or billing.
 
@@ -253,7 +281,8 @@ uv run --no-project --python 3.12 --with tiktoken python -B plugin/assets-v2/tes
 Use a new benchmark directory. Omit optional engine flags when absent, or
 substitute local binary paths. `default.json` and `lazy.json` are matched
 inputs for the shared `evaluate_efficiency.py` checker. With `--sculta`,
-the benchmark also writes `model-default.json` and `model-pinned.json`.
+the benchmark also writes `model-default.json`, `model-pinned.json` and
+`model-source.json`.
 The private runtime uses a disposable home and a fixture `codex` even with
 the real `--cli`. The installed report v2 and sibling source report v4 were
 both exercised.

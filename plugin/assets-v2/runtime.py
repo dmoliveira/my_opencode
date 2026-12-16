@@ -1,11 +1,13 @@
 """Process and artifact boundaries shared by the local renderers."""
 
 import os
+import re
 import resource
 import signal
 import stat
 import subprocess
 import tempfile
+from contextlib import contextmanager
 
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -56,11 +58,35 @@ def run(args, cwd, timeout, *, model_env=None):
         return code, log.read(65536)
 
 
-def artifact(path):
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
+@contextmanager
+def project_file(path, *, create_dirs=False):
+    """Walk once under the project, returning a pinned parent and a basename."""
+    parts = path.split("/")
+    if len(path) > 512 or not all(re.fullmatch(r"[\w-][\w. -]*", p, re.ASCII) for p in parts):
+        raise AssetError("Use a project-relative file path.")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(".", flags)
+    try:
+        for component in parts[:-1]:
+            if create_dirs:
+                try:
+                    os.mkdir(component, dir_fd=directory)
+                except FileExistsError:
+                    pass
+            child = os.open(component, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        yield directory, parts[-1]
+    finally:
+        os.close(directory)
+
+
+def artifact(path, *, directory=None, limit=MAX_BYTES):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(path, flags, dir_fd=directory), "rb") as file:
         if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
             raise AssetError("Expected a regular asset file.")
-        data = file.read(MAX_BYTES + 1)
-        if not 0 < len(data) <= MAX_BYTES:
+        data = file.read(limit + 1)
+        if not 0 < len(data) <= limit:
             raise AssetError("Empty or oversized asset.")
         return data
