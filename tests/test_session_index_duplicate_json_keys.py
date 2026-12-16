@@ -251,7 +251,7 @@ class SessionIndexDuplicateJsonKeysTest(unittest.TestCase):
         self.assertEqual(
             saved["session_index"]["recovery_steps"], report["quick_fixes"]
         )
-        self.assertNotIn("run /digest run --reason manual", report["quick_fixes"])
+        self.assertNotIn("python3 scripts/session_digest.py run --reason manual", report["quick_fixes"])
         self.assertEqual(before, self._index_snapshot())
 
 

@@ -63,8 +63,7 @@ def render_template(root: Path, directory: Path) -> str:
         f"Scope: `{scope}`\n\n"
         "## Working Agreement\n"
         "- Follow existing conventions in this scope first.\n"
-        "- Keep changes minimal and validated before handoff.\n"
-        "- Prefer canonical slash commands and avoid legacy aliases.\n\n"
+        "- Keep changes minimal and validated before handoff.\n\n"
         "## Local Notes\n"
         "- Add module-specific constraints and gotchas here.\n"
     )
