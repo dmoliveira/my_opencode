@@ -13,14 +13,14 @@ Repository tags and OpenCode CLI versions are independent.
 Start with the [lean profile](docs/quickstart.md#native-v2-profile) for the first two workflows.
 Add the optional plugins only for the features you need.
 
-| What changed | Try it | Pull requests |
-| --- | --- | --- |
-| **Review a change** | [Preview tests](docs/lean-tools.md#validate-a-change) with `/check plan`, then use the read-only `/review` and run `/check`. | [#826](https://github.com/dmoliveira/my_opencode/pull/826) · [#853](https://github.com/dmoliveira/my_opencode/pull/853) |
-| **Resume work** | [Summarize the chat](docs/lean-tools.md#hand-off-work) with `/handoff`. For a saved Codememory task, use `/pickup`. | [#832](https://github.com/dmoliveira/my_opencode/pull/832) · [#861](https://github.com/dmoliveira/my_opencode/pull/861) |
-| **Save an idea** | With the [idea plugin](docs/ideas.md#enable), send `/idea Add a CSV export` while the agent works. Browse `/tasks` without a model call. | [#891](https://github.com/dmoliveira/my_opencode/pull/891) · [#929](https://github.com/dmoliveira/my_opencode/pull/929) |
-| **See what’s waiting** | Open `/idea pending` to see what blocked a task. Click the [Codememory sidebar](docs/ideas.md#codememory-sidebar) to fold the counters. | [#931](https://github.com/dmoliveira/my_opencode/pull/931) · [#935](https://github.com/dmoliveira/my_opencode/pull/935) |
-| **Follow a long job** | Pick a deadline in [Persistent mode](docs/persistent-mode.md#start-a-run), or check [tmux panes](docs/parallel-wt-playbook.md#visible-jobs) for CLI exits and worker activity. | [#846](https://github.com/dmoliveira/my_opencode/pull/846) · [#933](https://github.com/dmoliveira/my_opencode/pull/933) |
-| **Create project assets** | Ask the [assets plugin](docs/asset-tools.md) for a file. Images use a Codex subscription. WAV audio and JSON data are generated locally. | [#940](https://github.com/dmoliveira/my_opencode/pull/940) |
+| Workflow | What changed |
+| --- | --- |
+| **Reviews** | [Preview tests](docs/lean-tools.md#validate-a-change) with `/check plan`, then use the read-only `/review` and run `/check`. [#826](https://github.com/dmoliveira/my_opencode/pull/826) · [#853](https://github.com/dmoliveira/my_opencode/pull/853) |
+| **Handoffs** | [Summarize the chat](docs/lean-tools.md#hand-off-work) with `/handoff`. For a saved Codememory task, use `/pickup`. [#832](https://github.com/dmoliveira/my_opencode/pull/832) · [#861](https://github.com/dmoliveira/my_opencode/pull/861) |
+| **Ideas** | With the [idea plugin](docs/ideas.md#enable), send `/idea Add a CSV export` while the agent works. Browse `/tasks` without a model call. [#891](https://github.com/dmoliveira/my_opencode/pull/891) · [#929](https://github.com/dmoliveira/my_opencode/pull/929) |
+| **Pending work** | Open `/idea pending` to see what blocked a task. Click the [Codememory sidebar](docs/ideas.md#codememory-sidebar) to fold the counters. [#931](https://github.com/dmoliveira/my_opencode/pull/931) · [#935](https://github.com/dmoliveira/my_opencode/pull/935) |
+| **Long jobs** | Pick a deadline in [Persistent mode](docs/persistent-mode.md#start-a-run), or check [tmux panes](docs/parallel-wt-playbook.md#visible-jobs) for CLI exits and worker activity. [#846](https://github.com/dmoliveira/my_opencode/pull/846) · [#933](https://github.com/dmoliveira/my_opencode/pull/933) |
+| **Assets** | Ask the [assets plugin](docs/asset-tools.md) for a file. Images use a Codex subscription. WAV audio and JSON data are generated locally. [#940](https://github.com/dmoliveira/my_opencode/pull/940) |
 
 The Persistent plugin also adds [Ultra for eligible GPT models](docs/persistent-mode.md#gpt-ultra)
 ([#869](https://github.com/dmoliveira/my_opencode/pull/869)) and [session or global access settings](docs/persistent-mode.md#session-permissions)

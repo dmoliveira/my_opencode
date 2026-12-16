@@ -2,20 +2,23 @@
 
 **March 1, 2026** · [GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v0.4.1) · [Release history](v0.4-release-index.md)
 
-The February 24 draft was titled *v0.4.0*. Both PRs below landed after
-that tag and first shipped in **v0.4.1**. See the [tag comparison](https://github.com/dmoliveira/my_opencode/compare/v0.4.0...v0.4.1).
+The February 24 draft was titled *v0.4.0*. Its two follow-up PRs, #315
+and #316, landed after that tag and first shipped in **v0.4.1**. See the
+[tag comparison](https://github.com/dmoliveira/my_opencode/compare/v0.4.0...v0.4.1).
 
 ## Included PRs
 
+- #300–305 · [Audit reports and language-server checks](release-notes-2026-02-24-governance-lsp.md)
+- #308–313 · [Checkpoints, review and recovery](release-notes-2026-02-24-v0-9-claude-flow.md)
 - #315 · [Standardized diagnostic reason codes](https://github.com/dmoliveira/my_opencode/pull/315)
 - #316 · [Added follow-up commands and exports](https://github.com/dmoliveira/my_opencode/pull/316)
 
 ## Highlights
 
-- Hotfix flow: stricter close gates plus postmortem template output with explicit incident linkbacks.
-- Ship flow: release preflight + PR scaffolding + guarded `create-pr` confirmation path.
-- Review flow: checklist generation now supports artifact writes via `--write <path>`.
-- Doctor flow: reason-code registry export via `/doctor reason-codes --json`.
+- Generate a hotfix postmortem linked to the incident.
+- Prepare a PR and confirm before creating it.
+- Save a review checklist with `--write <path>`.
+- Export diagnostic codes with `/doctor reason-codes --json`.
 
 ## Validation Evidence
 

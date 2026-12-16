@@ -1,31 +1,23 @@
-# Release Notes Draft (2026-02-24)
+# Audit reports and language-server checks
 
-## Summary
+**February 24, 2026 milestone** · First published in [v0.4.1](release-notes-2026-03-01-v0-4-1.md) · [Release history](v0.4-release-index.md)
 
-- Shipped governance controls and reporting across runtime audit, authorization policy profiles, and trend reporting.
-- Completed and validated the remaining LSP high-value wave with capability diagnostics, resource-operation guardrails, and diagnostics/code-action schema coverage.
-- Kept command surface canonical while expanding deterministic selftest coverage for operator confidence.
+V1 operators could inspect why an operation was allowed and check whether
+a language server supported an edit before attempting it.
 
-## Included Pull Requests
+## Included PRs
 
-### Governance and Audit
+### Audit and authorization
 
-- [#300](https://github.com/dmoliveira/my_opencode/pull/300) - add runtime audit governance trail
-- [#301](https://github.com/dmoliveira/my_opencode/pull/301) - add governance authorization profiles for risky operations
-- [#302](https://github.com/dmoliveira/my_opencode/pull/302) - add governance audit reporting and coverage
+- #300 · [Record an audit trail](https://github.com/dmoliveira/my_opencode/pull/300)
+- #301 · [Add authorization profiles for risky operations](https://github.com/dmoliveira/my_opencode/pull/301)
+- #302 · [Report trends with `/audit report --days <n>`](https://github.com/dmoliveira/my_opencode/pull/302)
 
-### LSP High-Value Wave Completion
+### Language servers
 
-- [#303](https://github.com/dmoliveira/my_opencode/pull/303) - cover lsp capability preflight diagnostics
-- [#304](https://github.com/dmoliveira/my_opencode/pull/304) - harden lsp resource operation guardrails
-- [#305](https://github.com/dmoliveira/my_opencode/pull/305) - cover lsp diagnostics and code-action schemas
-
-## Highlights
-
-- `/audit` now covers status, list, report, export, and doctor with trend summaries available via `/audit report --days <n>`.
-- `/governance` profile and authorization controls now gate risky operations with explicit reason codes and override pathways.
-- LSP reliability improved with deterministic capability-preflight diagnostics and stronger rename resource-op safety checks.
-- LSP diagnostics/code-actions parsing contracts are now covered by deterministic selftest fixtures.
+- #303 · [Test capability diagnostics](https://github.com/dmoliveira/my_opencode/pull/303)
+- #304 · [Check resource operations during renames](https://github.com/dmoliveira/my_opencode/pull/304)
+- #305 · [Test diagnostic and code-action response formats](https://github.com/dmoliveira/my_opencode/pull/305)
 
 ## Validation Evidence
 
@@ -36,5 +28,4 @@
 
 ## Milestone Sources
 
-- `docs/plan/governance-milestones-changelog.md`
-- `docs/plan/lsp-milestones-changelog.md`
+- [Audit timeline](governance-milestones-changelog.md) · [Language-server timeline](lsp-milestones-changelog.md)

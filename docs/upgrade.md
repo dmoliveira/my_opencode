@@ -42,13 +42,22 @@ or reports a clean checkout. It doesn’t run tests.
 
 ## Missing a command?
 
-| Symptom | Where to look |
-| --- | --- |
-| `/check` or `/handoff` is missing | Verify the active profile with [the setup checks](quickstart.md#native-v2-profile). Printing JSON alone doesn’t install it. |
-| `/review` opens a different workflow | Check for a project override or a V1 command template. [Lean `/review`](lean-tools.md#review-a-change) uses one read-only reviewer. |
-| `/tasks` or `/idea` is missing | Enable the [idea plugin](ideas.md#enable). Browsing an existing store needs no model call; capturing a new idea requires GPT-6 Luna. |
-| `/persistent` is missing | Enable the [Persistent plugin](persistent-mode.md#enable). It loads separately from the idea plugin. |
-| I can’t find an `/assets` command | The [assets plugin](asset-tools.md#enable) adds tools. Ask for a file in plain language, such as “Create a short chime at `audio/success.wav`.” |
-| `/pickup` can’t find my previous chat | It reads a **saved task**, not chat history. Use [a handoff](lean-tools.md#hand-off-work) for the conversation or [pick a task ID](codememory-workflow.md#choose-one-read). |
+**Profile shortcuts**
+
+- **No `/check` or `/handoff`?** [Verify the active profile](quickstart.md#native-v2-profile).
+  Printing JSON alone doesn’t install it.
+- **Different `/review`?** Check for a [project override](https://opencode.ai/docs/config/#locations)
+  or V1 template. [Lean `/review`](lean-tools.md#review-a-change) uses one read-only reviewer.
+- **Wrong chat in `/pickup`?** It reads a saved task. Use [a handoff](lean-tools.md#hand-off-work)
+  for the conversation or [pick a task ID](codememory-workflow.md#choose-one-read).
+
+**Optional plugins**
+
+- **No `/tasks` or `/idea`?** Enable the [idea plugin](ideas.md#enable). Browsing an
+  existing store needs no model call. Capturing a new idea requires GPT-6 Luna.
+- **No `/persistent`?** Enable the [Persistent plugin](persistent-mode.md#enable).
+  It loads separately from the idea plugin.
+- **Looking for `/assets`?** The [assets plugin](asset-tools.md#enable) adds tools.
+  Ask for a file in plain language: “Create a short chime at `audio/success.wav`.”
 
 [Compare commands](tooling-quick-ref.md) · [See what changed on main](../CHANGELOG.md#unreleased) · [All guides](index.md)

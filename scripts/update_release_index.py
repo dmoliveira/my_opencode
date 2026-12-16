@@ -57,8 +57,8 @@ def _build_index(milestones: dict[str, str], notes: dict[str, Path]) -> str:
         "",
         "Open a highlight for the changes and checks, or GitHub for the original release.",
         "",
-        "| Version | Highlight | Sources |",
-        "| --- | --- | --- |",
+        "| Version | Highlights and sources |",
+        "| --- | --- |",
     ]
     drafts = []
     for version in versions:
@@ -81,7 +81,7 @@ def _build_index(milestones: dict[str, str], notes: dict[str, Path]) -> str:
             continue
         if not title:
             raise SystemExit(f"Start {note.name} with {prefix}and a short highlight")
-        lines.append(f"| v{version} | [{title}]({note.name}) | [GitHub]({url}){sources} |")
+        lines.append(f"| v{version} | [**{title}**]({note.name}) · [GitHub]({url}){sources} |")
     if drafts:
         lines.extend(["", "## Unpublished milestones", "", *drafts])
     return "\n".join(lines) + "\n"
