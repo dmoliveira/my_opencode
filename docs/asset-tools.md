@@ -67,7 +67,7 @@ executable. Discovery checks for binaries at plugin setup; it doesn't call
 | `assets.sound` | `notes`, optional `bpm` and `tone` | Local WAV synthesis for musical phrases, loops and chimes. |
 | `assets.sfx` | `effect`, optional `seconds` and `seed` | Local WAV synthesis for UI feedback, movement and ambient noise. |
 | `assets.speech` | `text`, optional `voice` and `wpm` | Local macOS speech to WAV with `/usr/bin/say`. Up to 4,000 characters of plain text. |
-| `assets.mix` | `tracks` with a `path`, optional `at` and `gain` each | Layer music, effects and speech on a local WAV timeline. |
+| `assets.mix` | `tracks` with a `path` and optional `at`, `gain`, `repeat` | Layer and repeat music, effects and speech on a local WAV timeline. |
 | `assets.json` | `data` | JSON file under an `assets/` or `data/` directory. Useful for manifests and procedurally generated datasets. |
 | `assets.model` | `scene` (Sculta-Pipe or `@path.sculta`), optional `engine`, PNG `view` and `transparent` | Local 3D model, preview, sprite or source. Discovery lists the formats available on this machine. |
 
@@ -177,16 +177,16 @@ inspect the installed choices yourself. No voice download is performed.
 
 ## Mixing a soundtrack
 
-Ask for a finished WAV, for example “Start the rain quietly, bring the
-chime in after half a second and add narration at two seconds.” In Code
-Mode, `search("assets.mix")` shows just the mixer. Pass existing project
-WAVs or the paths returned by other asset calls:
+Ask for a finished WAV, for example “Play the rain clip quietly three
+times, bring the chime in after half a second and add narration at two
+seconds.” In Code Mode, `search("assets.mix")` shows just the mixer.
+Pass existing project WAVs or the paths returned by other asset calls:
 
 ```js
 return tools.assets.mix({
   path: "assets/intro.wav",
   tracks: [
-    {path: "assets/rain.wav", gain: 0.2},
+    {path: "assets/rain.wav", gain: 0.2, repeat: 3},
     {path: "assets/chime.wav", at: 0.5, gain: 0.5},
     {path: "assets/checkpoint-pt.wav", at: 2}
   ]
@@ -195,8 +195,13 @@ return tools.assets.mix({
 
 `at` is the start time in seconds from the beginning of the mix (default
 0), rounded to the nearest sample. `gain` is a linear multiplier from 0
-to 4 (default 1). Repeat a path at different times to reuse a cue. The
-output ends with the last track. If the sum would clip, the mixer turns
+to 4 (default 1). `repeat` is the total number of plays, a positive integer
+(default 1). For example, `repeat: 3` plays a five-second clip for 15 seconds
+on one track. Plays run back to back, copying the exact sample count of the
+WAV, including any silence. `at` delays only the first play. For gaps or
+overlaps, use separate tracks with the same path and different start times.
+
+The output ends with the last track. If the sum would clip, the mixer turns
 down the entire mix just enough to fit, preserving the relative levels.
 
 Use 1–16 tracks of 22,050 Hz mono 16-bit PCM, the format produced by the
@@ -444,7 +449,7 @@ first when queried by name. Previously, none of the twelve names matched.
 
 | Chime, rain effect and JSON playlist | Lookup result | Total tokens |
 | --- | ---: | ---: |
-| Entire `assets` namespace | 591 | 16,256 |
+| Entire `assets` namespace | 600 | 16,276 |
 | Search by purpose: `chime`, `rain`, `manifest` | 232 | 15,537 |
 | Search by name: `assets.sound`, `assets.sfx`, `assets.json` | 232 | 15,522 |
 
@@ -458,13 +463,21 @@ all 22,050 output samples matched FFmpeg:
 
 | Matched task | Shell FFmpeg | Default (search for mix) | Pin `image` and `mix` |
 | --- | ---: | ---: | ---: |
-| Unrelated one-turn request | 4,787 | 4,858 | 4,926 |
-| Mix, command already known | 9,872 | 15,145 | 10,064 |
-| Mix, FFmpeg needs `-h filter=amix` | 15,348 | 15,145 | 10,064 (−34.4%) |
+| Unrelated one-turn request | 4,787 | 4,858 | 4,935 |
+| Mix, command already known | 9,872 | 15,165 | 10,082 |
+| Mix, FFmpeg needs `-h filter=amix` | 15,348 | 15,165 | 10,082 (−34.3%) |
 
 The default takes one extra discovery turn versus a known command. For
-frequent mixing, pinning `mix` saves that turn at a cost of 68 extra idle
+frequent mixing, pinning `mix` saves that turn at a cost of 77 extra idle
 tokens. The tool returns just the new WAV path (4 tokens here).
+
+Playing a one-second music bed 24 times under a cue used to need two
+mixes and a temporary WAV. Using `repeat: 24` produced the same 529,200
+samples in one mix. With the current plugin, the staged and repeated
+versions took 10,038 vs 9,950 tokens when the tool was known and 15,282
+vs 15,194 with discovery. Each comparison used the same number of turns.
+The repeat option grew the mixer lookup from 88 to 97 tokens, adding 20
+tokens to a two-track task with discovery and none to default idle requests.
 
 Scripted calls do not measure model tool-selection accuracy, live image
 quality, provider latency, subscription usage or billing.
@@ -492,8 +505,9 @@ lookup above and checks that both workflows produce identical files. These
 are matched inputs for the shared `evaluate_efficiency.py` checker. With `--sculta`,
 the benchmark also writes `model-default.json`, `model-pinned.json`,
 `model-source.json` and `model-views.json`. The optional `--ffmpeg` baseline
-adds `mix-default.json` and `mix-pinned.json`. Only the shell baseline
-invokes FFmpeg.
+adds `mix-default.json` and `mix-pinned.json`. `mix-repeat.json` compares
+two staged mixes with one repeated track plus a cue and checks that the
+finished WAVs match byte for byte. Only the shell baseline invokes FFmpeg.
 The private runtime uses a disposable home and a fixture `codex` even with
 the real `--cli`. The installed report v2 and sibling source report v4 were
 both exercised.

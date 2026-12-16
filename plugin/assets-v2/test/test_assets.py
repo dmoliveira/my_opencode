@@ -220,6 +220,35 @@ class AssetTest(unittest.TestCase):
         self.assertEqual(self.mix("a.wav", *tracks), (-212,))
         self.assertEqual(self.mix("b.wav", *reversed(tracks)), (-212,))
 
+    def test_mix_repeats_whole_clips_from_one_rounded_start(self):
+        cue = self.clip("cue.wav", [-32768, 7, 32767])
+        self.assertEqual(self.mix("loop.wav", dict(cue, repeat=23, at=1.8 / 22050)),
+                         (0, 0) + (-32768, 7, 32767) * 23)
+        # The cached cue still has three samples on the overlapping track.
+        a = dict(cue, repeat=3, gain=0.5)
+        b = dict(cue, at=3 / 22050, gain=0.5)
+        self.assertEqual(self.mix("layer.wav", a, b),
+                         (-16384, 4, 16384, -32768, 7, 32767, -16384, 4, 16384))
+        self.assertEqual(self.mix("loud.wav", dict(cue, repeat=2), cue),
+                         (-32768, 7, 32767, -16384, 4, 16384))
+        pulse = dict(self.clip("pulse.wav", [2, 4]), repeat=3, at=1 / 22050)
+        expected = (-16384, 6, 16388, -16382, 8, 16386, -16380, 4, 16384)
+        self.assertEqual(self.mix("overlap.wav", pulse, a), expected)
+        self.assertEqual(self.mix("reversed.wav", a, pulse), expected)
+
+    def test_mix_bounds_include_every_play(self):
+        cue = self.clip("cue.wav", [100] * 2205)
+        for count in (True, 0, -1, 1.5, "2", None):
+            with self.subTest(count=count):
+                result = self.run_asset("mix", "bad.wav", tracks=[dict(cue, repeat=count)])
+                self.assertIn("repeat", result["error"])
+        for tracks in ([dict(cue, repeat=2**60)], [dict(cue, repeat=1200, at=1 / 22050)],
+                       [dict(cue, repeat=801)] * 3):
+            with self.subTest(tracks=tracks):
+                self.assertIn("240 seconds", self.run_asset("mix", "bad.wav", tracks=tracks)["error"])
+        self.assertFalse((self.root / "bad.wav").exists())
+        self.assertFalse((self.root / ".bad.wav.asset-part").exists())
+
     def test_mix_rejects_invalid_and_unbounded_inputs_without_publishing(self):
         cue = self.clip("cue.wav", [1000] * 32)
         stereo = self.clip("stereo.wav", [0, 100], channels=2)

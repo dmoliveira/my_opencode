@@ -11,6 +11,9 @@ Repository tags and OpenCode CLI versions are independent.
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
+- **Added:** [Repeat a WAV track](docs/asset-tools.md#mixing-a-soundtrack) with
+  `assets.mix`. Set `repeat` to the total number of plays to loop a clip
+  without calculating timestamps or making intermediate files.
 - **Fixed:** Repeated [Blender previews](docs/asset-tools.md#preview-a-model-from-several-angles)
   no longer change file hashes just because the render time changed.
   The plugin checks PNG integrity before publishing either engine's preview.

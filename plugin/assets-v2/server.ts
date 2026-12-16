@@ -198,12 +198,17 @@ export default Plugin.define({
       if (speech) add("speech", "macOS TTS narration/voiceover .wav; voice/locale 80–350 wpm.", "text", {
         text, voice: text, wpm: { type: "integer" },
       })
-      add("mix", "Local audio mixer .wav soundtrack. at seconds, volume gain 0–4.", "tracks", {
+      add("mix", "Audio mixer .wav soundtrack. at seconds, volume gain 0–4; repeat=plays.", "tracks", {
         tracks: {
           type: "array",
           items: {
             type: "object", additionalProperties: false, required: ["path"],
-            properties: { path: text, at: { type: "number" }, gain: { type: "number" } },
+            properties: {
+              path: text, at: { type: "number" }, gain: { type: "number" },
+              // A bare optional integer lets Code Mode turn null into one
+              // play and numeric strings into counts before validation.
+              repeat: { allOf: [{ type: "integer", minimum: 1 }] },
+            },
           },
         },
       })
