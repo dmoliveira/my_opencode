@@ -143,6 +143,70 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                 _write_config(sidecar, {"active_category": "visual"})
                 self.assertEqual("visual", category())
 
+    def test_command_readers_follow_current_layers_without_a_writer(self) -> None:
+        with self.isolated() as (_, home, project), mock.patch.dict(
+            sys.modules, {"config_layering": None}
+        ):
+            os.environ.pop("OPENCODE_CONFIG_PATH", None)
+            user = home / ".config/opencode/my_opencode.json"
+            local = project.resolve() / ".opencode/my_opencode.jsonc"
+            for path, mode in ((user, "default"), (local, "aggressive")):
+                _write_config(
+                    path,
+                    {
+                        "command": {"fixture": {"description": mode}},
+                        "resilience": {"truncation_mode": mode},
+                    },
+                )
+            for name in (
+                "command_completion_command",
+                "context_resilience_command",
+                "learn_command",
+                "lsp_command",
+            ):
+                sys.modules.pop(name, None)
+            import command_completion_command as completion
+            import context_resilience_command as resilience
+            import learn_command as learn
+            import lsp_command as lsp
+
+            def assert_current(path: Path, mode: str) -> None:
+                self.assertEqual(mode, completion._commands()["fixture"]["description"])
+                _, policy, _, source = resilience.load_state()
+                self.assertEqual(mode, policy["truncation_mode"])
+                self.assertEqual(path, source)
+                self.assertEqual(str(path), lsp._resolve_servers()[1]["path"])
+                self.assertEqual(
+                    path.parent / "my_opencode/runtime/knowledge_entries.json",
+                    learn.runtime_entries_path(),
+                )
+
+            assert_current(local, "aggressive")
+            local.unlink()
+            assert_current(user, "default")
+
+    def test_learn_capture_keeps_its_destination_when_a_layer_appears(self) -> None:
+        import learn_command as learn
+
+        with self.isolated() as (_, home, project):
+            os.environ.pop("OPENCODE_CONFIG_PATH", None)
+            user = home / ".config/opencode/my_opencode.json"
+            local = project.resolve() / ".opencode/my_opencode.json"
+            _write_config(user, {})
+            destination = learn.runtime_entries_path()
+
+            def collect(*args, **kwargs) -> list:
+                _write_config(local, {})
+                return []
+
+            with (
+                mock.patch.object(learn, "collect_pr_signals", collect),
+                mock.patch.object(learn, "emit"),
+            ):
+                self.assertEqual(0, learn.command_capture(["--json"]))
+            self.assertTrue(destination.is_file())
+            self.assertFalse(learn.runtime_entries_path().exists())
+
     def test_strict_jsonc_parser_preserves_tokens_and_rejects_unsafe_values(self) -> None:
         with self.isolated() as (root, _home, _project):
             valid = root / "valid.jsonc"
@@ -1032,20 +1096,23 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                     edit_layered_config(lambda _data: None, timeout_ms=timeout)
                 self.assertEqual("config_invalid_timeout", raised.exception.reason_code)
 
-            lock = _lock_registry() / _lock_name("namespace:layered-config")
+            # A synthetic owner must not block other test runs or real writers.
+            registry = root / "locks"
+            registry.mkdir(mode=PRIVATE_DIRECTORY_MODE)
+            lock = registry / _lock_name("namespace:layered-config")
             lock.mkdir(mode=PRIVATE_DIRECTORY_MODE)
             token = lock / LOCK_OWNER_TOKEN
             token.write_bytes(b"a" * 64 + b"\n")
             token.chmod(PRIVATE_FILE_MODE)
-            started = time.monotonic()
-            with self.assertRaises(ConfigTransactionError) as raised:
-                edit_layered_config(lambda _data: None, timeout_ms=60)
-            elapsed = time.monotonic() - started
+            with mock.patch.object(layering, "_lock_registry", return_value=registry):
+                started = time.monotonic()
+                with self.assertRaises(ConfigTransactionError) as raised:
+                    edit_layered_config(lambda _data: None, timeout_ms=60)
+                elapsed = time.monotonic() - started
             self.assertEqual("config_lock_timeout", raised.exception.reason_code)
             self.assertGreaterEqual(elapsed, 0.04)
             self.assertLess(elapsed, 0.5)
-            token.unlink()
-            lock.rmdir()
+            self.assertEqual(b"a" * 64 + b"\n", token.read_bytes())
 
     def test_batch_alias_composition_and_partial_commit_metadata(self) -> None:
         with self.isolated() as (root, _home, _project):
