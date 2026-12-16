@@ -169,20 +169,15 @@ def check_validation_targets(repo_root: Path) -> dict[str, bool]:
     return results
 
 
-def changelog_contains_version(repo_root: Path, version: str) -> bool:
+def changelog_section(repo_root: Path, version: str) -> str | None:
+    """Read only the target release, including its subheadings and dated title."""
     changelog = repo_root / CHANGELOG_PATH
     if not changelog.exists():
-        return False
-    text = changelog.read_text(encoding="utf-8")
-    return f"## v{version}" in text
-
-
-def looks_breaking_change(repo_root: Path) -> bool:
-    changelog = repo_root / CHANGELOG_PATH
-    if not changelog.exists():
-        return False
-    text = changelog.read_text(encoding="utf-8").lower()
-    return "breaking" in text
+        return None
+    for section in re.split(r"(?m)^##[ \t]+", changelog.read_text(encoding="utf-8"))[1:]:
+        if section.split(maxsplit=1)[:1] == [f"v{version}"]:
+            return section
+    return None
 
 
 def evaluate_prepare(
@@ -231,7 +226,8 @@ def evaluate_prepare(
         reason_codes.append("install_test_failed")
         remediation.append("run make install-test and resolve failures")
 
-    if not changelog_contains_version(repo_root, version):
+    section = changelog_section(repo_root, version)
+    if section is None:
         reason_codes.append("changelog_missing_version")
         remediation.append(f"add a changelog heading for v{version}")
 
@@ -272,7 +268,7 @@ def evaluate_prepare(
                 "add --allow-version-jump for intentional multi-patch jumps"
             )
 
-    if parsed_target and parsed_tag and looks_breaking_change(repo_root):
+    if parsed_target and parsed_tag and section and "breaking" in section.lower():
         if parsed_target.major == parsed_tag.major:
             reason_codes.append("version_mismatch_breaking_change")
             remediation.append("breaking changes require a major version bump")
@@ -291,7 +287,7 @@ def evaluate_prepare(
             "validate": validations.get("validate", False),
             "selftest": validations.get("selftest", False),
             "install_test": validations.get("install-test", False),
-            "changelog_has_version": changelog_contains_version(repo_root, version),
+            "changelog_has_version": section is not None,
         },
     }
 

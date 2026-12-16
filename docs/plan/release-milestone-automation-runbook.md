@@ -166,6 +166,13 @@ Profile presets for publish planning:
 ## Keep the release version current
 
 1. **Draft.** Start the notes with `# vX.Y.Z · Short plain-text highlight`.
+   Open with the problem the release solves and who benefits. Put upgrade
+   steps first if existing users need to act. Use **Added**, **Changed**,
+   **Removed**, **Fixed** and, when useful, **Security** or **Performance**.
+   Skip empty sections. For a documentation-only tag, say so and link the
+   relevant edit. End the GitHub body with the source and comparison links.
+   Keep draft headings, internal paths and validation checklists out of the
+   public copy. Use absolute, tag-pinned links on GitHub.
    List the PRs that landed between tags. A planning milestone can reference
    work that shipped earlier. Use `git tag --sort=version:refname --contains <sha>`
    to find tags containing a merge. Check the first stable tag against
@@ -175,6 +182,10 @@ Profile presets for publish planning:
    above **Published highlights** and link the version to its dated notes
    in the [README](../../README.md). Label it a candidate until published.
    Regenerate the index and summary below.
+   For a major change, describe the **Breaking change** in that version’s
+   section and pass `BREAKING_CHANGE=1` to `make release-check` and `make release`
+   (or `--breaking-change` to `prepare` and `publish`). The check reads the
+   target section, so a past migration does not block the next patch.
 3. **Check publication.** Run `gh release view vX.Y.Z --json tagName,url,publishedAt,isDraft,isPrerelease`.
    For a published stable release, put
    `[GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/vX.Y.Z)`
