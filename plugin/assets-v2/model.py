@@ -21,6 +21,15 @@ COMMON = {".glb", ".obj", ".stl", ".png"}
 FORMATS = {"sculta": COMMON | {".step", ".3mf"}, "blender": COMMON | {".blend"}}
 VIEWS = ("iso", "front", "back", "left", "right", "top", "quad")
 DIMENSIONS = {"box": 3, "cyl": 2, "sphere": 1, "cone": 3, "torus": 2}
+# Sculta-Pipe 0.4.7: scene units and their case-insensitive aliases.
+METERS = {name: scale for scale, names in (
+    (1, "m meter meters metre metres"),
+    (0.01, "cm centimeter centimeters centimetre centimetres"),
+    (0.001, "mm millimeter millimeters millimetre millimetres"),
+    (1e-6, "um micron microns micrometer micrometers micrometre micrometres"),
+    (0.0254, "in inch inches"),
+    (0.3048, "ft foot feet"),
+) for name in names.split()}
 MAX_SCENE = 16 * 1024
 
 
@@ -61,7 +70,16 @@ def portable(scene):
     """Recognize only the intersection of the two engines, never approximate other operations."""
     parts = {}
     try:
-        for statement in ast.parse(scene).body:
+        statements = ast.parse(scene).body
+        meters = 1
+        if statements and isinstance(statements[0], ast.Expr):
+            # Match one literal header, not Python string escapes or implicit concatenation.
+            header = ast.get_source_segment(scene, statements.pop(0))
+            unit = re.fullmatch(r"""units\s*\(\s*(['"])\s*([A-Za-z]+)\s*\1\s*,?\s*\)""", header)
+            if not unit:
+                return None
+            meters = METERS[unit[2].lower()]
+        for statement in statements:
             if not isinstance(statement, ast.Assign) or len(statement.targets) != 1 or len(parts) >= 128:
                 return None
             name = statement.targets[0].id
@@ -95,7 +113,7 @@ def portable(scene):
             move = modifiers.get("move", (0, 0, 0))
             parts[name] = dict(shape=shape, dims=dims, segs=segs, color=color,
                                at=[a + b for a, b in zip(at, move)], rot=vector(kwargs.get("rot", (0, 0, 0))))
-        return parts or None
+        return {"parts": parts, "meters": meters} if parts else None
     except (AttributeError, KeyError, SyntaxError, TypeError, ValueError, RecursionError):
         return None
 
@@ -175,9 +193,9 @@ def sculta(scene, work, target, view="iso"):
 
 def blender(scene, work, target, bridge, view, transparent):
     with slot("blender") as binary:
-        parts = portable(scene)
-        if parts:
-            (work / "parts.json").write_text(json.dumps(parts), encoding="utf-8")
+        plan = portable(scene)
+        if plan:
+            (work / "parts.json").write_text(json.dumps(plan), encoding="utf-8")
         elif bridge:
             sculta(scene, work, work / "source.glb")
         else:
@@ -189,7 +207,7 @@ def blender(scene, work, target, bridge, view, transparent):
         data = export("blender", args, work, target)
         if transparent and data[24:26] != b"\x08\x06":  # PNG IHDR: 8-bit RGBA
             raise AssetError("Blender returned no RGBA preview.")
-        return data, "blender" if parts else "sculta+blender"
+        return data, "blender" if plan else "sculta+blender"
 
 
 def scene_text(scene):

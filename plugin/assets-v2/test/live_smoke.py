@@ -29,6 +29,7 @@ TERMS = {
     "sound": ["melody", "chime", "loop", "bell", "sine", "chip", "pluck"],
     "sfx": ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"],
     "mix": ["mixer", "soundtrack", "repeat", "join", "gap", "combine WAV"],
+    "model": ["units", "mm"],
     "json": ["manifest", "playlist", "dataset"],
 }
 if sys.platform == "darwin" and Path("/usr/bin/say").is_file():
@@ -91,6 +92,8 @@ LAMP = """base=cyl(.36,.1,at=(0,0,.05)) | color(.1,.28,.43)
 stem=cyl(.04,.8,at=(0,0,.5)) | color(.7,.4,.1)
 shade=cone(.4,.2,.4,at=(0,0,1.1)) | color(1,.63,.16)"""
 MODEL = 'return tools.assets.model({path:"assets/lamp.glb",scene:`' + LAMP + '`})'
+MICRO_MODEL = MODEL.replace(LAMP, 'units("um")\n' + LAMP)
+TINY_OFFSET = MODEL.replace(".4,at=(0,0,1.1)", ".000004,at=(0,0,.000001)")
 MODEL_LOOKUP = 'return search("assets.model")'
 VIEW_LOOKUP = 'return ["3D","mesh","PNG preview","quad"].map(q=>search(q).items[0]?.path)'
 MODEL_SHELL = f"sculta eval --strict --no-fs --scene --out assets/lamp.glb - <<'SCENE'\n{LAMP}\nSCENE"
@@ -164,17 +167,23 @@ def respond(index, command):
     return "".join(f"event: {e['type']}\ndata: {encode(e)}\n\n" for e in events).encode()
 
 
-def check_lamp(file):
+def check_lamp(file, *, width=0.8, height=1.1):
     data = file.read_bytes()
     assert data[:8] == b"glTF\x02\0\0\0"
     doc = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
     nodes = {node["name"]: node for node in doc["nodes"]}
     assert set(nodes) == {"base", "stem", "shade"}
-    shade = doc["meshes"][nodes["shade"]["mesh"]]["primitives"][0]
+    node = nodes["shade"]
+    shade = doc["meshes"][node["mesh"]]["primitives"][0]
     color = doc["materials"][shade["material"]]["pbrMetallicRoughness"]["baseColorFactor"]
     assert math.dist(color, [1, 0.35469, 0.02198, 1]) < 0.001, color
     positions = doc["accessors"][shade["attributes"]["POSITION"]]
-    assert math.isclose(positions["max"][0] - positions["min"][0], 0.8, abs_tol=0.0001)
+    scale = node.get("scale", [1, 1, 1])
+    span = (positions["max"][0] - positions["min"][0]) * scale[0]
+    center = (positions["min"][1] + positions["max"][1]) * scale[1] / 2  # GLB is Y-up.
+    center += node.get("translation", [0, 0, 0])[1]
+    assert math.isclose(span, width, rel_tol=0.0001), span
+    assert math.isclose(center, height, rel_tol=0.0001), center
 
 
 def replay(root, cli, commands, *, options=None, deny=None, resource=None, local_only=False,
@@ -294,6 +303,8 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         assert all(word in outputs[0] for word in ("tools.assets.model(", "Sculta-Pipe", "@file.sculta"))
         assert ("blender:" in outputs[0]) == bool(blender)
         assert ("sculta:" in outputs[0]) == bool(sculta)
+        assert ("CAD" in outputs[0]) == bool(sculta)
+        assert "units('mm')" in outputs[0]
         assert ("transparent sprites" in outputs[0]) == bool(blender)
         for field in ("view?", "quad"):
             assert (field in outputs[0]) == bool(sculta or blender)
@@ -382,8 +393,14 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
                 if commands[-1] in (SPRITE, SPRITE_SHEET):
                     assert png[24:26] == b"\x08\x06", "expected 8-bit RGBA sprite"
         else:
-            assert (project / "assets/lamp.glb").exists(), outputs[-1][:300]
-            check_lamp(project / "assets/lamp.glb")
+            lamp = project / "assets/lamp.glb"
+            assert lamp.exists(), outputs[-1][:300]
+            if commands[-1] == MICRO_MODEL:
+                check_lamp(lamp, width=0.8e-6, height=1.1e-6)
+            elif commands[-1] == TINY_OFFSET:
+                check_lamp(lamp, height=1e-6)
+            else:
+                check_lamp(lamp)
             if options is not None:
                 assert outputs[-1].strip('"') == "assets/lamp.glb"
             if ".blend" in commands[-1]:
@@ -591,7 +608,14 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [VIEW_LOOKUP, SHEET], options={}, sculta=sculta)
             print("PASS: Sculta-only quad preview, GLB geometry and material from saved source")
+        for engine, binary in (("sculta", sculta), ("blender", blender)):
+            if binary:
+                with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                    replay(Path(tmp), cli, [MODEL_LOOKUP, MICRO_MODEL], options={}, **{engine: binary})
+                print(f"PASS: {engine} GLB dimensions and placement in microns")
         if blender:
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                replay(Path(tmp), cli, [TINY_OFFSET], options={}, blender=blender)
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 edit = REEXPORT.replace("return ", "await ").replace(".glb", ".blend")
                 replay(Path(tmp), cli, [MODEL_LOOKUP, edit + ";\n" + REEXPORT], options={}, blender=blender)

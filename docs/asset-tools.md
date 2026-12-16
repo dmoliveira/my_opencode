@@ -293,6 +293,23 @@ one uniquely named part per line, literal numbers, `box(x,y,z)`, `cyl(r,h)`,
 and `| color(r,g,b)` (sRGB 0–1) work with both engines. Blender supports
 up to 128 portable parts. Use GLB for materials; OBJ and STL are geometry only.
 
+For a design measured in millimeters, put `units("mm")` before the first part:
+
+```js
+return tools.assets.model({
+  path: "assets/tile.glb",
+  scene: `units("mm")
+tile=box(40,25,3,at=(0,0,1.5)) | color(.12,.47,.78)`
+})
+```
+
+Both engines accept one leading `units` line with `m`, `cm`, `mm`, `um`
+(microns), `in` or `ft`. GLB and editable Blender scenes store lengths
+and positions in meters: the tile is 0.04 m wide and its base is at Z = 0
+in Blender. OBJ and STL store the original coordinates without unit metadata,
+so import this tile as 40 mm wide. Previews frame the original dimensions.
+Reusing a saved scene with `@` keeps the units even when Blender takes over.
+
 | New file | Default routing (`engine: "auto"`) |
 | --- | --- |
 | `.glb`, `.obj`, `.stl` | Sculta first. If unavailable, busy or timed out, try Blender once for portable scenes. |
@@ -433,17 +450,17 @@ The previous default sample was 0.631 s; these are single-run local timings,
 not evidence of a speedup.
 
 The same harness replayed the three-part lamp above through the real Sculta
-CLI and the plugin. It checked the GLB's objects, shade width and color.
+CLI and the plugin. It checked the GLB's objects, shade width, height and color.
 
 | Matched task | Shell CLI | Default (search for model) | Pin `image` and `model` |
 | --- | ---: | ---: | ---: |
-| Unrelated one-turn request | 4,787 | 4,858 | 4,995 |
-| Lamp, CLI command already known | 10,212 | 15,365 | 10,295 |
-| Lamp, CLI requires `sculta spec` | 16,617 | 15,365 (−7.5%) | 10,295 (−38.0%) |
+| Unrelated one-turn request | 4,787 | 4,858 | 4,993 |
+| Lamp, CLI command already known | 10,212 | 15,363 | 10,291 |
+| Lamp, CLI requires `sculta spec` | 16,617 | 15,363 (−7.5%) | 10,291 (−38.1%) |
 
 The GLB receipt shrank from 294 to 5 tokens. Looking up `assets.model`
 adds **one turn** versus the known CLI. For frequent 3D work,
-`"options":{"pin":["image","model"]}` saves that turn at a cost of 137
+`"options":{"pin":["image","model"]}` saves that turn at a cost of 135
 extra idle tokens versus the default. Every route passed all three cases.
 
 Re-exporting the saved lamp produced **byte-identical GLBs** in each pair:
@@ -451,15 +468,21 @@ Re-exporting the saved lamp produced **byte-identical GLBs** in each pair:
 | Saved scene, same user request | `read` then inline scene | `@designs/lamp.sculta` |
 | --- | ---: | ---: |
 | Model tool already known | 15,237 (3 turns) | 9,869 (2 turns, −35.2%) |
-| Search for the tool first | 20,796 (4 turns) | 15,210 (3 turns, −26.9%) |
+| Search for the tool first | 20,793 (4 turns) | 15,208 (3 turns, −26.9%) |
 
 Each `@` call avoided a source-reading turn. The savings above apply when a
 separate read would otherwise be necessary.
 
+With only Blender installed, a millimeter version of the same lamp used
+to require reading the file and rewriting the parts in meters. Direct
+`@` export took 9,869 vs 15,251 tokens with the tool known and 15,190 vs
+20,786 with discovery, saving one turn each. Colors matched and the largest
+vertex difference was below 0.0001 mm.
+
 For the same three-part lamp, the replay requested four angles in one
 `execute` call. Returning one `quad` path instead of four paths took 4
 rather than 25 result tokens. The whole task used 9,882 vs 9,952 tokens
-with the tool known, or 15,227 vs 15,297 with discovery. Turns matched.
+with the tool known, or 15,225 vs 15,295 with discovery. Turns matched.
 Adding `view` reduced `assets.model` discovery from 160 to 159 tokens;
 default idle, image, mix and GLB task totals stayed the same. Some
 existing tasks ran up to 0.11 s slower on this pass.
@@ -498,7 +521,7 @@ first when queried by name. Previously, none of the twelve names matched.
 
 | Chime, rain effect and JSON playlist | Lookup result | Total tokens |
 | --- | ---: | ---: |
-| Entire `assets` namespace | 607 | 16,292 |
+| Entire `assets` namespace | 605 | 16,290 |
 | Search by purpose: `chime`, `rain`, `manifest` | 229 | 15,531 |
 | Search by name: `assets.sound`, `assets.sfx`, `assets.json` | 229 | 15,516 |
 
@@ -556,6 +579,13 @@ Total estimates fell from 239,731 to 239,695 tokens with 47 turns and 29
 calls each. Elapsed tool time rose from 13.166 to 25.748 seconds, mostly
 in the Blender sprite and macOS speech cases. On a separate invalid-input
 panel, unintended image requests reaching the fixture fell from eight to zero.
+
+With both engines installed, the 0.13.0 description added units and CAD
+while cutting model lookup from 157 to 155 tokens and the catalog from
+607 to 605. Across 257 scripted searches, the intended tool ranked first
+197 times (up from 186) and in the top three 216 times (up from 207).
+Blender-only lookup fell from 149 to 146 tokens. Sculta alone and
+source-only each saved one.
 
 In eight matched music replays, reusing events in 0.11.4 cut tool time
 from 5.010 to 2.199 seconds compared with 0.11.3. All 4,378,501 samples

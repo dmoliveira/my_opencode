@@ -38,8 +38,11 @@ else:
     assert {"--background", "--factory-startup", "--disable-autoexec", "--offline-mode"} <= set(sys.argv)
     assert Path(sys.argv[sys.argv.index("--python")+1]).name == "blender_export.py"
     if Path("parts.json").exists():
-        part = json.loads(Path("parts.json").read_text())["base"]
+        plan = json.loads(Path("parts.json").read_text())
+        part = plan["parts"]["base"]
         assert part["at"] == [1,2,0] and part["color"] == [0.9,0.2,0.6]
+        assert part["dims"] == [2,1,0.4]
+        (root / "meters").write_text(str(plan["meters"]))
     else:
         assert Path("source.glb").read_bytes().startswith(b"glTF")
     color, view, name = sys.argv[sys.argv.index("--")+1:]
@@ -148,6 +151,33 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(self.render("edit.blend")["engine"], "blender")
         self.assertEqual(self.render("cut.blend", ADVANCED)["engine"], "sculta+blender")
         self.assertEqual(self.calls.read_text().splitlines(), ["sculta", "blender", "blender", "sculta", "blender"])
+
+    def test_blender_units_from_saved_source_without_sculta(self):
+        for unit, meters in (("m", 1), ("cm", .01), ("mm", .001), ("um", 1e-6),
+                             ("in", .0254), ("ft", .3048), ("Millimetres", .001)):
+            with self.subTest(unit=unit):
+                scene = f'# Maße\nunits("{unit}") # scene scale\n{SCENE}'
+                (self.root / "test.sculta").write_text(scene)
+                result = self.render(f"{unit}.glb", "@test.sculta", sculta=None)
+                self.assertEqual((result["engine"], result["fallback"]), ("blender", ["sculta missing"]))
+                self.assertEqual(float((self.root / "meters").read_text()), meters)
+        lock = self.root / f"opencode-assets-{os.getuid()}-sculta.lock"
+        lock.touch(mode=0o600)
+        with lock.open() as lease:
+            fcntl.flock(lease, fcntl.LOCK_EX)
+            self.assertEqual(self.render("part.blend", "units('mm')\n" + SCENE)["engine"], "blender")
+            self.assertEqual(self.render("part.obj", "@test.sculta")["fallback"], ["sculta busy"])
+
+    def test_unsupported_units_and_operations_never_drop_into_plain_meters(self):
+        for scene in ('units("mm")', SCENE + '\nunits("cm")', 'units("m")\nunits("mm")\n' + SCENE,
+                      'units("mm")\n' + ADVANCED, 'units("mm")\n' + SCENE + '\nunknown()'):
+            self.assertIn("portable", self.render("bad.glb", scene, sculta=None)["error"])
+        for value in ('"yards"', 'mm', 'True', '"m" "m"', r'"m\x6d"', '"mm", "ft"', 'open("mm")'):
+            self.assertIn("portable", self.render("bad.glb", f"units({value})\n{SCENE}", sculta=None)["error"])
+        self.assertFalse(self.calls.exists())
+        result = self.render("cut.blend", 'units("mm")\n' + ADVANCED)
+        self.assertEqual(result["engine"], "sculta+blender")
+        self.assertEqual(self.calls.read_text().splitlines(), ["sculta", "blender"])
 
     def test_saved_scene_reuse_preserves_routing_and_size_limit(self):
         source = "designs/night light.sculta"
@@ -270,7 +300,7 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(self.calls.read_text().splitlines(), ["blender"])
 
     def test_timeout_cleans_up_before_fallback(self):
-        result = self.render("recovered.obj", sculta="hang")
+        result = self.render("recovered.obj", 'units("mm")\n' + SCENE, sculta="hang")
         self.assertEqual(result["fallback"], ["sculta timed out after 3s"])
         self.assertTrue((self.root / "recovered.obj").read_text().startswith("# blender"))
         pid = (self.root / "pid").read_text()

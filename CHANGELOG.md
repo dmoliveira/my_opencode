@@ -17,6 +17,9 @@ Repository tags and OpenCode CLI versions are independent.
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
+- **Added:** [Blender exports](docs/asset-tools.md#3d-scenes) now honor
+  `units("mm")` and five other units on portable scenes, even when Sculta
+  is missing, busy or times out.
 - **Added:** [Join WAV clips](docs/asset-tools.md#mixing-a-soundtrack) with
   `assets.mix`. Set `after: 0` to follow the preceding track immediately or
   `after: 0.25` to wait a quarter second, even when its duration is unknown.
