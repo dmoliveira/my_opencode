@@ -24,6 +24,7 @@ PROMPT = "Amber reading light, cozy library"
 IMAGE = 'return tools.assets.image({path:"assets/hero.png",prompt:"' + PROMPT + '",size:"1536x1024"})'
 SEARCH = 'return search({namespace:"assets"})'
 LOOKUP = 'return search("assets.image")'
+SPEECH_LOOKUP = 'return search("assets.speech")'
 SHELL = f"codex-image generate --provider codex --prompt '{PROMPT}' --output-dir assets --name hero --size 1536x1024 --json"
 LAMP = """base=cyl(.36,.1,at=(0,0,.05)) | color(.1,.28,.43)
 stem=cyl(.04,.8,at=(0,0,.5)) | color(.7,.4,.1)
@@ -152,6 +153,8 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
             prompt = "Make a short chime and rain ambience, then save their paths in a JSON playlist."
         elif "assets.sfx" in commands[-1]:
             prompt = "Make a rain ambience at assets/rain.wav."
+        elif "assets.speech" in commands[-1]:
+            prompt = "Save a local speech cue at 130 and 220 words per minute."
         else:
             prompt = f"Create assets/hero.png with Codex, 1536x1024. {PROMPT}"
         env = dict(child_env(root), CODEX_CLI_PATH=str(root / "bin/codex"),
@@ -164,7 +167,7 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
             [shutil.which("opencode"), "run", "--standalone", "--archived", "--format", "json", "--title",
              "Fixture", "--model", "openai/gpt-6-luna", prompt],
             env=env, cwd=project,
-            timeout=25, capture_output=True, stdin=subprocess.DEVNULL,
+            timeout=60 if SPEECH_LOOKUP in commands else 25, capture_output=True, stdin=subprocess.DEVNULL,
         )
     if result.returncode or len(inputs) != len(commands) + 1:
         raise RuntimeError(f"OpenCode exit {result.returncode}, {len(inputs)} requests: {result.stderr[-300:]}")
@@ -193,6 +196,8 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         assert ("Sculta:" in outputs[0]) == bool(sculta)
     if commands[0] == LOOKUP:
         assert "tools.assets.image(" in outputs[0]
+    if commands[0] == SPEECH_LOOKUP:
+        assert all(field in outputs[0] for field in ("tools.assets.speech(", "voice?", "wpm?"))
     if saved:
         assert (project / SOURCE).read_text() == LAMP + "\n"
         assert ("base=cyl" in encode(outputs)) == (READ_MODEL in commands)
@@ -224,6 +229,17 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
             with wave.open(str(project / path), "rb") as wav:
                 assert wav.getnframes() == frames and any(wav.readframes(frames))
         assert not calls.exists() and outputs[-1].strip('"') == "assets/list.json"
+    elif "assets.speech" in commands[-1]:
+        assert not calls.exists()
+        lengths = []
+        for speed in (130, 220):
+            path = f"assets/cue-{speed}.wav"
+            assert path in outputs[-1], outputs[-1][:200]
+            with wave.open(str(project / path), "rb") as wav:
+                assert wav.getframerate() == 22050 and wav.getsampwidth() == 2 and wav.getnchannels() == 1
+                lengths.append(wav.getnframes())
+                assert any(wav.readframes(lengths[-1]))
+        assert lengths[0] > lengths[1] > 0
     else:
         assert calls.exists() and calls.read_text().splitlines() == [PROMPT], outputs[-1][:500]
         assert (project / "assets/hero.png").read_bytes().startswith(b"\x89PNG")
@@ -292,6 +308,7 @@ if __name__ == "__main__":
     parser.add_argument("--cli", type=Path, help="Use this real codex-image executable with a fake codex")
     parser.add_argument("--sculta", type=Path, help="Also verify local GLB generation using this native Sculta")
     parser.add_argument("--blender", type=Path, help="Also verify Blender-only GLB and .blend exports")
+    parser.add_argument("--voice", help="Also verify two speech rates using this installed macOS voice or locale")
     parser.add_argument("--benchmark", type=Path, help="Write matched replay counts to a new directory")
     args = parser.parse_args()
     parent = Path(tempfile.gettempdir()).resolve()
@@ -336,6 +353,14 @@ if __name__ == "__main__":
                 replay(Path(tmp), cli, [preview], options={}, deny="generate_image", resource=resource,
                        sculta=stub, blender=stub)
         print("PASS: V2 discovery, Codex PNG, permission denials, music + SFX → JSON, engine-free 3D source")
+        if args.voice:
+            speech = ('return Promise.all([130,220].map(wpm=>tools.assets.speech({'
+                      'path:`assets/cue-${wpm}.wav`,text:"Checkpoint reached. The next level is ready.",'
+                      'voice:' + encode(args.voice) + ',wpm})))')
+            for deny in (None, "assets_speech"):
+                with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                    replay(Path(tmp), cli, [SPEECH_LOOKUP, speech], options={}, local_only=True, deny=deny)
+            print("PASS: local speech discovery, rate control and permission denial")
         if sculta:
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [MODEL_LOOKUP, REEXPORT], options={}, sculta=sculta)

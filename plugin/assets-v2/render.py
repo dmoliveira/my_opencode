@@ -97,12 +97,55 @@ def image(request, work):
     return data, {"width": width, "height": height}
 
 
+def installed_voice(value, work):
+    import unicodedata
+
+    # say can exit successfully with a different voice for an unknown name.
+    # Resolve only explicit requests against the current system inventory.
+    if not isinstance(value, str) or not value.strip() or len(value) > 128:
+        raise AssetError("Use an installed macOS voice or locale, e.g. pt-BR.")
+    inventory = os.environ.pop("ASSET_SAY_VOICES", None)
+    if inventory is None:
+        code, raw = run(["/usr/bin/say", "-v", "?"], work, 10)
+        if code:
+            raise AssetError("Cannot list installed macOS voices.")
+        inventory = raw.decode("utf-8")
+    desired = unicodedata.normalize("NFC", value.strip()).casefold()
+    locale = desired.replace("-", "_")
+    matches = []
+    for row in inventory.splitlines():
+        columns = row.partition("#")[0].rsplit(None, 1)
+        if len(columns) != 2:
+            continue
+        name, tag = columns
+        name = name.strip()
+        if not name or name.startswith("-") or name == "?":
+            continue
+        if unicodedata.normalize("NFC", name).casefold() == desired:
+            return name
+        if tag.casefold().replace("-", "_") == locale:
+            matches.append(name)
+    if not matches:
+        raise AssetError("Voice unavailable. Use an installed name, a locale such as en-US, or omit voice.")
+    # Prefer the standard narrator over localized character voices. US
+    # English also includes novelty voices that sort before Samantha.
+    return min(matches, key=lambda name: (name != "Samantha", "(" in name))
+
+
 def speech(request, work):
     text = request["text"]
-    if not text.strip() or len(text) > 4000 or "[[" in text:
+    if not text.strip() or len(text) > 4000 or "[[" in text or "\0" in text:
         raise AssetError("Use 1–4000 characters of plain speech text.")
+    args = ["/usr/bin/say"]
+    if "wpm" in request:
+        rate = request["wpm"]
+        if type(rate) is not int or not 80 <= rate <= 350:
+            raise AssetError("Use 80–350 words per minute.")
+        args.extend(["-r", str(rate)])
+    if "voice" in request:
+        args.extend(["-v", installed_voice(request["voice"], work)])
     (work / "text").write_text(text, encoding="utf-8")
-    code, _ = run(["/usr/bin/say", "-o", "asset.wav", "--file-format=WAVE",
+    code, _ = run([*args, "-o", "asset.wav", "--file-format=WAVE",
                    f"--data-format=LEI16@{RATE}", "-f", "text"], work, 60)
     if code:
         raise AssetError("macOS speech unavailable.")
@@ -179,9 +222,18 @@ def render(kind, request):
         else:
             data = speech(request, work) if kind == "speech" else sound(kind, request)
             with wave.open(io.BytesIO(data), "rb") as wav:
-                if not wav.getnframes() or wav.getframerate() != RATE or wav.getsampwidth() != 2:
+                frames = wav.getnframes()
+                if not frames or wav.getframerate() != RATE or wav.getsampwidth() != 2 or wav.getnchannels() != 1:
                     raise AssetError("Invalid WAV.")
-                metadata = {"seconds": round(wav.getnframes() / RATE, 3)}
+                if kind == "speech":
+                    pcm = wav.readframes(frames)
+                    if len(pcm) != frames * 2:
+                        raise AssetError("Incomplete speech WAV.")
+                    # say can succeed with just low-level dither for a script
+                    # the selected voice cannot pronounce. Music may be rests.
+                    if not any(abs(sample) >= 64 for sample, in struct.iter_unpack("<h", pcm)):
+                        raise AssetError("No audible speech. Choose a voice matching the text's language.")
+                metadata = {"seconds": round(frames / RATE, 3)}
         output.write(data)
         return {"bytes": len(data), **metadata}
 

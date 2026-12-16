@@ -61,6 +61,26 @@ export default Plugin.define({
       PATH: env.PATH, TMPDIR: env.TMPDIR, LANG: env.LANG, ASSET_3D_TIMEOUT: String(timeout),
       ...(blender && { BLENDER_BIN: blender }), ...(sculta && { SCULTA_BIN: sculta }),
     }
+    const speechEnv = { PATH: "/usr/bin:/bin", HOME: env.HOME, TMPDIR: env.TMPDIR, LANG: env.LANG }
+    // Local voice discovery can cost more than speaking a short cue. Share
+    // one bounded probe across a batch, scoped to this plugin instance.
+    let voices: { until: number, list: Promise<string> } | undefined
+    function voiceList() {
+      if (!voices || Date.now() >= voices.until) {
+        const list = exec("/usr/bin/say", ["-v", "?"], {
+          cwd: "/", env: speechEnv, signal: lifetime.signal, timeout: 10_000, killSignal: "SIGKILL", maxBuffer: 65_536,
+        }).then(({ stdout }) => {
+          const names = stdout.split("\n").map(line => line.split("#", 1)[0].trim()).join("\n")
+          if (!names.trim()) throw new Error()
+          return names
+        }).catch(() => {
+          voices = undefined
+          throw new Error("Cannot list installed macOS voices.")
+        })
+        voices = { until: Date.now() + 60_000, list }
+      }
+      return voices.list
+    }
 
     await ctx.tool.transform(editor => {
       const kinds = [image && "Codex images", "local music/SFX", speech && "speech",
@@ -112,9 +132,14 @@ export default Plugin.define({
             // Don't echo the request in argv, errors or the tool receipt.
             const request = JSON.stringify(input)
             if (Buffer.byteLength(request) > 1024 * 1024) throw new Error("Asset input exceeds 1 MiB.")
+            let childEnv = name === "model" ? modelEnv : env
+            if (name === "speech") {
+              const { voice } = input as { voice?: string }
+              childEnv = voice ? { ...speechEnv, ASSET_SAY_VOICES: await voiceList() } : speechEnv
+              signal.throwIfAborted()
+            }
             const run = exec(interpreter, ["-I", "-B", renderer, name], {
-              cwd: directory, signal, maxBuffer: 16_384,
-              env: name === "model" ? modelEnv : env,
+              cwd: directory, signal, maxBuffer: 16_384, env: childEnv,
               timeout: name === "model" ? (2 * timeout + 12) * 1000 : 315_000,
             })
             run.child.stdin?.on("error", () => {}).end(request)
@@ -133,15 +158,17 @@ export default Plugin.define({
 
       if (image) add("image", "Codex PNG → new relative path. WxH.", "prompt",
         { prompt: text, size: text })
-      add("sound", "Local music → new relative .wav ≤30s. Notes (+ chord, - rest, :beats): C4+G4:2 - D#5:0.5 G5. Default 120 bpm. Effects: assets.sfx.", "notes", {
+      add("sound", "Music .wav ≤30s. C4+G4:2 - D#5:0.5 (+ chord, - rest, :beats). Default 120 bpm. FX: assets.sfx.", "notes", {
         notes: text, bpm: { type: "number" }, tone: { type: "string", enum: ["bell", "sine", "chip", "pluck"] },
       })
-      add("sfx", "Local sound effect → new relative .wav (0.02–30s). Change seed for variations.", "effect", {
+      add("sfx", "Sound effect .wav (0.02–30s).", "effect", {
         effect: { type: "string", enum: ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"] },
         seconds: { type: "number" }, seed: { type: "integer" },
       })
-      if (speech) add("speech", "Speak plain text to a new relative .wav using the local macOS voice.", "text", { text })
-      add("json", "Save JSON data in a new assets/ or data/ file (e.g. public/assets/levels.json).", "data", { data: {} })
+      if (speech) add("speech", "macOS .wav; voice name/locale (pt-BR), 80–350 wpm.", "text", {
+        text, voice: text, wpm: { type: "integer" },
+      })
+      add("json", "New .json under assets/ or data/.", "data", { data: {} })
       const formats = [
         sculta && "Sculta: GLB/OBJ/STL/STEP/3MF/PNG preview",
         blender && (sculta ? "Blender: .blend, mesh/PNG fallback" : "Blender: .blend/GLB/OBJ/STL/PNG preview"),
