@@ -66,6 +66,8 @@ def destination(path: str, kind: str):
 
 
 def image(request, work):
+    from asset_png import checked_png
+
     prompt = request["prompt"]
     size = request.get("size", "auto")
     if not prompt.strip() or len(prompt) > 32000 or not re.fullmatch(r"auto|\d{1,4}x\d{1,4}", size):
@@ -88,11 +90,11 @@ def image(request, work):
             or operation["attempted"] is not True or operation["image_count"] != 1
             or report["outputs"] not in (["./asset.png"], ["asset.png"], [str(work / "asset.png")])):
         raise AssetError("Unexpected codex-image report.")
-    # The CLI decodes the PNG. Verify the actual staged container and dimensions
-    # rather than treating the requested size hint as the result.
+    # A successful CLI report can still accompany an incomplete PNG. Keep
+    # the provider's actual dimensions and bytes, including provenance.
     data = artifact(work / "asset.png")
-    if not data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") or not data.endswith(b"IEND\xaeB`\x82"):
-        raise AssetError("Missing PNG output.")
+    if checked_png(data) is None:
+        raise AssetError("Invalid or oversized PNG output.")
     width, height = struct.unpack_from(">II", data, 16)
     return data, {"width": width, "height": height}
 

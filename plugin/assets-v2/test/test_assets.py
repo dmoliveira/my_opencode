@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 import wave
+import zlib
 
 RENDER = Path(__file__).resolve().parents[1] / "render.py"
 CLI = r"""
@@ -40,6 +41,8 @@ if mode == "collision":
     (home / "assets/hero.png").write_bytes(b"other writer")
 if mode == "link":
     Path("asset.png").symlink_to(home / "calls")
+if mode == "png":
+    Path("asset.png").write_bytes((home / "input.png").read_bytes())
 code = int(mode) if mode.isdigit() else 0
 print(json.dumps({"schema_version":4,"status":"success","exit_code":code,"ok":not code,
                   "error":{"code":"fixture_error","message":"private prompt"},
@@ -97,6 +100,44 @@ class AssetTest(unittest.TestCase):
                 self.assertFalse(list((self.root / "assets").glob("*.asset-part")))
                 self.assertEqual((self.root / "assets/hero.png").exists(), mode == "collision")
         self.assertEqual((self.root / "assets/hero.png").read_bytes(), b"other writer")
+
+    def test_successful_report_still_requires_a_complete_png(self):
+        def chunk(tag, data):
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+        def image(data):
+            (self.root / "input.png").write_bytes(data)
+            return self.run_asset("image", "hero.png", mode="png", prompt="private prompt", size="1024x1024")
+
+        signature = b"\x89PNG\r\n\x1a\n"
+        # 3x2 indexed Adam7: four nonempty pass rows, each one packed byte.
+        header = signature + chunk(b"IHDR", struct.pack(">IIBBBBB", 3, 2, 1, 3, 0, 0, 1))
+        palette = chunk(b"PLTE", b"\0\0\0\xff\xff\xff")
+        body = b"\0\x80\0\0\0\x80\0\xa0"
+        pixels = zlib.compress(body)
+        data = chunk(b"IDAT", pixels[:1]) + chunk(b"IDAT", pixels[1:])
+        end = chunk(b"IEND", b"")
+        prefix = header + palette
+        broken = [
+            prefix + end, header + data + end, prefix + data + end + end,
+            prefix + chunk(b"IDAT", pixels[:-1]) + end,
+            prefix + chunk(b"IDAT", pixels + pixels) + end,
+            prefix + chunk(b"IDAT", zlib.compress(body[:-2] + b"\x05\0")) + end,
+            prefix + chunk(b"IDAT", zlib.compress(bytes(65537))) + end,
+            prefix + data[:-1] + bytes([data[-1] ^ 1]) + end,
+            signature + chunk(b"IHDR", struct.pack(">IIBBBBB", 0, 0, 8, 2, 0, 0, 0)) + data + end,
+        ]
+        for count, content in enumerate(broken, 1):
+            with self.subTest(case=count):
+                error = image(content)["error"]
+                self.assertIn("PNG", error)
+                self.assertIn("Do not retry", error)
+                self.assertEqual(len((self.root / "calls").read_text().splitlines()), count)
+                self.assertFalse((self.root / "hero.png").exists())
+                self.assertFalse((self.root / ".hero.png.asset-part").exists())
+        original = prefix + chunk(b"tEXt", b"Title\0Preserve me") + data + end
+        self.assertEqual(image(original), {"width": 3, "height": 2, "bytes": len(original)})
+        self.assertEqual((self.root / "hero.png").read_bytes(), original)
 
     @unittest.skipIf(sys.version_info < (3, 11), "process_group requires Python 3.11")
     def test_cancellation_reaches_provider_group(self):

@@ -359,6 +359,11 @@ checksums and compressed scanlines against the expected 512×512 image.
   and makes no automatic retries. Image generation can take up to five minutes.
   On interruption, malformed output or CLI exits 5–7, usage may already have
   occurred. Inspect the destination before deciding on a new request.
+- A successful CLI report alone doesn't publish a PNG. The plugin checks
+  chunk checksums, dimensions and the complete compressed image stream,
+  including interlaced rows. It keeps the exact Codex bytes and metadata.
+  Limits: 32 MiB, 4,096 chunks, 16,384 pixels per side and 16,777,216
+  pixels total. These limits apply to the returned image, not the size hint.
 
 ## Measured cost
 
