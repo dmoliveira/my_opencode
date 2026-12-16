@@ -35,9 +35,12 @@ test("registers only for the verified V2 host and returns the slot disposer", ()
   context.app.version = "2.4.3"
   expect(plugin.setup(context as never)).toBe(dispose)
   expect(slots).toHaveLength(3)
+  context.app.version = "2.5.1"
+  expect(plugin.setup(context as never)).toBe(dispose)
+  expect(slots).toHaveLength(4)
   context.app.version = "2.2.7"
   expect(plugin.setup(context as never)).toBeUndefined()
-  expect(slots).toHaveLength(3)
+  expect(slots).toHaveLength(4)
   expect(warnings).toHaveLength(1)
 })
 
@@ -45,7 +48,9 @@ test("observes a late-created state directory and stops after disposal", async (
   const root = mkdtempSync(join(tmpdir(), "gateway-sidebar-v2-"))
   roots.push(root)
   const seen: Array<string | null> = []
-  const dispose = watchExecutionStatus(root, (snapshot) => seen.push(snapshot?.sessions["ses-test"]?.last ?? null))
+  const dispose = watchExecutionStatus(root, "ses-test", (snapshot) => {
+    seen.push(snapshot?.sessions["ses-test"]?.last ?? null)
+  })
   await until(() => seen.length > 0)
   const directory = join(root, ".opencode")
   mkdirSync(directory, { mode: 0o700 })

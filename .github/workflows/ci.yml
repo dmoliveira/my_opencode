@@ -114,7 +114,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        opencode: [2.2.6, 2.3.2, 2.4.3]
+        opencode: [2.5.1, 2.4.3, 2.3.2, 2.2.6]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -124,11 +124,6 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.3.14"
-
       - name: Install pinned V2 runtime and terminal tools
         run: |
           if ! command -v tmux >/dev/null; then
@@ -137,19 +132,29 @@ jobs:
           fi
           npm install --global "@opencode/cli@${{ matrix.opencode }}" --no-audit --no-fund
           opencode --version | grep -Fx "opencode v${{ matrix.opencode }}"
-          npm ci --prefix plugin/gateway-sidebar-v2 --ignore-scripts --no-audit --no-fund
-          npm ci --prefix plugin/gateway-core --ignore-scripts --no-audit --no-fund
-          npm --prefix plugin/gateway-core run build
 
-      - name: Validate V2 sidebar and live terminal behavior
+      - name: Validate live V2 sidebar on each host
+        run: python plugin/gateway-sidebar-v2/test/live_smoke.py --opencode-bin "$(command -v opencode)"
+
+      # The typecheck and fixtures use the same locked SDK on every host.
+      - name: Set up Bun
+        if: strategy.job-index == 0
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+
+      - name: Check the pinned sidebar SDK and unit tests
+        if: strategy.job-index == 0
         run: |
+          npm ci --prefix plugin/gateway-sidebar-v2 --ignore-scripts --no-audit --no-fund
           npm --prefix plugin/gateway-sidebar-v2 run typecheck
           npm --prefix plugin/gateway-sidebar-v2 test
-          npm --prefix plugin/gateway-sidebar-v2 run test:live -- --opencode-bin "$(command -v opencode)"
 
       - name: Validate known V2 status TUI behavior
         if: matrix.opencode == '2.2.6'
         run: |
+          npm ci --prefix plugin/gateway-core --ignore-scripts --no-audit --no-fund
+          npm --prefix plugin/gateway-core run build
           python plugin/gateway-core/test/v2/execution_status_live_smoke.py --opencode-bin "$(command -v opencode)" --with-tui
 
   persistent-v2:

@@ -91,12 +91,17 @@ function sameFile(left: { dev: number; ino: number }, right: { dev: number; ino:
   return left.dev === right.dev && left.ino === right.ino
 }
 
-export function parseExecutionStatus(value: unknown): ExecutionStatusSnapshot | null {
+export function parseExecutionStatus(value: unknown, selected?: string): ExecutionStatusSnapshot | null {
   if (!isRecord(value) || value.version !== 1 || !isRecord(value.sessions)) {
     return null
   }
   const sessions = Object.create(null) as Record<string, ExecutionStatusEntry>
-  for (const [sessionId, entry] of Object.entries(value.sessions)) {
+  // The sidebar only needs one entry, even when the file is shared by many sessions.
+  const ids = selected === undefined
+    ? Object.keys(value.sessions)
+    : Object.hasOwn(value.sessions, selected) ? [selected] : []
+  for (const sessionId of ids) {
+    const entry = value.sessions[sessionId]
     if (
       !isSafeSessionId(sessionId) ||
       !isRecord(entry) ||
@@ -122,7 +127,7 @@ export function executionStatusPath(directory: string): string {
 }
 
 // Reads only a private, bounded gateway state file and fails closed on unsafe input.
-export async function readExecutionStatus(directory: string): Promise<ExecutionStatusSnapshot | null> {
+export async function readExecutionStatus(directory: string, selected?: string): Promise<ExecutionStatusSnapshot | null> {
   const stateDirectory = join(directory, EXECUTION_STATUS_DIRECTORY)
   const path = join(stateDirectory, EXECUTION_STATUS_FILE)
   let handle: Awaited<ReturnType<typeof open>> | undefined
@@ -157,7 +162,7 @@ export async function readExecutionStatus(directory: string): Promise<ExecutionS
       return null
     }
     const parsed = JSON.parse(content.toString("utf8"))
-    return parseExecutionStatus(isRecord(parsed) ? parsed.executionStatus : null)
+    return parseExecutionStatus(isRecord(parsed) ? parsed.executionStatus : null, selected)
   } catch {
     return null
   } finally {

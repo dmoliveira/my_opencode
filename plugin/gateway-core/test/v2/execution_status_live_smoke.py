@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import URLError
@@ -255,7 +256,7 @@ def main() -> int:
                     stderr=subprocess.STDOUT,
                     start_new_session=True,
                 )
-                tmux_target: str | None = None
+                tmux = ["tmux", "-f", os.devnull, "-S", str(root / "t.sock")]
                 try:
                     for _ in range(100):
                         if server.poll() is not None:
@@ -292,7 +293,7 @@ def main() -> int:
                         name = "ai-oc-v2-status-" + secrets.token_hex(5)
                         result = subprocess.run(
                             [
-                                "tmux",
+                                *tmux,
                                 "new-session",
                                 "-d",
                                 "-P",
@@ -306,9 +307,6 @@ def main() -> int:
                                 "45",
                                 "-c",
                                 str(project),
-                                "env",
-                                "-i",
-                                *(f"{key}={value}" for key, value in env.items()),
                                 binary,
                                 "--server",
                                 base,
@@ -316,6 +314,7 @@ def main() -> int:
                                 session,
                                 str(project),
                             ],
+                            env=env,
                             capture_output=True,
                             text=True,
                             timeout=10,
@@ -371,7 +370,8 @@ def main() -> int:
                     if args.with_tui:
                         for _ in range(100):
                             screen = subprocess.run(
-                                ["tmux", "capture-pane", "-t", tmux_target, "-p"],
+                                [*tmux, "capture-pane", "-t", tmux_target, "-p"],
+                                env=env,
                                 capture_output=True,
                                 text=True,
                                 timeout=3,
@@ -444,18 +444,16 @@ def main() -> int:
                     )
                     return 0
                 finally:
-                    if (
-                        tmux_target
-                        and tmux_target.startswith("$")
-                        and tmux_target[1:].isdigit()
-                    ):
-                        subprocess.run(
-                            ["tmux", "kill-session", "-t", tmux_target],
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                            timeout=5,
-                            check=False,
-                        )
+                    if args.with_tui:
+                        with suppress(OSError, subprocess.TimeoutExpired):
+                            subprocess.run(
+                                [*tmux, "kill-server"],
+                                env=env,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                timeout=5,
+                                check=False,
+                            )
                     if server.poll() is None:
                         os.killpg(server.pid, signal.SIGTERM)
                         try:
