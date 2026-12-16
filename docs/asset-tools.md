@@ -334,7 +334,8 @@ on each run. The plugin sorts those faces before export, keeping the
 texture coordinates and winding together. This avoids needless GLB, OBJ
 and STL changes in version control. For reproducible builds, use the same
 engine and version. Editable `.blend` files can still contain changing
-metadata.
+metadata. The saved file browser uses Blender's `//` (the folder containing
+the `.blend`) so it follows the project when you move it.
 
 ### Preview a model from several angles
 
