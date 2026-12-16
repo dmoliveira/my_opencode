@@ -163,6 +163,8 @@ def frequency(note):
 
 def music(request):
     bpm, tone = request.get("bpm", 120), request.get("tone", "bell")
+    if tone not in ("bell", "sine", "chip", "pluck"):
+        raise AssetError("Use tone: bell, sine, chip, pluck.")
     notes = request["notes"].split()
     if not 30 <= bpm <= 300 or not 1 <= len(notes) <= 512:
         raise AssetError("Use 30–300 bpm and 1–512 notes.")

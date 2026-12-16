@@ -83,8 +83,19 @@ via `search("assets.sound")` or `search({namespace:"assets"})` in Code Mode.
 If `execute` is disabled, OpenCode exposes the tools directly and the catalog
 measurements below don't apply.
 
-For a task that needs several tools, get just their signatures and
-descriptions in a single discovery call:
+Code Mode can search by purpose as well as by tool name. For instance,
+`search("rain")` finds `assets.sfx`, `search("pluck")` finds `assets.sound`
+and `search("narration")` finds `assets.speech` on macOS. To find several
+tools at once, limit the search to the `assets` namespace and return the
+first match for each term:
+
+```js
+return ["chime", "rain", "manifest"].flatMap(query =>
+  search({namespace: "assets", query, limit: 1}).items)
+```
+
+Check the returned paths and descriptions before calling the tools. If
+you already know their names, look up the exact signatures instead:
 
 ```js
 return ["sound", "sfx", "json"].flatMap(name => search("assets." + name).items)
@@ -134,6 +145,9 @@ Override `seconds` from 0.02 to 30. Reuse the same integer `seed` (default
 0, range 0–4294967295) for a repeatable take or change it for a variation.
 These are synthesized effects, with no external samples or network requests.
 Each file starts and ends at zero and uses the same PCM format as music.
+Code Mode lists `effect` and `tone` choices in the searchable descriptions.
+Unknown names are rejected before rendering. Direct tools expose the same
+choices as enums.
 
 ## Spoken cues
 
@@ -379,23 +393,33 @@ but added 69 tokens to an unrelated request. Both pairs of WAVs were
 byte-identical. The default idle and image counts stayed the same after
 adding voice controls; a full namespace search went from 538 to 534 tokens.
 
-Adding `mix` increased the full namespace search from 534 to 610 tokens.
-For a chime, rain effect and JSON playlist, that meant 16,186 → 16,354
-tokens with history. Looking up only `sound`, `sfx` and `json` together
-took 15,608 tokens in both versions, with identical files and the same
-three turns. Idle, image and saved-model counts also matched.
+With both 3D engines, speech and Codex available, the searchable preset
+descriptions reduced the full namespace result from 609 to 591 tokens.
+In a private runtime, all eight effects and four tones ranked their tool
+first when queried by name. Previously, none of the twelve names matched.
+
+| Chime, rain effect and JSON playlist | Lookup result | Total tokens |
+| --- | ---: | ---: |
+| Entire `assets` namespace | 591 | 16,266 |
+| Search by purpose: `chime`, `rain`, `manifest` | 232 | 15,537 |
+| Search by name: `assets.sound`, `assets.sfx`, `assets.json` | 232 | 15,522 |
+
+All three took three turns and produced byte-identical files. In 15
+matched workflows comparing plugin 0.8.0 and 0.9.0, total estimated tokens
+fell from 195,116 to 193,939 with 38 turns each. Elapsed tool time rose
+from 7.047 s to 7.173 s. Default idle and image token counts matched.
 
 For a two-track mix (quarter-volume bed plus a cue starting at 0.5 s),
 all 22,050 output samples matched FFmpeg:
 
 | Matched task | Shell FFmpeg | Default (search for mix) | Pin `image` and `mix` |
 | --- | ---: | ---: | ---: |
-| Unrelated one-turn request | 4,787 | 4,858 | 4,927 |
-| Mix, command already known | 9,872 | 15,147 | 10,066 |
-| Mix, FFmpeg needs `-h filter=amix` | 15,348 | 15,147 | 10,066 (−34.4%) |
+| Unrelated one-turn request | 4,787 | 4,858 | 4,926 |
+| Mix, command already known | 9,872 | 15,145 | 10,064 |
+| Mix, FFmpeg needs `-h filter=amix` | 15,348 | 15,145 | 10,064 (−34.4%) |
 
 The default takes one extra discovery turn versus a known command. For
-frequent mixing, pinning `mix` saves that turn at a cost of 69 extra idle
+frequent mixing, pinning `mix` saves that turn at a cost of 68 extra idle
 tokens. The tool returns just the new WAV path (4 tokens here).
 
 Scripted calls do not measure model tool-selection accuracy, live image
@@ -418,8 +442,10 @@ uv run --no-project --python 3.12 --with tiktoken python -B plugin/assets-v2/tes
 ```
 
 Use a new benchmark directory. Omit optional engine flags when absent, or
-substitute local binary paths. `default.json` and `lazy.json` are matched
-inputs for the shared `evaluate_efficiency.py` checker. With `--sculta`,
+substitute local binary paths. `default.json` and `lazy.json` compare the
+image routes. `discovery.json` compares the full catalog with the three-term
+lookup above and checks that both workflows produce identical files. These
+are matched inputs for the shared `evaluate_efficiency.py` checker. With `--sculta`,
 the benchmark also writes `model-default.json`, `model-pinned.json`,
 `model-source.json` and `model-views.json`. The optional `--ffmpeg` baseline
 adds `mix-default.json` and `mix-pinned.json`. Only the shell baseline

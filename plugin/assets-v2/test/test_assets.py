@@ -141,6 +141,7 @@ class AssetTest(unittest.TestCase):
             self.assertTrue(any(wav.readframes(rate // 2)))
         for notes in ("A4:100", "A4+B4+C5+D5+E5+F5+G5", "invalid"):
             self.assertIn("error", self.run_asset("sound", "bad.wav", notes=notes))
+        self.assertIn("tone", self.run_asset("sound", "bad.wav", notes="G4", tone="kazoo")["error"])
         self.assertFalse((self.root / "bad.wav").exists())
 
     def effect(self, name, **options):

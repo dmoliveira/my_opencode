@@ -7,6 +7,9 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
+- **Improved:** Find [project asset tools](docs/asset-tools.md#what-the-model-can-use)
+  with searches like `rain`, `pluck`, `soundtrack` or `manifest`. Music tones
+  and sound effects are searchable by name in Code Mode.
 - **Added:** [Preview a 3D model](docs/asset-tools.md#preview-a-model-from-several-angles)
   from six angles or ask `assets.model` for a four-view PNG with `view: "quad"`.
   Both Sculta and Blender support the same views.
