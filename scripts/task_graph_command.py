@@ -23,7 +23,7 @@ from codememory_task_graph_projection import (  # type: ignore
     make_oc_runner,
     projection_local_health,
 )
-from config_reader import resolve_write_path  # type: ignore
+from config_reader import resolve_write_path as _write_path  # type: ignore
 from task_graph_runtime import (  # type: ignore
     TASK_STATUS,
     ManagedTaskMutationError,
@@ -37,22 +37,6 @@ from task_graph_runtime import (  # type: ignore
     runtime_path,
     with_locked_state,
 )
-
-
-def _write_path() -> Path:
-    def valid_path_text(text: str) -> bool:
-        return all(token not in text for token in ("{", "}", "[", "]"))
-
-    value = resolve_write_path()
-    if isinstance(value, Path):
-        candidate = str(value)
-        if valid_path_text(candidate):
-            return value
-    if isinstance(value, str) and value.strip():
-        candidate = value.strip()
-        if valid_path_text(candidate):
-            return Path(candidate).expanduser()
-    return Path("~/.config/opencode/opencode.json").expanduser()
 
 
 def _csv(value: str | None) -> list[str]:

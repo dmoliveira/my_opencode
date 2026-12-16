@@ -22,7 +22,6 @@ from typing import Any
 
 import session_sidecar_security as sidecar_security  # type: ignore
 from background_paths import background_root, worker_environment
-from config_reader import load_layered_config  # type: ignore
 from task_lease_command import (  # type: ignore
     DEFAULT_OC_BIN,
     DEFAULT_OC_CONFIG,
@@ -91,16 +90,8 @@ class GateAdmissionError(RuntimeError):
         self.grant_delivered = grant_delivered
 
 
-def env_bool(name: str, default: bool) -> bool:
-    value = os.environ.get(name)
-    if value is None:
-        return default
-    normalized = value.strip().lower()
-    if normalized in ("1", "true", "yes", "on"):
-        return True
-    if normalized in ("0", "false", "no", "off"):
-        return False
-    return default
+def notifications_enabled() -> bool:
+    return os.environ.get(BG_NOTIFY_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def now_utc() -> datetime:
@@ -192,120 +183,12 @@ def ensure_store(*, root_fd: int | None = None) -> None:
         ) from exc
 
 
-def default_notify_state() -> dict:
-    return {
-        "enabled": True,
-        "sound": {"enabled": True},
-        "visual": {"enabled": True},
-        "events": {
-            "complete": True,
-            "error": True,
-            "permission": True,
-            "question": True,
-        },
-        "channels": {
-            "complete": {"sound": True, "visual": True},
-            "error": {"sound": True, "visual": True},
-            "permission": {"sound": True, "visual": True},
-            "question": {"sound": True, "visual": True},
-        },
-    }
-
-
-def normalize_notify_state(raw: dict) -> dict:
-    state = default_notify_state()
-    if isinstance(raw.get("enabled"), bool):
-        state["enabled"] = raw["enabled"]
-    if isinstance(raw.get("sound"), dict) and isinstance(
-        raw["sound"].get("enabled"), bool
-    ):
-        state["sound"]["enabled"] = raw["sound"]["enabled"]
-    if isinstance(raw.get("visual"), dict) and isinstance(
-        raw["visual"].get("enabled"), bool
-    ):
-        state["visual"]["enabled"] = raw["visual"]["enabled"]
-
-    if isinstance(raw.get("events"), dict):
-        for event in ("complete", "error", "permission", "question"):
-            if isinstance(raw["events"].get(event), bool):
-                state["events"][event] = raw["events"][event]
-
-    if isinstance(raw.get("channels"), dict):
-        for event in ("complete", "error", "permission", "question"):
-            entry = raw["channels"].get(event)
-            if not isinstance(entry, dict):
-                continue
-            if isinstance(entry.get("sound"), bool):
-                state["channels"][event]["sound"] = entry["sound"]
-            if isinstance(entry.get("visual"), bool):
-                state["channels"][event]["visual"] = entry["visual"]
-    return state
-
-
-def load_notify_state() -> dict:
-    legacy_path = Path(
-        os.environ.get(
-            "OPENCODE_NOTIFICATIONS_PATH", "~/.config/opencode/opencode-notifications.json"
-        )
-    ).expanduser()
-    if "OPENCODE_NOTIFICATIONS_PATH" in os.environ and legacy_path.exists():
-        return normalize_notify_state(
-            json.loads(legacy_path.read_text(encoding="utf-8"))
-        )
-
-    try:
-        layered, _ = load_layered_config()
-        section = layered.get("notify")
-        if isinstance(section, dict):
-            return normalize_notify_state(section)
-    except Exception:  # noqa: BLE001,S110 - optional notification fallback
-        pass
-
-    if legacy_path.exists():
-        return normalize_notify_state(
-            json.loads(legacy_path.read_text(encoding="utf-8"))
-        )
-    return default_notify_state()
-
-
-def notify_event_for_status(status: str) -> str:
-    if status == "completed":
-        return "complete"
-    return "error"
-
-
 def emit_terminal_notification(job: dict) -> None:
-    if not env_bool(BG_NOTIFY_ENV, True):
+    status = job.get("status")
+    if not notifications_enabled() or status not in TERMINAL_STATUSES:
         return
-
-    status = str(job.get("status") or "")
-    if status not in TERMINAL_STATUSES:
-        return
-
-    state = load_notify_state()
-    if not state.get("enabled", True):
-        return
-
-    event = notify_event_for_status(status)
-    if not state.get("events", {}).get(event, True):
-        return
-
-    channels = state.get("channels", {}).get(event, {})
-    sound_on = bool(state.get("sound", {}).get("enabled", True)) and bool(
-        channels.get("sound", True)
-    )
-    visual_on = bool(state.get("visual", {}).get("enabled", True)) and bool(
-        channels.get("visual", True)
-    )
-
-    if sound_on:
-        sys.stderr.write("\a")
-    if visual_on:
-        sys.stderr.write(
-            f"[bg notify][{event}] {job.get('id')}: {status} - {job.get('summary') or ''}\n"
-        )
-    if sound_on or visual_on:
-        sys.stderr.flush()
+    event = "complete" if status == "completed" else "error"
+    print(f"[bg notify][{event}] {job.get('id')}: {status}", file=sys.stderr, flush=True)
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
@@ -3612,12 +3495,6 @@ def command_doctor(args: argparse.Namespace) -> int:
                     f"job {job.get('id')} exceeds stale threshold ({stale_after}s)"
                 )
 
-    notify_state = load_notify_state()
-    if not notify_state.get("enabled", True):
-        warnings.append(
-            "notify stack is globally disabled; bg completion notifications are muted"
-        )
-
     latest_terminal = [
         {
             "id": job.get("id"),
@@ -3677,15 +3554,7 @@ def command_doctor(args: argparse.Namespace) -> int:
         "execution_backend": "/bg",
         "observability_surface": "/agent-pool",
         "runtime_owner": RUNTIME_OWNER,
-        "notify": {
-            "enabled": notify_state.get("enabled", True),
-            "sound_enabled": notify_state.get("sound", {}).get("enabled", True),
-            "visual_enabled": notify_state.get("visual", {}).get("enabled", True),
-            "event_complete_enabled": notify_state.get("events", {}).get(
-                "complete", True
-            ),
-            "event_error_enabled": notify_state.get("events", {}).get("error", True),
-        },
+        "notify": {"enabled": notifications_enabled()},
         "latest_terminal_jobs": latest_terminal,
         "warnings": warnings,
         "problems": problems,

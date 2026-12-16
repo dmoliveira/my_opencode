@@ -16,7 +16,6 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 
-from hook_framework import HookRegistration, resolve_event_plan  # type: ignore
 from hook_actions import (  # type: ignore
     continuation_reminder,
     error_recovery_hint,
@@ -110,7 +109,6 @@ DIGEST_SCRIPT = REPO_ROOT / "scripts" / "session_digest.py"
 SESSION_SCRIPT = REPO_ROOT / "scripts" / "session_command.py"
 QUALITY_SCRIPT = REPO_ROOT / "scripts" / "quality_command.py"
 DOCTOR_SCRIPT = REPO_ROOT / "scripts" / "doctor_command.py"
-CONFIG_SCRIPT = REPO_ROOT / "scripts" / "config_command.py"
 NVIM_INTEGRATION_SCRIPT = REPO_ROOT / "scripts" / "nvim_integration_command.py"
 BG_MANAGER_SCRIPT = REPO_ROOT / "scripts" / "background_task_manager.py"
 REFACTOR_LITE_SCRIPT = REPO_ROOT / "scripts" / "refactor_lite_command.py"
@@ -148,7 +146,6 @@ PR_REVIEW_ANALYZER_SCRIPT = REPO_ROOT / "scripts" / "pr_review_analyzer.py"
 PR_REVIEW_COMMAND_SCRIPT = REPO_ROOT / "scripts" / "pr_review_command.py"
 REVIEW_COMMAND_SCRIPT = REPO_ROOT / "scripts" / "review_command.py"
 CHANGES_COMMAND_SCRIPT = REPO_ROOT / "scripts" / "changes_command.py"
-DO_COMMAND_SCRIPT = REPO_ROOT / "scripts" / "do_command.py"
 SHIP_COMMAND_SCRIPT = REPO_ROOT / "scripts" / "ship_command.py"
 RELEASE_TRAIN_ENGINE_SCRIPT = REPO_ROOT / "scripts" / "release_train_engine.py"
 RELEASE_TRAIN_COMMAND_SCRIPT = REPO_ROOT / "scripts" / "release_train_command.py"
@@ -472,7 +469,7 @@ def _check_background_fixtures(bg_env: dict[str, str]) -> None:
         expect(completed in result.stdout, "bg run output should include job id")
         expect(
             "[bg notify][complete]" in result.stderr,
-            "bg run should emit completion notification when notify stack allows it",
+            "bg run should emit the requested completion notice",
         )
         report = parse_json_output(run_bg("read", completed, "--json").stdout)
         expect(
@@ -629,10 +626,10 @@ def main() -> int:
         tempfile.tempdir = str(tmp)
         test_env = os.environ.copy()
         test_env["HOME"] = str(home)
-        cfg = tmp / "opencode.json"
-        shutil.copy2(BASE_CONFIG, cfg)
+        cfg = tmp / "my_opencode.json"
+        cfg.write_text("{}\n", encoding="utf-8")
 
-        base_config_payload = load_json_file(cfg)
+        base_config_payload = load_json_file(BASE_CONFIG)
         expect(set(base_config_payload["commands"]) == {"check", "review", "pickup", "handoff"},
                "expected the native V2 workflow")
         expect(not base_config_payload.get("plugins"), "plugins must remain opt-in")
@@ -826,7 +823,6 @@ def main() -> int:
         health_env["OPENCODE_CONFIG_PATH"] = str(cfg)
         health_env["HOME"] = str(home)
         health_env.pop("SUPERMEMORY_API_KEY", None)
-        health_env.pop("MORPH_API_KEY", None)
 
         health_status = subprocess.run(
             [
@@ -1146,7 +1142,6 @@ def main() -> int:
         learn_env["OPENCODE_CONFIG_PATH"] = str(cfg)
         learn_env["HOME"] = str(home)
         learn_env.pop("SUPERMEMORY_API_KEY", None)
-        learn_env.pop("MORPH_API_KEY", None)
 
         learn_capture = subprocess.run(
             [
@@ -1400,8 +1395,6 @@ def main() -> int:
         digest_env = os.environ.copy()
         digest_env["MY_OPENCODE_DIGEST_PATH"] = str(digest_path)
         digest_env["MY_OPENCODE_SESSION_INDEX_PATH"] = str(session_index_path)
-        digest_env["OPENCODE_SESSION_ID"] = "selftest-session"
-        digest_env["MY_OPENCODE_SESSION_ID"] = "selftest-session"
         missing_runtime_dir = tmp / "missing-runtime"
         missing_runtime_dir.mkdir(mode=0o700)
         digest_env["MY_OPENCODE_RUNTIME_DB_PATH"] = str(
@@ -10826,7 +10819,7 @@ def main() -> int:
         expect(report.get("result") == "PASS", "digest doctor should pass")
 
         layered_cfg_path = tmp / "layered-commands.json"
-        shutil.copy2(BASE_CONFIG, layered_cfg_path)
+        layered_cfg_path.write_text("{}\n", encoding="utf-8")
         quality_env = os.environ.copy()
         quality_env["OPENCODE_CONFIG_PATH"] = str(layered_cfg_path)
         quality_env["HOME"] = str(home)
@@ -10866,141 +10859,7 @@ def main() -> int:
             "quality doctor should pass for valid profile",
         )
 
-        config_dir = home / ".config" / "opencode"
-        config_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(BASE_CONFIG, config_dir / "opencode.json")
-        profile_path = config_dir / "opencode.json"
-        config_env = os.environ.copy()
-        config_env["OPENCODE_CONFIG_DIR"] = str(home / ".config" / "opencode")
-        config_env["HOME"] = str(home)
-
-        def run_config(*args: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run(
-                [sys.executable, str(CONFIG_SCRIPT), *args],
-                capture_output=True,
-                text=True,
-                env=config_env,
-                check=False,
-            )
-
-        result = run_config("backup", "--name", "selftest")
-        expect(result.returncode == 0, f"config backup failed: {result.stderr}")
-        backup_line = next(
-            (
-                line
-                for line in result.stdout.splitlines()
-                if line.startswith("backup: ")
-            ),
-            "",
-        )
-        expect(bool(backup_line), "config backup should output backup id")
-        backup_id = backup_line.replace("backup: ", "", 1).strip()
-
-        profile_path.write_text('{"commands": {}}\n', encoding="utf-8")
-
-        result = run_config("restore", backup_id)
-        expect(result.returncode == 0, f"config restore failed: {result.stderr}")
-
-        expect(
-            load_json_file(profile_path) == base_config_payload,
-            "config restore should recover the native profile",
-        )
-
-        result = run_config("list")
-        expect(result.returncode == 0, f"config list failed: {result.stderr}")
-        expect(backup_id in result.stdout, "config list should include created backup")
-
-        layered_project_dir = tmp / "layered-project"
-        (layered_project_dir / ".opencode").mkdir(parents=True, exist_ok=True)
-        (layered_project_dir / ".opencode" / "my_opencode.jsonc").write_text(
-            """
-            {
-              // project layered config for selftest
-              "quality": {"profile": "strict"},
-            }
-            """,
-            encoding="utf-8",
-        )
-
-        result = subprocess.run(
-            [sys.executable, str(CONFIG_SCRIPT), "layers"],
-            capture_output=True,
-            text=True,
-            env=config_env,
-            check=False,
-            cwd=layered_project_dir,
-        )
-        expect(result.returncode == 0, f"config layers failed: {result.stderr}")
-        expect("config layers" in result.stdout, "config layers should print heading")
-        expect(
-            "project_jsonc" in result.stdout,
-            "config layers should include project_jsonc layer",
-        )
-
-        result = subprocess.run(
-            [sys.executable, str(CONFIG_SCRIPT), "layers", "--json"],
-            capture_output=True,
-            text=True,
-            env=config_env,
-            check=False,
-            cwd=layered_project_dir,
-        )
-        expect(
-            result.returncode == 0,
-            f"config layers --json failed: {result.stderr}",
-        )
-        layers_report = parse_json_output(result.stdout)
-        expect(
-            isinstance(layers_report.get("layers"), list),
-            "config layers --json should emit layers list",
-        )
-        project_layer = next(
-            (
-                layer
-                for layer in layers_report.get("layers", [])
-                if layer.get("name") == "project_jsonc"
-            ),
-            {},
-        )
-        expect(
-            project_layer.get("exists") is True,
-            "config layers --json should mark project_jsonc as active when present",
-        )
-        expect(
-            str(layers_report.get("write_path", "")).endswith(
-                "/.opencode/my_opencode.jsonc"
-            ),
-            "config layers --json should choose project_jsonc write path",
-        )
-
-        bg_env = os.environ.copy()
-        bg_env["HOME"] = str(home)
-        bg_env["OPENCODE_NOTIFICATIONS_PATH"] = str(tmp / "bg-notify.json")
-
-        (tmp / "bg-notify.json").write_text(
-            json.dumps(
-                {
-                    "enabled": True,
-                    "sound": {"enabled": False},
-                    "visual": {"enabled": True},
-                    "events": {
-                        "complete": True,
-                        "error": True,
-                        "permission": True,
-                        "question": True,
-                    },
-                    "channels": {
-                        "complete": {"sound": False, "visual": True},
-                        "error": {"sound": False, "visual": True},
-                        "permission": {"sound": False, "visual": True},
-                        "question": {"sound": False, "visual": True},
-                    },
-                }
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-
+        bg_env = dict(os.environ, HOME=str(home), MY_OPENCODE_BG_NOTIFICATIONS_ENABLED="1")
         _check_background_fixtures(bg_env)
 
         refactor_env = os.environ.copy()
@@ -12578,16 +12437,6 @@ jobs:
             ),
             "wave handoff summary should recommend next-wave scaffold when no active wave remains",
         )
-
-        do_usage = subprocess.run(
-            [sys.executable, str(DO_COMMAND_SCRIPT)],
-            capture_output=True,
-            text=True,
-            env=refactor_env,
-            check=False,
-            cwd=REPO_ROOT,
-        )
-        expect(do_usage.returncode == 2, "do command should require a goal argument")
 
         ship_missing_version = subprocess.run(
             [sys.executable, str(SHIP_COMMAND_SCRIPT), "--json"],
@@ -14872,39 +14721,6 @@ jobs:
             and fallback_unknown_language.get("reason_code")
             == "safe_edit_unknown_language",
             "safe-edit adapter should fail deterministically for unsupported file languages",
-        )
-
-        hook_plan = resolve_event_plan(
-            "PostToolUse",
-            [
-                HookRegistration("continuation-reminder", "PostToolUse", priority=50),
-                HookRegistration("truncate-safety", "PostToolUse", priority=80),
-                HookRegistration("error-hints", "PostToolUse", priority=70),
-                HookRegistration("stop-audit", "Stop", priority=10),
-            ],
-            {
-                "enabled": True,
-                "disabled": ["truncate-safety"],
-                "order": ["error-hints", "continuation-reminder"],
-            },
-        )
-        expect(
-            [hook.hook_id for hook in hook_plan]
-            == ["error-hints", "continuation-reminder"],
-            "hook framework should apply deterministic order and disabled list",
-        )
-
-        hook_tie_break = resolve_event_plan(
-            "PostToolUse",
-            [
-                HookRegistration("bbb", "PostToolUse", priority=100),
-                HookRegistration("aaa", "PostToolUse", priority=100),
-            ],
-            {"enabled": True},
-        )
-        expect(
-            [hook.hook_id for hook in hook_tie_break] == ["aaa", "bbb"],
-            "hook framework should use stable id ordering as deterministic fallback",
         )
 
         reminder_report = continuation_reminder(

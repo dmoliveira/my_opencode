@@ -21,9 +21,8 @@ from benchmark_lean_v2 import (
     order_options,
     orders,
     record_pair,
-    render,
 )
-from lean_context import cache_breakdown
+from lean_context import cache_breakdown, load_profile
 
 NO_SESSION_KEY = {"compatibility": {"supportsPromptCacheKey": False}}
 FRESH = ("fresh", "fresh-code")
@@ -113,9 +112,10 @@ def home(root: Path, name: str, actions: list[str], *, lean: bool = False, comma
     rules = [{"action": "*", "resource": "*", "effect": "deny"}]
     rules.extend({"action": action, "resource": "*", "effect": "allow"} for action in actions)
     rules.extend({"action": "shell", "resource": cmd, "effect": "allow"} for cmd in commands)
+    native = load_profile()
     if lean:
-        rules.extend(r for r in render()["permissions"] if r["action"] == "skill")
-    profile = {"permissions": rules, "tool_output": render()["tool_output"]}
+        rules.extend(r for r in native["permissions"] if r["action"] == "skill")
+    profile = {"permissions": rules, "tool_output": native["tool_output"]}
     if omit_key_for:
         profile["providers"] = {"openai": {"models": {omit_key_for: NO_SESSION_KEY}}}
     config.write_text(json.dumps(profile))
@@ -1212,7 +1212,7 @@ def skill_fixtures(project: Path) -> list[str]:
 
 def reader_profile() -> dict:
     """Use the lean workflow settings without importing provider or MCP configuration."""
-    profile = render()
+    profile = load_profile()
     settings = {k: profile[k] for k in ("permissions", "commands", "instructions", "tool_output", "default_agent")}
     settings["agents"] = {name: profile["agents"][name] for name in ("reviewer", "handoff-reader")}
     return settings
@@ -1548,7 +1548,7 @@ def triage_commands(project: Path, case: str) -> tuple[dict, str, str]:
     }
     (project / "usage.json").write_text(json.dumps(usage))
     scripts = project / "scripts"
-    for name in ("lean_context.py", "check_integrations.py", "render_lean_v2.py"):
+    for name in ("lean_context.py", "check_integrations.py"):
         shutil.copyfile(ROOT / "scripts" / name, scripts / name)
     # Both arms exercise the real CLI. Replace the service boundary so a
     # benchmark can never inspect its own changing session or a user's data.

@@ -8,28 +8,12 @@ from config_reader import resolve_write_path  # type: ignore
 from task_graph_runtime import graph_snapshot, load_state, now_iso, with_locked_state  # type: ignore
 
 
-def _task_graph_write_path(write_path: Path | None = None) -> Path:
-    def valid_path_text(text: str) -> bool:
-        return all(token not in text for token in ("{", "}", "[", "]"))
-
-    value = resolve_write_path() if write_path is None else write_path
-    if isinstance(value, Path):
-        candidate = str(value)
-        if valid_path_text(candidate):
-            return value
-    if isinstance(value, str) and value.strip():
-        candidate = value.strip()
-        if valid_path_text(candidate):
-            return Path(candidate).expanduser()
-    return Path("~/.config/opencode/opencode.json").expanduser()
-
-
 def task_graph_runtime_path() -> Path:
-    return load_state(_task_graph_write_path()).runtime_path
+    return load_state(resolve_write_path()).runtime_path
 
 
 def task_graph_status_snapshot(write_path: Path | None = None) -> dict[str, Any]:
-    locked = load_state(_task_graph_write_path(write_path))
+    locked = load_state(write_path or resolve_write_path())
     tasks = [item for item in locked.state.get("tasks", []) if isinstance(item, dict)]
     snapshot = graph_snapshot(tasks)
     return {
@@ -157,5 +141,5 @@ def sync_workflow_run_to_task_graph(
         state["tasks"] = next_tasks
         return state
 
-    locked = with_locked_state(_task_graph_write_path(), mutate)
+    locked = with_locked_state(resolve_write_path(), mutate)
     return locked.runtime_path

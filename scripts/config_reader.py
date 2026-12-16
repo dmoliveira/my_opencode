@@ -189,20 +189,15 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 
 def _candidate_paths() -> list[Path]:
+    """Standalone tools own my_opencode.json(c). OpenCode owns opencode.json(c)."""
     cwd = Path.cwd()
-    home = Path("~").expanduser()
+    user = Path.home() / ".config" / "opencode"
     return [
         cwd / ".opencode" / "my_opencode.jsonc",
         cwd / ".opencode" / "my_opencode.json",
-        home / ".config" / "opencode" / "my_opencode.jsonc",
-        home / ".config" / "opencode" / "my_opencode.json",
-        home / ".config" / "opencode" / "opencode.jsonc",
-        home / ".config" / "opencode" / "opencode.json",
+        user / "my_opencode.jsonc",
+        user / "my_opencode.json",
     ]
-
-
-def _base_config_path() -> Path:
-    return Path(__file__).resolve().parents[1] / "opencode.json"
 
 
 def resolve_write_path(env_var: str = "OPENCODE_CONFIG_PATH") -> Path:
@@ -210,11 +205,8 @@ def resolve_write_path(env_var: str = "OPENCODE_CONFIG_PATH") -> Path:
     if env_path:
         return Path(env_path).expanduser()
 
-    for path in _candidate_paths():
-        if path.exists():
-            return path
-
-    return Path("~/.config/opencode/opencode.json").expanduser()
+    paths = _candidate_paths()
+    return next((path for path in paths if path.exists()), paths[-1])
 
 
 def load_layered_config(
@@ -227,11 +219,7 @@ def load_layered_config(
             raise FileNotFoundError(f"Config file not found: {path}")
         return _load_json_or_jsonc(path), path
 
-    base = _base_config_path()
-    if not base.exists():
-        raise FileNotFoundError(f"Base config not found: {base}")
-
-    merged = _load_json_or_jsonc(base)
+    merged: dict[str, Any] = {}
     paths = _candidate_paths()
     write_path = paths[-1]  # Default user config when no override exists.
     for path in reversed(paths):

@@ -14,10 +14,11 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from config_layering import MAX_CONFIG_BYTES, _parse_config_text, _serialize_config
+from config_layering import _serialize_config
+from config_reader import MAX_CONFIG_BYTES, _parse_config_text
 from lean_review import git
-from render_lean_v2 import ROOT
 
+ROOT = Path(__file__).resolve().parents[1]
 CONFIG = Path(".config/opencode")
 PROFILE = CONFIG / "lean-v2.json"
 SHELL = CONFIG / "lean-shell.md"

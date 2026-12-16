@@ -354,35 +354,15 @@ def draft_release_notes(
 
 
 def collect_milestone_context(repo_root: Path) -> dict[str, Any]:
-    parity_plan = (
-        repo_root / "docs" / "plan" / "oh-my-opencode-parity-high-value-plan.md"
-    )
     lsp_changelog = repo_root / "docs" / "plan" / "lsp-milestones-changelog.md"
-
-    parity_items: list[str] = []
-    if parity_plan.exists():
-        parity_text = parity_plan.read_text(encoding="utf-8")
-        for line in parity_text.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("|") and "| 2026-" in stripped:
-                parity_items.append(stripped)
-        parity_items = parity_items[-6:]
 
     lsp_items: list[str] = []
     if lsp_changelog.exists():
-        lsp_text = lsp_changelog.read_text(encoding="utf-8")
-        for line in lsp_text.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("- "):
-                lsp_items.append(stripped)
-        lsp_items = lsp_items[-6:]
+        lines = lsp_changelog.read_text(encoding="utf-8").splitlines()
+        lsp_items = [line.strip() for line in lines if line.lstrip().startswith("- ")][-6:]
 
     return {
-        "sources": {
-            "parity_plan": str(parity_plan),
-            "lsp_changelog": str(lsp_changelog),
-        },
-        "parity_recent": parity_items,
+        "sources": {"lsp_changelog": str(lsp_changelog)},
         "lsp_recent": lsp_items,
     }
 

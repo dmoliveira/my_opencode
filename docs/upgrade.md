@@ -29,6 +29,17 @@ Already using V2 from `v1.0.0`? The installed layout still works. Use
 `make lean-refresh BASE=cb0307d7` to preview the workflow in your local
 checkout; the refresh understands the earlier split profile.
 
+### If you use the Python tools
+
+Move any tool-specific settings such as `quality` or `rules` out of your
+OpenCode profile and into [standalone settings](command-handbook.md#standalone-settings).
+If `OPENCODE_CONFIG_PATH` points to the native profile, unset it. Check the
+destination with `make quality-status` before your next edit.
+
+Remove `--hook` and `--run-post` from digest jobs. If you need a follow-up
+step, run it in your script after the digest succeeds. To print background
+job completion notices on stderr, set `MY_OPENCODE_BG_NOTIFICATIONS_ENABLED=1`.
+
 ## Check your setup
 
 Run these in a shell in your `my_opencode` checkout. They don’t change files.
