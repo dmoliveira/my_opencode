@@ -51,8 +51,10 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
     }))
     const waiting = saved.entries.filter((_, index) => !items[index].processing)
     const processing = items.length - waiting.length
-    const summary = `${processing} processing · ${waiting.length} pending retry` +
-      (waiting.length ? `: ${waiting.map(e => e.key.slice(-10)).join(", ")}` : "")
+    const summary = [
+      processing && `${processing} processing`,
+      waiting.length && `${waiting.length} pending retry: ${waiting.map(e => e.key.slice(-10)).join(", ")}`,
+    ].filter(Boolean).join(" · ") || "Intake clear"
     return { items, processing, waiting, summary }
   }
 
