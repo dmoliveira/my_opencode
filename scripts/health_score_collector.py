@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from checkpoint_snapshot_manager import MAX_AGE_DAYS, list_snapshots  # type: ignore
+from checkpoint_snapshot_manager import MAX_AGE_DAYS, iter_snapshots  # type: ignore
 from release_train_engine import (  # type: ignore
     branch_behind_remote,
     check_validation_targets,
@@ -112,12 +112,10 @@ def collect_subsystem_signals(
     hooks_cfg = as_dict(config.get("hooks"))
     budget_cfg = as_dict(config.get("budget_runtime"))
 
-    snapshots = list_snapshots(write_path)
     stale_cutoff = observed_now.timestamp() - (MAX_AGE_DAYS * 24 * 60 * 60)
     stale_snapshots = 0
-    for snapshot in snapshots:
-        snapshot_map = as_dict(snapshot)
-        created = _parse_iso(str(snapshot_map.get("created_at") or ""))
+    for snapshot in iter_snapshots(write_path):
+        created = _parse_iso(str(snapshot.get("created_at") or ""))
         if created and created.timestamp() < stale_cutoff:
             stale_snapshots += 1
 

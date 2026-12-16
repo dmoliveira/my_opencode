@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -176,31 +177,63 @@ def write_snapshot(
     }
 
 
-def list_snapshots(
+def iter_snapshots(
     config_write_path: Path, run_id: str | None = None
-) -> list[dict[str, Any]]:
+) -> Iterator[dict[str, Any]]:
+    """Yield readable history objects in discovery order, without retaining runtimes."""
     root = config_write_path.parent / "checkpoints"
     if run_id:
         run_dirs = [root / run_id]
     elif root.exists():
         run_dirs = [path for path in root.iterdir() if path.is_dir()]
     else:
-        return []
+        return
 
-    snapshots: list[dict[str, Any]] = []
     for run_dir in run_dirs:
         history_dir = run_dir / "history"
         if not history_dir.exists():
             continue
         for entry in history_dir.glob("*.json"):
             try:
-                payload = json.loads(entry.read_text(encoding="utf-8"))
+                payload = json.loads(entry.read_bytes().decode("utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
             if isinstance(payload, dict):
-                snapshots.append(payload)
-    snapshots.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
-    return snapshots
+                yield payload
+
+
+def _created_at(snapshot: dict[str, Any]) -> str:
+    return str(snapshot.get("created_at") or "")
+
+
+def list_snapshots(
+    config_write_path: Path, run_id: str | None = None
+) -> list[dict[str, Any]]:
+    return sorted(
+        iter_snapshots(config_write_path, run_id), key=_created_at, reverse=True
+    )
+
+
+def recent_snapshots(
+    config_write_path: Path, *, limit: int, run_id: str | None = None
+) -> tuple[int, list[dict[str, Any]]]:
+    """Count all readable snapshots and keep only the first `limit` in list order."""
+    from bisect import insort_left
+
+    if limit < 1:
+        raise ValueError("snapshot limit must be positive")
+    count = 0
+    recent: list[dict[str, Any]] = []
+    for snapshot in iter_snapshots(config_write_path, run_id):
+        count += 1
+        if len(recent) == limit:
+            if _created_at(snapshot) <= _created_at(recent[0]):
+                continue
+            recent.pop(0)
+        # Insert before equal timestamps so reversing restores discovery order.
+        insort_left(recent, snapshot, key=_created_at)
+    recent.reverse()
+    return count, recent
 
 
 def show_snapshot(

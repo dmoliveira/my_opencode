@@ -13,6 +13,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from checkpoint_snapshot_manager import (  # type: ignore
     list_snapshots,
     prune_snapshots,
+    recent_snapshots,
     restore_runtime_from_snapshot,
     runtime_run_id,
     show_snapshot,
@@ -123,7 +124,7 @@ def command_restore(args: list[str]) -> int:
     current_runtime, _ = load_plan_execution_state(config, write_path)
 
     if not run_id:
-        snapshots = list_snapshots(write_path)
+        _, snapshots = recent_snapshots(write_path, limit=1)
         if not snapshots:
             report = {
                 "result": "FAIL",
@@ -257,18 +258,19 @@ def command_list(args: list[str]) -> int:
         return usage()
 
     write_path = resolve_write_path()
-    snapshots = list_snapshots(write_path, run_id=run_id)
-    report = {
-        "result": "PASS",
-        "count": len(snapshots),
-        "snapshots": snapshots,
-        "config": str(write_path),
-    }
     if json_output:
+        snapshots = list_snapshots(write_path, run_id=run_id)
+        report = {
+            "result": "PASS",
+            "count": len(snapshots),
+            "snapshots": snapshots,
+            "config": str(write_path),
+        }
         print(json.dumps(report, indent=2))
     else:
-        print(f"count: {report['count']}")
-        for item in snapshots[:20]:
+        count, recent = recent_snapshots(write_path, limit=20, run_id=run_id)
+        print(f"count: {count}")
+        for item in recent:
             sid = str(item.get("snapshot_id") or "")
             rid = str(item.get("run_id") or "")
             status = str(item.get("status") or "")
@@ -304,7 +306,7 @@ def command_show(args: list[str]) -> int:
 
     write_path = resolve_write_path()
     if not run_id:
-        snapshots = list_snapshots(write_path)
+        _, snapshots = recent_snapshots(write_path, limit=1)
         if not snapshots:
             report = {
                 "result": "FAIL",
@@ -386,7 +388,7 @@ def command_doctor(args: list[str]) -> int:
         return usage()
     json_output = "--json" in args
     write_path = resolve_write_path()
-    snapshots = list_snapshots(write_path)
+    count, snapshots = recent_snapshots(write_path, limit=1)
     warnings: list[str] = []
     problems: list[str] = []
     if not snapshots:
@@ -402,7 +404,7 @@ def command_doctor(args: list[str]) -> int:
 
     report = {
         "result": "PASS" if not problems else "FAIL",
-        "snapshot_count": len(snapshots),
+        "snapshot_count": count,
         "warnings": warnings,
         "problems": problems,
         "quick_fixes": [

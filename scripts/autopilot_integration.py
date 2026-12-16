@@ -5,7 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from checkpoint_snapshot_manager import list_snapshots
+from checkpoint_snapshot_manager import iter_snapshots
 from recovery_engine import evaluate_resume_eligibility
 from todo_enforcement import (
     remediation_prompts,
@@ -97,7 +97,7 @@ def integrate_controls(
     todo = _todo_controls(updated)
     resume = _resume_controls(updated, interruption_class)
     orchestration = _orchestration_bridge(updated, interruption_class)
-    checkpoint_count = len(list_snapshots(write_path))
+    checkpoint_count = sum(1 for _ in iter_snapshots(write_path))
 
     handoff_mode = "auto"
     handoff_reason = ""
