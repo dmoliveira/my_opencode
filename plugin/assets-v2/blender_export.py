@@ -13,6 +13,23 @@ def linear(c):
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
 
+def order_sphere_faces(mesh):
+    """Blender's UV sphere operator emits faces in process-dependent order."""
+    import bmesh
+
+    bm = bmesh.new(use_operators=False)
+    try:
+        bm.from_mesh(mesh)
+        bm.verts.index_update()
+        # Each directed edge belongs to exactly one face on this closed sphere.
+        # Move whole faces with their UV corners, without changing their winding.
+        count = len(bm.verts)
+        bm.faces.sort(key=lambda face: face.verts[0].index * count + face.verts[1].index)
+        bm.to_mesh(mesh)
+    finally:
+        bm.free()
+
+
 def make_part(name, shape, dims, at, rot, color, segs):
     mesh = bpy.ops.mesh
     transform = {"location": at, "rotation": tuple(map(math.radians, rot))}
@@ -36,6 +53,8 @@ def make_part(name, shape, dims, at, rot, color, segs):
     # Rotate local vertices, not the object's placement or Euler rotation.
     if shape in ("cyl", "cone", "sphere"):
         obj.data.transform(Matrix.Rotation(-math.pi / 2, 4, "Z"))
+    if shape == "sphere":
+        order_sphere_faces(obj.data)
     if shape != "box":
         for face in obj.data.polygons:
             face.use_smooth = True

@@ -17,6 +17,9 @@ Repository tags and OpenCode CLI versions are independent.
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
+- **Fixed:** Repeating a [Blender export](docs/asset-tools.md#3d-scenes)
+  of the same sphere no longer shuffles its faces, keeping GLB, OBJ and
+  STL file hashes stable across runs.
 - **Added:** [Blender exports](docs/asset-tools.md#3d-scenes) now honor
   `units("mm")` and five other units on portable scenes, even when Sculta
   is missing, busy or times out.

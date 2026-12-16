@@ -325,6 +325,13 @@ needs Sculta. A rejected scene or invalid file is an error. Missing engines
 never change the filename or substitute source for a requested model.
 Request a new `.sculta` path explicitly to keep the design for later.
 
+Blender can generate the same sphere with its faces in a different order
+on each run. The plugin sorts those faces before export, keeping the
+texture coordinates and winding together. This avoids needless GLB, OBJ
+and STL changes in version control. For reproducible builds, use the same
+engine and version. Editable `.blend` files can still contain changing
+metadata.
+
 ### Preview a model from several angles
 
 Ask “Make a four-view preview of `designs/lamp.sculta` in one PNG.”
@@ -506,6 +513,12 @@ In five pairs of repeated local renders, identical file hashes increased
 from two pairs to five. Each single-view Blender image lost 357 bytes of
 render annotations. The Blender sheet and Sculta preview already matched.
 All ten images retained their original decoded pixels and color data.
+
+In 30 pairs of Blender exports, stable sphere ordering in 0.13.1 increased
+byte-identical pairs from 6 to 30. All nine scenes matched the original
+geometry in GLB, OBJ and STL, and three previews kept identical pixels.
+Eight matched OpenCode replays used the same 85,712 tokens, 17 turns and
+nine calls. Total tool time rose from 4.235 to 4.284 seconds.
 
 For two Brazilian Portuguese cues at 130 and 220 wpm, the default
 `search("assets.speech")` then `Promise.all` used 15,139 tokens in three
