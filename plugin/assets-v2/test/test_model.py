@@ -30,6 +30,7 @@ if engine == "sculta":
     assert Path(sys.argv[-1]).read_text()
     if "--render" in sys.argv:
         assert sys.argv[sys.argv.index("--size")+1] == "512"
+        view = sys.argv[sys.argv.index("--view")+1]
         out = Path(sys.argv[sys.argv.index("--render")+1])
     else:
         out = Path(sys.argv[sys.argv.index("--out")+1])
@@ -42,6 +43,11 @@ else:
     else:
         assert Path("source.glb").read_bytes().startswith(b"glTF")
     out = Path(sys.argv[-1])
+    if out.suffix == ".png":
+        view = sys.argv[-2]
+if out.suffix == ".png":
+    with (root / "views").open("a") as log:
+        print(engine, view, file=log)
 if mode == "reject":
     print("ERR: line 7: private input", file=sys.stderr)
     sys.exit(1)
@@ -83,7 +89,7 @@ class ModelTest(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.calls = self.root / "calls"
 
-    def render(self, path, scene=SCENE, *, sculta="ok", blender="ok", engine="auto"):
+    def render(self, path, scene=SCENE, *, sculta="ok", blender="ok", engine="auto", **options):
         env = dict(TMPDIR=str(self.root), OPENAI_API_KEY="fixture", CODEX_HOME="fixture",
                    ASSET_3D_TIMEOUT="3" if sculta == "hang" else "5")
         for name, mode in (("sculta", sculta), ("blender", blender)):
@@ -95,7 +101,8 @@ class ModelTest(unittest.TestCase):
             env[name.upper() + "_BIN"] = str(binary)
         proc = subprocess.run(
             [sys.executable, "-I", "-B", RENDER, "model"], cwd=self.root, env=env, timeout=13,
-            input=json.dumps(dict(path=path, scene=scene, engine=engine)), capture_output=True, text=True, check=True,
+            input=json.dumps(dict(path=path, scene=scene, engine=engine, **options)),
+            capture_output=True, text=True, check=True,
         )
         self.assertNotIn("private", proc.stdout + proc.stderr)
         result = json.loads(proc.stdout)
@@ -173,6 +180,28 @@ class ModelTest(unittest.TestCase):
         self.assertIn("missing", self.render("pinned.png", sculta=None, engine="sculta")["error"])
         self.assertIn("no valid", self.render("tiny.png", sculta=None, blender="tiny")["error"])
         self.assertEqual(self.calls.read_text().splitlines(), ["sculta", "blender", "blender", "blender"])
+
+    def test_preview_angles_and_sheet_survive_fallback(self):
+        self.assertEqual(self.render("default.png")["engine"], "sculta")
+        for view in ("front", "right", "top", "back", "left", "iso", "quad"):
+            self.assertEqual(self.render(view + ".png", view=view)["engine"], "sculta")
+        self.assertEqual(self.render("overhead.png", engine="blender", view="top")["engine"], "blender")
+        lock = self.root / f"opencode-assets-{os.getuid()}-sculta.lock"
+        with lock.open() as lease:
+            fcntl.flock(lease, fcntl.LOCK_EX)
+            result = self.render("sheet.png", view="quad")
+        self.assertEqual(result["fallback"], ["sculta busy"])
+        self.assertEqual((self.root / "views").read_text().splitlines(), [
+            "sculta iso", "sculta front", "sculta right", "sculta top", "sculta back", "sculta left",
+            "sculta iso", "sculta quad", "blender top", "blender quad",
+        ])
+
+    def test_reject_invalid_view_before_reading_scene_or_starting_engines(self):
+        for path, view in (("x.glb", "iso"), ("x.sculta", "left"), ("x.blend", "front"),
+                           ("x.png", "bottom"), ("x.png", "--out"), ("x.png", None)):
+            with self.subTest(path=path, view=view):
+                self.assertIn("view", self.render(path, "@missing.sculta", view=view)["error"])
+        self.assertFalse(self.calls.exists())
 
     def test_timeout_cleans_up_before_fallback(self):
         result = self.render("recovered.obj", sculta="hang")
