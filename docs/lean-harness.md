@@ -2357,6 +2357,23 @@ sequence. All 22 version checks still ran. The same comparison with a V1
 stub on Python 3.14 also preserved the results. Timing depends on the
 host; these are local measurements, not CI estimates.
 
+### Background self-test timing
+
+`make selftest` runs the real one-second `/bg` timeout in a separate
+temporary job store while it checks successful runs, cancellation and
+deferred cleanup. Each store runs commands in order. For `bg start`, the
+test waits up to 30 seconds for the job and its matching metadata to show
+completion, then runs `bg read --json` once to check the ID, status,
+metadata and log. It joins the timeout check and propagates failures.
+
+Against `783dead3` on macOS, all 30 paired runs of this fixture were
+faster (ten per Python 3.11, 3.12 and 3.14, alternating order with fresh
+stores). Median wall time fell from 2.28 to 1.31 seconds; the median
+paired reduction was 42.3%. The 17 distinct checks retained their exits
+and JSON fields. Reads of the asynchronous job fell from 60 to 30.
+Harness and waited-child CPU varied by interpreter (−4.6%, +4.2%, −3.8%);
+these timings cover the fixture alone, not the full suite.
+
 ### Background command startup
 
 `scripts/background_task_manager.py` stays the entry point for workers and
