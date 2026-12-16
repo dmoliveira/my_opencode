@@ -133,8 +133,10 @@ jobs:
 
       - name: Install pinned V2 runtime and terminal tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux
+          if ! command -v tmux >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y tmux
+          fi
           npm install --global "@opencode/cli@${{ matrix.opencode }}" --no-audit --no-fund
           opencode --version | grep -Fx "opencode v${{ matrix.opencode }}"
           npm ci --prefix plugin/gateway-sidebar-v2 --ignore-scripts --no-audit --no-fund
@@ -170,8 +172,10 @@ jobs:
           npm ci --prefix plugin/persistent-v2 --ignore-scripts --no-audit --no-fund
           npm --prefix plugin/persistent-v2 run typecheck
           npm --prefix plugin/persistent-v2 test
-          sudo apt-get update
-          sudo apt-get install -y tmux
+          if ! command -v tmux >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y tmux
+          fi
           npm install --global @opencode/cli@2.5.1 --no-audit --no-fund
           npm --prefix plugin/persistent-v2 run test:live -- --tui
           npm --prefix plugin/persistent-v2 run test:live -- --parallel --tui
@@ -180,11 +184,23 @@ jobs:
           npm --prefix plugin/persistent-v2 run test:live -- --ultra
           npm --prefix plugin/persistent-v2 run test:live -- --recovery
           npm --prefix plugin/persistent-v2 run test:live -- --accelerated
+
+  assets-v2:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
       - name: Check project assets with a fixture Codex
         run: |
           npm ci --prefix plugin/assets-v2 --ignore-scripts --no-audit --no-fund
           npm --prefix plugin/assets-v2 run typecheck
           npm --prefix plugin/assets-v2 test
+          npm install --global @opencode/cli@2.5.1 --no-audit --no-fund
           npm --prefix plugin/assets-v2 run test:live
 
   gateway-v2-permission:
