@@ -1,5 +1,9 @@
 # Codememory TUI dashboard
 
+Looking for the foldable **Tasks / Ideas** counts? Use the
+[Codememory sidebar in the `/idea` plugin](ideas.md#codememory-sidebar).
+This page covers the separate epics and next-task panel.
+
 The optional Codememory dashboard is a standalone OpenCode V2 TUI plugin. It
 does not require or activate `gateway-core` or the execution sidebar. The first
 qualified host is OpenCode **2.4.3**.

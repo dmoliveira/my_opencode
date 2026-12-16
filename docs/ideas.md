@@ -1,4 +1,8 @@
-# Async ideas for OpenCode V2
+# OpenCode V2 ideas, tasks and Codememory sidebar
+
+Use the optional [idea plugin](../plugin/persistent-v2/idea/README.md) to
+capture follow-up work and track it in Codememory. [Enable the plugin](#enable),
+[check pending ideas](#check-progress) or [browse tasks](#browse-tasks).
 
 Send a self-contained request from the session you're working in:
 
@@ -38,6 +42,8 @@ checkpoint hint, but Codememory still says `not-started`. Use the ID to offer
 it again if needed. **Enter** shows details, **Ctrl+R** refreshes and **Ctrl+F**
 cycles open, closed and all. Viewing the list never calls a model.
 
+## Codememory sidebar
+
 The right sidebar shows repo-wide totals. Click **▼ Codememory** to fold it
 like MCP, or choose **Toggle Codememory details** from **Ctrl+P**. The fold
 stays local to this terminal. Click **/tasks** or **/idea pending** below the
@@ -52,8 +58,9 @@ counts to open the corresponding list.
   /tasks  ·  /idea pending
 ```
 
-Folded, the same counts read `▶ Codememory    11 open · 4 ideas`. A pending
-retry or active intake takes the place of the idea count when folded.
+Folded, the same counts read `▶ Codememory    11 open · 4 ideas`. Open
+includes Doing, Idle and Blocked. A pending retry or active intake takes the
+place of the idea count when folded.
 
 **Tasks** includes all tasks in the configured scope. **Ideas** counts the
 subset labeled `idea`, once per task, even if a single submission produced
@@ -116,6 +123,7 @@ submits a prompt or sends task text to a model.
 | --- | --- |
 | `/tasks` or `/tasks repo` | Open in the configured repo, running and blocked first |
 | `/tasks closed` | Done, failed and canceled, newest closures first |
+| `/tasks ideas idle` | Ideas still marked `not-started`, including manual backlog |
 | `/tasks ideas done` | Completed tasks with the `idea` label |
 | `/tasks session all` | Open and closed work recorded for this OpenCode session |
 | `/tasks ses_… p1` | Open P1 work for a specific OpenCode session (use its full ID) |

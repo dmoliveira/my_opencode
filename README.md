@@ -35,8 +35,9 @@ checkout on `main` for inspection and sync. See the [worktree guide](docs/parall
   New ideas default to P2. Check `/idea pending` for blockers and retries,
   or `/idea pickup` to send one ready idea to an idle session.
 - [Task browser](docs/ideas.md#browse-tasks) — `/tasks` shows open work in the
-  repo. The sidebar counts tasks and ideas by status. Try `/tasks ideas`,
-  `/tasks session all` or `/tasks closed` without a model call.
+  repo. Click [▼ Codememory](docs/ideas.md#codememory-sidebar) to fold the
+  task and idea counts. Try `/tasks ideas`, `/tasks session all` or
+  `/tasks closed` without a model call.
 - [Persistent mode](docs/persistent-mode.md) — use `/persistent` in OpenCode V2
   for continuous improvement, a finite goal or monitoring. Pick 4h, 12h, 24h, 48h or 7d.
   Use `/permissions` for one session or `/permissions global` to save a

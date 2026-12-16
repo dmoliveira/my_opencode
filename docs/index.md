@@ -17,7 +17,8 @@ Use the guides below as needed.
 ## Optional workflows
 
 - [Persistent mode](persistent-mode.md): Continuous, Goal and Monitor modes and per-session permissions in OpenCode V2
-- `codememory-workflow.md`: task/session tracking and handoffs
+- [Codememory sidebar and ideas](ideas.md): `/idea pending`, task browsing with `/tasks`, pickup and recovery in OpenCode V2
+- [Codememory workflow](codememory-workflow.md): task/session tracking and handoffs
 - `codememory-conventions.md`: repo-specific Codememory scope and capture rules
 - `agents-playbook.md`: V1 specialist pack
 - `orchestration-advanced.md`: advanced sequencing, concurrency, and pressure-mode controls
