@@ -10,24 +10,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from checkpoint_snapshot_manager import write_snapshot
-from completion_gates import (
-    VALIDATION_CATEGORIES,
-    evaluate_completion_gates,
-    normalize_completion_gates,
-)
-from execution_budget_runtime import (
-    build_budget_state,
-    evaluate_budget,
-    resolve_budget_policy,
-)
-from todo_enforcement import (
-    remediation_prompts,
-    validate_plan_completion,
-    validate_todo_set,
-)
-
-
 RUNTIME_ENV_VAR = "MY_OPENCODE_AUTOPILOT_RUNTIME_PATH"
 
 
@@ -71,6 +53,8 @@ def _normalize_done_criteria(raw: Any) -> list[str]:
 
 
 def _normalized_objective(objective: dict[str, Any]) -> dict[str, Any]:
+    from completion_gates import VALIDATION_CATEGORIES, normalize_completion_gates
+
     completion_mode = str(objective.get("completion_mode") or "promise").strip().lower()
     if completion_mode not in {"promise", "objective"}:
         completion_mode = "promise"
@@ -307,6 +291,12 @@ def _assistant_text_requires_continuation(text: str) -> bool:
 
 
 def _evaluate_run_todo_controls(run: dict[str, Any]) -> dict[str, Any]:
+    from todo_enforcement import (
+        remediation_prompts,
+        validate_plan_completion,
+        validate_todo_set,
+    )
+
     todos_any = run.get("todos")
     todos = todos_any if isinstance(todos_any, list) else []
     normalized_todos: list[dict[str, Any]] = []
@@ -490,6 +480,8 @@ def _augment_continuation_pending_details(
 def _evaluate_run_completion_gates(
     run: dict[str, Any], *, directory: Path, completion_text: str = ""
 ) -> dict[str, Any]:
+    from completion_gates import evaluate_completion_gates
+
     objective_any = run.get("objective")
     objective = objective_any if isinstance(objective_any, dict) else {}
     gates = (
@@ -516,6 +508,9 @@ def initialize_run(
     actor: str = "autopilot",
     directory: Path | None = None,
 ) -> dict[str, Any]:
+    from checkpoint_snapshot_manager import write_snapshot
+    from execution_budget_runtime import build_budget_state, resolve_budget_policy
+
     schema = validate_objective(objective)
     if schema.get("result") != "PASS":
         return schema
@@ -608,6 +603,13 @@ def execute_cycle(
     now_ts: str | None = None,
     directory: Path | None = None,
 ) -> dict[str, Any]:
+    from checkpoint_snapshot_manager import write_snapshot
+    from execution_budget_runtime import (
+        build_budget_state,
+        evaluate_budget,
+        resolve_budget_policy,
+    )
+
     objective = (
         run.get("objective", {}) if isinstance(run.get("objective"), dict) else {}
     )

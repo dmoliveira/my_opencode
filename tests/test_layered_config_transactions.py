@@ -112,6 +112,34 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                 else:
                     os.environ["MY_OPENCODE_PLAN_RUNTIME_PATH"] = old_runtime
 
+    def test_destination_is_the_highest_priority_layer_actually_read(self) -> None:
+        import config_reader
+
+        with self.isolated() as (_, home, project):
+            os.environ.pop("OPENCODE_CONFIG_PATH", None)
+            fallback = home / ".config/opencode/opencode.json"
+            self.assertEqual(fallback, load_layered_config()[1])
+            user = home / ".config/opencode/my_opencode.json"
+            local = project.resolve() / ".opencode/my_opencode.jsonc"
+            _write_config(user, {"fixture": "user"})
+            _write_config(local, {"fixture": "project"})
+            read = config_reader._load_json_or_jsonc
+
+            def remove_after_read(path: Path):
+                result = read(path)
+                if path == local:
+                    path.unlink()
+                return result
+
+            with mock.patch.object(
+                config_reader, "_load_json_or_jsonc", remove_after_read
+            ):
+                config, selected = load_layered_config()
+            self.assertFalse(local.exists())
+            self.assertEqual(("project", local), (config["fixture"], selected))
+            config, selected = load_layered_config()
+            self.assertEqual(("user", user), (config["fixture"], selected))
+
     def test_routing_reads_fresh_layers_without_a_writer_or_sidecar(self) -> None:
         with self.isolated() as (root, home, project):
             os.environ.pop("OPENCODE_CONFIG_PATH", None)

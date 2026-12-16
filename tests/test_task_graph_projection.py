@@ -796,12 +796,9 @@ class TaskGraphProjectionTests(unittest.TestCase):
             output = io.StringIO()
             with (
                 patch.object(
-                    autopilot_command, "load_layered_config", return_value=({}, {})
-                ),
-                patch.object(
                     autopilot_command,
-                    "resolve_write_path",
-                    return_value=root / "opencode.json",
+                    "load_layered_config",
+                    return_value=({}, root / "opencode.json"),
                 ),
                 patch.object(autopilot_command, "load_runtime", return_value={}),
                 patch.object(

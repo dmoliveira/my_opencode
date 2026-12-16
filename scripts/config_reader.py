@@ -232,8 +232,13 @@ def load_layered_config(
         raise FileNotFoundError(f"Base config not found: {base}")
 
     merged = _load_json_or_jsonc(base)
-    for path in reversed(_candidate_paths()):
+    paths = _candidate_paths()
+    write_path = paths[-1]  # Default user config when no override exists.
+    for path in reversed(paths):
         if path.exists():
             merged = _deep_merge(merged, _load_json_or_jsonc(path))
+            # Layers are applied from lowest to highest priority. A second
+            # discovery pass could select a file that we never read.
+            write_path = path
 
-    return merged, resolve_write_path(env_var=env_var)
+    return merged, write_path

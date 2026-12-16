@@ -16,14 +16,13 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from autopilot_integration import integrate_controls  # type: ignore
 from autopilot_runtime import (  # type: ignore
     execute_cycle,
     initialize_run,
     load_runtime,
     save_runtime,
 )
-from config_reader import load_layered_config, resolve_write_path  # type: ignore
+from config_reader import load_layered_config  # type: ignore
 from gateway_command import mode_loop_state, plugin_status  # type: ignore
 from gateway_plugin_bridge import (  # type: ignore
     bridge_start_loop,
@@ -84,13 +83,23 @@ def pop_optional_value(
     return next_token
 
 
-def emit(payload: dict[str, Any], *, as_json: bool) -> None:
-    attach_model_routing(payload, entrypoint_model_routing())
-    if as_json:
-        print(json.dumps(payload, indent=2))
-        return
-    for key, value in payload.items():
-        print(f"{key}: {value}")
+class _Invocation:
+    """Keep one command's config available for both normal and error reports."""
+
+    def __init__(self) -> None:
+        self.config: dict[str, Any] | None = None
+
+    def read_config(self) -> tuple[dict[str, Any], Path]:
+        self.config, write_path = load_layered_config()
+        return self.config, write_path
+
+    def emit(self, payload: dict[str, Any], *, as_json: bool) -> None:
+        attach_model_routing(payload, entrypoint_model_routing(self.config))
+        if as_json:
+            print(json.dumps(payload, indent=2))
+            return
+        for key, value in payload.items():
+            print(f"{key}: {value}")
 
 
 def compact_runtime_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -202,8 +211,8 @@ def gateway_state_snapshot(cwd: Path, config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def entrypoint_model_routing() -> dict[str, Any]:
-    return resolve_for_entrypoint("autopilot")
+def entrypoint_model_routing(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    return resolve_for_entrypoint("autopilot", config=config)
 
 
 def attach_model_routing(target: dict[str, Any], routing: dict[str, Any]) -> None:
@@ -293,12 +302,12 @@ def filter_paths_for_scope(paths: list[str], raw_scope: str | None) -> list[str]
 
 
 def _runtime_or_fail(
-    write_path: Path, *, as_json: bool
+    write_path: Path, invocation: _Invocation, *, as_json: bool
 ) -> tuple[dict[str, Any] | None, int]:
     runtime = load_runtime(write_path)
     if runtime:
         return runtime, 0
-    emit(
+    invocation.emit(
         {
             "result": "FAIL",
             "reason_code": "autopilot_runtime_missing",
@@ -312,7 +321,7 @@ def _runtime_or_fail(
     return None, 1
 
 
-def command_start(args: list[str]) -> int:
+def command_start(args: list[str], invocation: _Invocation | None = None) -> int:
     as_json = pop_flag(args, "--json")
     try:
         goal = pop_optional_value(args, "--goal", "")
@@ -358,9 +367,9 @@ def command_start(args: list[str]) -> int:
         ]
         inferred_defaults.append("done-criteria")
 
-    config, _ = load_layered_config()
-    write_path = resolve_write_path()
-    routing = entrypoint_model_routing()
+    invocation = invocation or _Invocation()
+    config, write_path = invocation.read_config()
+    routing = entrypoint_model_routing(config)
     objective = {
         "goal": goal or "",
         "scope": scope or "",
@@ -410,11 +419,11 @@ def command_start(args: list[str]) -> int:
         initialized["gateway_missing_hook_capabilities"] = runtime_status.get(
             "missing_hook_capabilities", []
         )
-    emit(initialized, as_json=as_json)
+    invocation.emit(initialized, as_json=as_json)
     return 0 if initialized.get("result") == "PASS" else 1
 
 
-def command_go(args: list[str]) -> int:
+def command_go(args: list[str], invocation: _Invocation | None = None) -> int:
     as_json = pop_flag(args, "--json")
     compact = pop_flag(args, "--compact")
     completion_signal = pop_flag(args, "--completion-signal")
@@ -478,10 +487,10 @@ def command_go(args: list[str]) -> int:
         max_cycles = 1
         cycle_cap_warning = True
 
-    config, _ = load_layered_config()
-    write_path = resolve_write_path()
+    invocation = invocation or _Invocation()
+    config, write_path = invocation.read_config()
     goal = normalize_goal(goal)
-    routing = entrypoint_model_routing()
+    routing = entrypoint_model_routing(config)
 
     runtime = load_runtime(write_path)
     started_new_run = False
@@ -594,7 +603,7 @@ def command_go(args: list[str]) -> int:
         )
         if initialized.get("result") != "PASS":
             attach_model_routing(initialized, routing)
-            emit(initialized, as_json=as_json)
+            invocation.emit(initialized, as_json=as_json)
             return 1
         run_any = initialized.get("run")
         runtime = run_any if isinstance(run_any, dict) else {}
@@ -608,7 +617,7 @@ def command_go(args: list[str]) -> int:
                 bridge_start_loop(Path.cwd(), runtime)
 
     if not runtime:
-        emit(
+        invocation.emit(
             {
                 "result": "FAIL",
                 "reason_code": "autopilot_runtime_missing",
@@ -620,6 +629,8 @@ def command_go(args: list[str]) -> int:
             as_json=as_json,
         )
         return 1
+    from autopilot_integration import integrate_controls
+
     history: list[dict[str, Any]] = []
     current = runtime
     for _ in range(max_cycles):
@@ -708,11 +719,13 @@ def command_go(args: list[str]) -> int:
             )
     if inferred_touched_paths:
         payload["inferred_touched_paths"] = inferred_touched_paths
-    emit(compact_runtime_payload(payload) if compact else payload, as_json=as_json)
+    invocation.emit(
+        compact_runtime_payload(payload) if compact else payload, as_json=as_json
+    )
     return 0 if result == "PASS" else 1
 
 
-def command_status(args: list[str]) -> int:
+def command_status(args: list[str], invocation: _Invocation | None = None) -> int:
     as_json = pop_flag(args, "--json")
     try:
         confidence_raw = pop_value(args, "--confidence", "0.8") or "0.8"
@@ -728,8 +741,8 @@ def command_status(args: list[str]) -> int:
     except ValueError:
         return usage()
 
-    config, _ = load_layered_config()
-    write_path = resolve_write_path()
+    invocation = invocation or _Invocation()
+    config, write_path = invocation.read_config()
     runtime = load_runtime(write_path)
     if not runtime:
         idle_payload = {
@@ -748,14 +761,13 @@ def command_status(args: list[str]) -> int:
                 "run /autopilot start with required objective fields",
                 "use /autopilot doctor --json to inspect subsystem readiness",
             ],
-            **task_graph_status_snapshot(),
+            **task_graph_status_snapshot(write_path),
         }
         idle_payload.update(gateway_state_snapshot(Path.cwd(), config))
-        emit(
-            idle_payload,
-            as_json=as_json,
-        )
+        invocation.emit(idle_payload, as_json=as_json)
         return 0
+
+    from autopilot_integration import integrate_controls
 
     integrated = integrate_controls(
         run=runtime,
@@ -778,21 +790,21 @@ def command_status(args: list[str]) -> int:
         "blockers": integrated_run.get("blockers", []),
         "next_actions": integrated_run.get("next_actions", []),
         "control_integrations": integrated.get("control_integrations", {}),
-        **task_graph_status_snapshot(),
+        **task_graph_status_snapshot(write_path),
     }
     status_payload.update(gateway_state_snapshot(Path.cwd(), config))
-    emit(status_payload, as_json=as_json)
+    invocation.emit(status_payload, as_json=as_json)
     return 0
 
 
-def command_pause(args: list[str]) -> int:
+def command_pause(args: list[str], invocation: _Invocation | None = None) -> int:
     as_json = pop_flag(args, "--json")
     if args:
         return usage()
 
-    config, _ = load_layered_config()
-    write_path = resolve_write_path()
-    runtime, code = _runtime_or_fail(write_path, as_json=as_json)
+    invocation = invocation or _Invocation()
+    config, write_path = invocation.read_config()
+    runtime, code = _runtime_or_fail(write_path, invocation, as_json=as_json)
     if runtime is None:
         return code
 
@@ -817,11 +829,11 @@ def command_pause(args: list[str]) -> int:
         ),
     }
     payload.update(gateway_state_snapshot(Path.cwd(), config))
-    emit(payload, as_json=as_json)
+    invocation.emit(payload, as_json=as_json)
     return 0
 
 
-def command_resume(args: list[str]) -> int:
+def command_resume(args: list[str], invocation: _Invocation | None = None) -> int:
     as_json = pop_flag(args, "--json")
     completion_signal = pop_flag(args, "--completion-signal")
     try:
@@ -848,9 +860,9 @@ def command_resume(args: list[str]) -> int:
         inferred_touched_paths = infer_touched_paths(Path.cwd())
         touched_paths = list(inferred_touched_paths)
 
-    config, _ = load_layered_config()
-    write_path = resolve_write_path()
-    runtime, code = _runtime_or_fail(write_path, as_json=as_json)
+    invocation = invocation or _Invocation()
+    config, write_path = invocation.read_config()
+    runtime, code = _runtime_or_fail(write_path, invocation, as_json=as_json)
     if runtime is None:
         return code
     if inferred_touched_paths:
@@ -874,8 +886,10 @@ def command_resume(args: list[str]) -> int:
             ],
         }
         payload.update(gateway_state_snapshot(Path.cwd(), config))
-        emit(payload, as_json=as_json)
+        invocation.emit(payload, as_json=as_json)
         return 1
+
+    from autopilot_integration import integrate_controls
 
     integrated = integrate_controls(
         run=runtime,
@@ -888,7 +902,7 @@ def command_resume(args: list[str]) -> int:
         .get("mode", "auto")
     )
     if handoff_mode == "manual":
-        emit(integrated, as_json=as_json)
+        invocation.emit(integrated, as_json=as_json)
         return 1
 
     resumed = execute_cycle(
@@ -914,13 +928,13 @@ def command_resume(args: list[str]) -> int:
             resumed["gateway_loop_state_path"] = str(bridge_start_loop(Path.cwd(), run))
     if inferred_touched_paths:
         resumed["inferred_touched_paths"] = inferred_touched_paths
-    resumed.update(task_graph_status_snapshot())
+    resumed.update(task_graph_status_snapshot(write_path))
     resumed.update(gateway_state_snapshot(Path.cwd(), config))
-    emit(resumed, as_json=as_json)
+    invocation.emit(resumed, as_json=as_json)
     return 0 if resumed.get("result") == "PASS" else 1
 
 
-def command_stop(args: list[str]) -> int:
+def command_stop(args: list[str], invocation: _Invocation | None = None) -> int:
     as_json = pop_flag(args, "--json")
     reason = "manual"
     try:
@@ -930,9 +944,9 @@ def command_stop(args: list[str]) -> int:
     if args:
         return usage()
 
-    config, _ = load_layered_config()
-    write_path = resolve_write_path()
-    runtime, code = _runtime_or_fail(write_path, as_json=as_json)
+    invocation = invocation or _Invocation()
+    config, write_path = invocation.read_config()
+    runtime, code = _runtime_or_fail(write_path, invocation, as_json=as_json)
     if runtime is None:
         return code
 
@@ -959,20 +973,22 @@ def command_stop(args: list[str]) -> int:
         ),
     }
     payload.update(gateway_state_snapshot(Path.cwd(), config))
-    emit(payload, as_json=as_json)
+    invocation.emit(payload, as_json=as_json)
     return 0
 
 
-def command_report(args: list[str]) -> int:
+def command_report(args: list[str], invocation: _Invocation | None = None) -> int:
     as_json = pop_flag(args, "--json")
     if args:
         return usage()
 
-    config, _ = load_layered_config()
-    write_path = resolve_write_path()
-    runtime, code = _runtime_or_fail(write_path, as_json=as_json)
+    invocation = invocation or _Invocation()
+    config, write_path = invocation.read_config()
+    runtime, code = _runtime_or_fail(write_path, invocation, as_json=as_json)
     if runtime is None:
         return code
+
+    from autopilot_integration import integrate_controls
 
     integrated = integrate_controls(
         run=runtime,
@@ -1005,22 +1021,23 @@ def command_report(args: list[str]) -> int:
         "decisions": control_integrations,
         "recommendations": runtime.get("next_actions", []),
         "next_actions": runtime.get("next_actions", []),
-        **task_graph_status_snapshot(),
+        **task_graph_status_snapshot(write_path),
         "completion_gates": runtime.get("objective", {}).get("completion_gates", {})
         if isinstance(runtime.get("objective"), dict)
         else {},
         "completion_gate_status": runtime.get("completion_gate_status", {}),
     }
     payload.update(gateway_state_snapshot(Path.cwd(), config))
-    emit(payload, as_json=as_json)
+    invocation.emit(payload, as_json=as_json)
     return 0
 
 
-def command_doctor(args: list[str]) -> int:
+def command_doctor(args: list[str], invocation: _Invocation | None = None) -> int:
     if any(arg not in ("--json",) for arg in args):
         return usage()
     as_json = "--json" in args
-    config, _ = load_layered_config()
+    invocation = invocation or _Invocation()
+    config, write_path = invocation.read_config()
     gateway_status = gateway_plugin_status(config)
     gateway_hooks = gateway_status["hook_diagnostics"]
     report = {
@@ -1050,7 +1067,7 @@ def command_doctor(args: list[str]) -> int:
             "/autopilot report --json",
         ],
     }
-    runtime = load_runtime(resolve_write_path())
+    runtime = load_runtime(write_path)
     if runtime:
         objective = (
             runtime.get("objective")
@@ -1102,59 +1119,55 @@ def command_doctor(args: list[str]) -> int:
             )
     if report["problems"]:
         report["result"] = "FAIL"
-    emit(report, as_json=as_json)
+    invocation.emit(report, as_json=as_json)
     return 0 if report["result"] == "PASS" else 1
 
 
-def _main(argv: list[str]) -> int:
+def _main(argv: list[str], invocation: _Invocation) -> int:
     argv = normalize_args(list(argv))
     debug_command = pop_flag(argv, "--debug-command")
     if debug_command:
         print_debug_command(argv)
     if not argv:
-        return command_go(["--json"])
+        return command_go(["--json"], invocation)
     cmd, *rest = argv
     if cmd in {"help", "--help", "-h"}:
         return usage()
     if cmd == "start":
-        return command_start(rest)
-    if cmd == "go":
+        return command_start(rest, invocation)
+    if cmd in {"go", "continue"}:
         rest_without_json = [token for token in rest if token != "--json"]
         if rest_without_json and not any(
             token.startswith("-") for token in rest_without_json
         ):
-            return command_go(["--goal", " ".join(rest_without_json), "--json"])
-        return command_go(rest)
-    if cmd == "continue":
-        rest_without_json = [token for token in rest if token != "--json"]
-        if rest_without_json and not any(
-            token.startswith("-") for token in rest_without_json
-        ):
-            return command_go(["--goal", " ".join(rest_without_json), "--json"])
-        return command_go(rest)
+            return command_go(
+                ["--goal", " ".join(rest_without_json), "--json"], invocation
+            )
+        return command_go(rest, invocation)
     if cmd == "status":
-        return command_status(rest)
+        return command_status(rest, invocation)
     if cmd == "pause":
-        return command_pause(rest)
+        return command_pause(rest, invocation)
     if cmd == "resume":
-        return command_resume(rest)
+        return command_resume(rest, invocation)
     if cmd == "stop":
-        return command_stop(rest)
+        return command_stop(rest, invocation)
     if cmd == "report":
-        return command_report(rest)
+        return command_report(rest, invocation)
     if cmd == "doctor":
-        return command_doctor(rest)
+        return command_doctor(rest, invocation)
     if cmd.startswith("-"):
-        return command_go(argv)
+        return command_go(argv, invocation)
     goal_tokens = [token for token in argv if token != "--json"]
-    return command_go(["--goal", " ".join(goal_tokens), "--json"])
+    return command_go(["--goal", " ".join(goal_tokens), "--json"], invocation)
 
 
 def main(argv: list[str]) -> int:
+    invocation = _Invocation()
     try:
-        return _main(argv)
+        return _main(argv, invocation)
     except GatewayStateProtocolError as error:
-        emit(
+        invocation.emit(
             {
                 "result": "FAIL",
                 "reason_code": error.reason_code,
@@ -1165,7 +1178,7 @@ def main(argv: list[str]) -> int:
         )
         return 1
     except TaskGraphStateError as error:
-        emit(
+        invocation.emit(
             {
                 "result": "FAIL",
                 "reason_code": "task_graph_state_invalid",
