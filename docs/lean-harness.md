@@ -2357,6 +2357,42 @@ sequence. All 22 version checks still ran. The same comparison with a V1
 stub on Python 3.14 also preserved the results. Timing depends on the
 host; these are local measurements, not CI estimates.
 
+### Checkpoint history reads
+
+Autopilot counts readable checkpoint objects as it scans them. Health
+checks their timestamps in the same way. `/checkpoint doctor`, `show` and
+`restore` need only the newest history entry to select a run. Text `list`
+keeps the newest 20 entries and reports the full count. Equal timestamps
+retain discovery order. `list --json` still returns every object in order.
+
+Each command reads the current history. It skips unreadable files, malformed
+JSON and non-object values as before. Selecting a run still leads to a
+separate read and integrity check of the requested checkpoint, including
+`latest.json`. Restore still checks the active run and requires explicit
+overrides where applicable.
+
+On macOS against `8a4cbe2c`, 210 paired CLI runs used 512 synthetic
+32-step checkpoints across 12 runs, plus malformed and non-object files,
+an empty object and a compressed file. Each command ran in both orders on
+Python 3.11, 3.12 and 3.14 with warm bytecode and fresh command state.
+All 210 pairs used less peak RSS (40.27 → 23.55 MiB medians); 190 ran
+faster. Median paired reductions were 41.7% in peak RSS, 8.9% in elapsed
+time and 9.4% in CPU time.
+
+| Command | Peak RSS, MiB (medians) | Paired wall change |
+| --- | ---: | ---: |
+| `/checkpoint doctor` | 38.52 → 21.80 | −13.5% |
+| `/checkpoint show` | 38.61 → 21.95 | −12.0% |
+| `/checkpoint list` (text) | 38.34 → 22.58 | −8.0% |
+| `/checkpoint restore` | 41.79 → 24.96 | −8.9% |
+| `/autopilot report` | 45.88 → 28.07 | −7.5% |
+| `/autopilot status` | 45.82 → 28.00 | −7.7% |
+| `/health status --force-refresh` | 40.77 → 23.57 | −7.7% |
+
+Empty and four-checkpoint histories were within 0.2% in median paired
+wall time (84 pairs each). These memory savings apply to summaries and
+selection; full JSON output still materializes the requested history.
+
 ### Background self-test timing
 
 `make selftest` runs the real one-second `/bg` timeout in a separate
