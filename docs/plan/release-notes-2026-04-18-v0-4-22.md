@@ -8,7 +8,7 @@ dependency change. Self-tests now restore local configuration and the docs
 summary so release checks can finish with a clean checkout.
 
 Looking for `/check` or `/handoff`? The [lean V2 profile](../quickstart.md#native-v2-profile)
-is on `main` and isn’t part of this tag.
+first shipped in [v1.0.0](release-notes-2026-12-16-v1-0-0.md).
 
 ## Milestone Sources
 
@@ -23,7 +23,7 @@ is on `main` and isn’t part of this tag.
 
 ## Validation Evidence
 
-The [published notes](https://github.com/dmoliveira/my_opencode/releases/tag/v0.4.22)
+The [original notes](https://github.com/dmoliveira/my_opencode/blob/v0.4.22/docs/plan/release-notes-2026-04-18-v0-4-22.md)
 record these checks for the tagged code:
 
 - `make validate`, `python3 scripts/selftest.py` and `make install-test`

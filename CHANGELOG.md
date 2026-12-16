@@ -1,19 +1,26 @@
 # Changelog
 
-[On main](#unreleased) · [Published highlights](#published-highlights) · [Every v0.4 release](docs/plan/v0.4-release-index.md) · [Upgrade guide](docs/upgrade.md)
+[Published highlights](#published-highlights) · [Every stable tag through v1.0.0](docs/plan/v1.0.0-flow-milestones-changelog.md#stable-release-history) · [On main](#unreleased) · [Upgrade guide](docs/upgrade.md)
 
 **Looking for OpenCode V2?** Start with the [lean profile](docs/quickstart.md#native-v2-profile).
 Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
-See the [commit history](https://github.com/dmoliveira/my_opencode/commits/main/) for work after the release cutoff.
+[Changes since v1.0.0](https://github.com/dmoliveira/my_opencode/compare/v1.0.0...main)
 
-## v1.0.0 - candidate
+## Published highlights
+
+[Lean V2](#v100---2026-12-16) · [Session recovery](#v0422---2026-04-18) · [Review and delivery](#v041---2026-03-01) · [CLI and planning](#v030---2026-02-19) · [First release](#v010---2026-02-11)
+
+Dates use GitHub publication time in UTC. See the [latest release](https://github.com/dmoliveira/my_opencode/releases/latest)
+for the current tag and the [field guide](docs/index.md) for setup.
+
+## v1.0.0 - 2026-12-16
 
 **Review a change and pick it up tomorrow.** The first native OpenCode V2 profile
 brings review, checks and handoffs together. Add plugins for long jobs, tasks or assets.
-[Release notes](docs/plan/release-notes-2026-12-16-v1-0-0.md) · [Milestones and Git history](docs/plan/v1.0.0-flow-milestones-changelog.md)
+[Release notes](docs/plan/release-notes-2026-12-16-v1-0-0.md) · [GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v1.0.0) · [Milestones and Git history](docs/plan/v1.0.0-flow-milestones-changelog.md)
 
 ### Changed
 
@@ -73,13 +80,6 @@ The Persistent plugin also adds [Ultra for eligible GPT models](docs/persistent-
   The V1 helpers also refuse native MCP and plugin configurations.
 - [Gateway writers](https://github.com/dmoliveira/my_opencode/pull/950) handle a lock changing hands without a false token error.
 - Release checks read the exact version heading. A past breaking change no longer blocks a new patch.
-
-## Published highlights
-
-[Session recovery](#v0422---2026-04-18) · [Review and delivery](#v041---2026-03-01) · [CLI and planning](#v030---2026-02-19) · [First release](#v010---2026-02-11)
-
-Dates use GitHub publication time in UTC. See the [latest release](https://github.com/dmoliveira/my_opencode/releases/latest)
-for the current tag and the [field guide](docs/index.md) for setup.
 
 ## v0.4.22 - 2026-04-18
 

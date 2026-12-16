@@ -17,10 +17,10 @@ The project uses `build` as the default agent. Delegation, memory, plugins and M
 
 ## 🆕 What’s new
 
-- **[v1.0.0](docs/plan/release-notes-2026-12-16-v1-0-0.md) candidate** — review and hand off changes in OpenCode V2, [capture ideas](docs/ideas.md) or [generate project assets](docs/asset-tools.md).
+- **[v1.0.0](docs/plan/release-notes-2026-12-16-v1-0-0.md)** — review and hand off changes in OpenCode V2, [capture ideas](docs/ideas.md) or [generate project assets](docs/asset-tools.md).
 - **[v0.4.22](docs/plan/release-notes-2026-04-18-v0-4-22.md)** — resumes stalled sessions and reduces false Git warnings.
 
-[Release highlights](CHANGELOG.md#published-highlights) · [Which version do I need?](docs/upgrade.md#choose-a-path) · [Missing a command?](docs/upgrade.md#missing-a-command)
+[Release highlights](CHANGELOG.md#published-highlights) · [Upgrading from v0.4.x?](docs/upgrade.md#from-v04x-to-v100) · [Missing a command?](docs/upgrade.md#missing-a-command)
 
 ## ⚡ Your first change
 

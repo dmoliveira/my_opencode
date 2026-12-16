@@ -24,7 +24,7 @@ instructions on demand. Project rules and shared skills come from the
 
 ### Optional V2 tools
 
-- 🎨 **[Project assets](asset-tools.md)** — generate Codex PNGs, local audio and JSON files. See [setup](asset-tools.md#enable) and [measured token costs](asset-tools.md#measured-cost).
+- 🎨 **[Project assets](asset-tools.md)** — generate Codex PNGs, local audio, JSON and 3D models. See [setup](asset-tools.md#enable) and [measured token costs](asset-tools.md#measured-cost).
 - 💡 **[Ideas and the Codememory sidebar](ideas.md#codememory-sidebar)** — [capture a request](ideas.md#capture-an-idea), [check pending ideas](ideas.md#check-progress) or [browse tasks](ideas.md#browse-tasks).
 - ⏱️ **[Persistent mode](persistent-mode.md)** — work toward a goal, improve continuously or monitor a condition. Also provides [permissions](persistent-mode.md#session-permissions) and [GPT Ultra](persistent-mode.md#gpt-ultra).
 - 🗂️ **[Codememory](codememory-workflow.md)** — keep tasks across sessions. See [scope and storage rules](codememory-conventions.md) or add the separate [epics dashboard](codememory-tui-dashboard.md).
@@ -52,6 +52,6 @@ The [migration inventory](plan/doing/opencode-v2-migration.md) explains the diff
 - [Reliability review](plan/opencode-reliability-review-runbook.md) · [Handoff semantics](specs/e8-plan-handoff-continuity-mapping.md) · [Upstream differences](upstream-divergence-registry.md)
 - [Owner admission proposal](specs/opencode-v2-owner-admission-proposal.md) · [Redaction experiment](specs/opencode-v2-auxiliary-redaction-probe.md) · [Background artifact design](specs/background-artifact-authority.md)
 - [Project plans](plan/) · [Historical implementation notes](readme-deep-notes.md)
-- **Releases:** [Changes on main](../CHANGELOG.md#unreleased) · [Latest release](https://github.com/dmoliveira/my_opencode/releases/latest) · [v0.4 index](plan/v0.4-release-index.md) · [Prepare a release](plan/release-milestone-automation-runbook.md)
+- **Releases:** [Latest release](https://github.com/dmoliveira/my_opencode/releases/latest) · [Tag history through v1.0.0](plan/v1.0.0-flow-milestones-changelog.md#stable-release-history) · [Changes on main](../CHANGELOG.md#unreleased) · [Prepare a release](plan/release-milestone-automation-runbook.md)
 
 [Field guide](https://dmoliveira.github.io/my_opencode/) · [Publishing workflow](../.github/workflows/docs-automation.yml)
