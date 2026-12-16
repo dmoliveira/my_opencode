@@ -170,11 +170,13 @@ check `oc config --doctor` in the intended checkout.
 - **Pickup not confirmed:** check the session before retrying by task ID.
   An unavailable tracker at a checkpoint leaves the offer for a later pass.
 
-The browser uses `oc config --format json` to locate the existing store.
-`oc` 0.3.1 omits timestamps from `list task`, so the plugin checks session
-read permission and runs a bounded, read-only SQLite query per page. Closure
-comes from `done_at` or the matching terminal event. No initialization,
-migration or periodic refresh occurs, even with `autoInit` enabled.
+For every page and sidebar refresh, the plugin locates the store with
+`oc config --format json` and checks the session's read permission.
+`oc` 0.3.1 omits timestamps from `list task`, so a short-lived Python reader
+opens a fresh, read-only SQLite snapshot. It uses only the standard library
+and skips Python site initialization. Closure comes from `done_at` or the
+matching terminal event. Browsing never initializes or migrates a store,
+even with `autoInit` enabled.
 
 ## First use
 
