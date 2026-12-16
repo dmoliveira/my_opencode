@@ -22,59 +22,63 @@ def _load_script_names() -> list[str]:
     return sorted(path.name for path in SCRIPTS_DIR.glob("*.py"))
 
 
+def _script_references(text: str) -> set[str]:
+    if ".py" not in text:
+        return set()
+    return set(re.findall(r"[A-Za-z0-9_-]+\.py", text))
+
+
 def _operational_roots(script_names: set[str]) -> set[str]:
     roots: set[str] = set()
     for path in ROOT_FILES:
         text = path.read_text(encoding="utf-8", errors="ignore")
-        for match in re.findall(r"([A-Za-z0-9_\-]+\.py)", text):
-            if match in script_names:
-                roots.add(match)
+        roots.update(_script_references(text) & script_names)
     return roots
 
 
-def _forward_import_graph(script_names: list[str]) -> dict[str, set[str]]:
-    graph: dict[str, set[str]] = {name: set() for name in script_names}
-    names = set(script_names)
-    for name in script_names:
-        source = (SCRIPTS_DIR / name).read_text(encoding="utf-8", errors="ignore")
-        for match in re.findall(r"([A-Za-z0-9_\-]+\.py)", source):
-            if match in names and match != name:
-                graph[name].add(match)
-        try:
-            tree = ast.parse(source)
-        except SyntaxError:
-            continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    target = alias.name.split(".")[0] + ".py"
-                    if target in names:
-                        graph[name].add(target)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                target = node.module.split(".")[0] + ".py"
-                if target in names:
-                    graph[name].add(target)
-    return graph
+def _imports(source: str) -> set[str]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set()
+
+    targets: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                targets.add(alias.name.partition(".")[0] + ".py")
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            targets.add(node.module.partition(".")[0] + ".py")
+    return targets
+
+
+def _unreachable(script_names: set[str], roots: set[str]) -> list[str]:
+    missing = script_names - roots
+    pending = sorted(roots)
+    deferred: list[str] = []
+    # Follow cheap filename references before parsing reachable modules.
+    while missing and (pending or deferred):
+        if pending:
+            path = SCRIPTS_DIR / pending.pop()
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            deferred.append(source)
+            targets = _script_references(source)
+        else:
+            source = deferred.pop()
+            # Non-ASCII import identifiers can normalize to different spellings.
+            # Only skip a parse when no remaining name can occur in an import.
+            if source.isascii() and not any(name[:-3] in source for name in missing):
+                continue
+            targets = _imports(source)
+        found = missing & targets
+        missing.difference_update(found)
+        pending.extend(sorted(found))
+    return sorted(missing)
 
 
 def main() -> int:
-    script_names = _load_script_names()
-    script_set = set(script_names)
-    roots = _operational_roots(script_set)
-    graph = _forward_import_graph(script_names)
-
-    reachable: set[str] = set()
-    stack = list(roots)
-    while stack:
-        current = stack.pop()
-        if current in reachable:
-            continue
-        reachable.add(current)
-        for dep in graph.get(current, set()):
-            if dep not in reachable:
-                stack.append(dep)
-
-    unreachable = sorted(script_set - reachable)
+    script_names = set(_load_script_names())
+    unreachable = _unreachable(script_names, _operational_roots(script_names))
     if unreachable:
         print("script-reachability-check: FAIL")
         for name in unreachable:

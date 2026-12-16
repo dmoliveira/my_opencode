@@ -1736,6 +1736,29 @@ order, Python 3.12 on macOS). The larger cost can be test execution:
 `scripts/bounded_subprocess.py` selected 28 test files instead of four.
 All 405 tests in that plan passed in 47.5 seconds with `isolated_unittest.py`.
 
+### Faster static validation
+
+The reachability check follows script filenames first. It defers import
+parsing until a reachable file could lead to an undiscovered module. It
+always considers non-ASCII sources for parsing because Python normalizes
+identifiers. Each invocation starts with fresh sources.
+
+Against `151ec1de` on macOS, the 143-script check took 1.01 s before and
+0.35 s after (30 pairs across Python 3.11, 3.12 and 3.14). Median paired
+elapsed time fell 65.9% and peak RSS fell 56.9%. With an unreachable
+two-script cycle, all 18 pairs reported the same two failures and elapsed
+time fell 26.8%. Twelve same-version controls measured a 1.3% decrease.
+
+Settings hygiene now reports unreadable or malformed project files and
+continues to the other layer. Across eight invalid inputs per interpreter,
+all 24 failures retained their exit status without a traceback.
+
+With both changes, `make validate-static PYTHON=python3.12` took 3.15 s
+before and 2.63 s after. All eight warm pairs improved, with a median
+paired reduction of 16.8% elapsed time and 18.7% CPU time. Two same-version
+controls measured +5.7% elapsed time. Reports matched after accounting
+for the changing plan cutoff timestamp.
+
 ### Faster Python check selection
 
 The selector and `code_context.py` share a bounded reader. Where
