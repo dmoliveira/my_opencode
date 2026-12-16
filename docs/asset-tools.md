@@ -290,6 +290,12 @@ lighting style and a longer wait than Sculta. For a single isometric view
 of a ten-part lamp, Sculta took 0.11 s and Blender fallback took 3.8–4.0 s.
 Neither path uses Codex, a display server or a dedicated GPU.
 
+Blender previews omit the date and render statistics that otherwise change
+the file on every export. This keeps identical renders useful for content
+hashes and build caches. The plugin copies the compressed pixels, alpha
+and color profile without re-encoding. Changes to Blender, the scene or
+the render environment can still change the image.
+
 ### Render a transparent sprite
 
 Ask “Render `designs/lamp.sculta` as a transparent PNG I can place over a
@@ -319,6 +325,8 @@ interactive Blender window is independent. Outputs are limited to 32 MiB.
 Sculta runs with strict geometry checks and file imports disabled. Blender
 starts in background, offline, with factory settings and a bundled exporter.
 The model supplies scene data, never a Python script or an existing `.blend`.
+Before publishing either engine's PNG, the plugin checks the chunk lengths,
+checksums and compressed scanlines against the expected 512×512 image.
 
 ## Files and permissions
 
@@ -416,6 +424,11 @@ tokens and the full catalog at 591. For 14 matched 0.9.0 → 0.10.0 workflows,
 and 36 turns each. Elapsed tool time was 2.451 → 2.361 s overall; six tasks
 took up to 0.029 s longer. These comparisons cover the existing workflows,
 not the cost of running Blender instead of Sculta for a transparent sprite.
+
+In five pairs of repeated local renders, identical file hashes increased
+from two pairs to five. Each single-view Blender image lost 357 bytes of
+render annotations. The Blender sheet and Sculta preview already matched.
+All ten images retained their original decoded pixels and color data.
 
 For two Brazilian Portuguese cues at 130 and 220 wpm, the default
 `search("assets.speech")` then `Promise.all` used 15,151 tokens in three

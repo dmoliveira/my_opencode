@@ -12,6 +12,7 @@ import struct
 import subprocess
 import tempfile
 import zipfile
+import zlib
 from contextlib import contextmanager
 
 from runtime import AssetError, artifact, project_file, run
@@ -99,6 +100,60 @@ def portable(scene):
         return None
 
 
+def preview_png(data, *, blender):
+    """Validate the engines' 512px, non-interlaced 8-bit previews without re-encoding."""
+    header = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + struct.pack(">IIB", 512, 512, 8)
+    if len(data) < 45 or not data.startswith(header):
+        return None
+    channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(data[25])
+    if not channels or data[26:29] != b"\0\0\0":
+        return None
+    stride = 1 + 512 * channels  # One filter byte per scanline.
+    size = stride * 512
+    stream = zlib.decompressobj()
+    pixels = bytearray()
+    source = memoryview(data)
+    kept = [source[:8]]
+    pos = 8
+    image_started = image_ended = palette = False
+    # Bound the number of chunks as well as the compressed and inflated sizes.
+    for _ in range(4096):
+        if pos + 12 > len(data):
+            return None
+        length, kind = struct.unpack_from(">I4s", data, pos)
+        end = pos + 8 + length
+        if not kind.isalpha() or end + 4 > len(data):
+            return None
+        if zlib.crc32(source[pos+4:end]) != struct.unpack_from(">I", data, end)[0]:
+            return None
+        # Even with all stamps disabled, Cycles writes timings to PNG text
+        # chunks. Drop render annotations, never the pixels or color profile.
+        if not blender or kind not in (b"tEXt", b"zTXt", b"iTXt", b"tIME"):
+            kept.append(source[pos:end+4])
+        if kind == b"IDAT":
+            if image_ended:
+                return None
+            image_started = True
+            pixels.extend(stream.decompress(source[pos+8:end], size + 1 - len(pixels)))
+            if len(pixels) > size or stream.unused_data:
+                return None
+        elif kind == b"IEND":
+            if (length or end + 4 != len(data) or not stream.eof or len(pixels) != size
+                    or any(byte > 4 for byte in pixels[::stride])):
+                return None
+            return b"".join(kept) if blender else data
+        elif kind == b"PLTE":
+            if palette or image_started or channels < 3 or not 0 < length <= 768 or length % 3:
+                return None
+            palette = True
+        elif pos != 8 and kind[:1].isupper():
+            return None  # Duplicate IHDR or unknown critical chunk.
+        elif image_started:
+            image_ended = True  # IDAT chunks must be contiguous.
+        pos = end + 4
+    return None
+
+
 def valid(data, suffix):
     """Check the actual exported container before publishing a path."""
     if suffix == ".glb":
@@ -127,9 +182,6 @@ def valid(data, suffix):
     if suffix == ".3mf":
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             return any(name.lower().endswith(".model") for name in archive.namelist())
-    if suffix == ".png":
-        return (data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + struct.pack(">II", 512, 512))
-                and b"IDAT" in data and data.endswith(b"IEND\xaeB`\x82"))
     return False
 
 
@@ -155,9 +207,13 @@ def export(engine, args, work, target):
         raise Unavailable(f"{engine} failed (exit {code})")
     try:
         data = artifact(target)
-        if valid(data, target.suffix):
+        if target.suffix == ".png":
+            preview = preview_png(data, blender=engine == "blender")
+            if preview:
+                return preview
+        elif valid(data, target.suffix):
             return data
-    except (OSError, ValueError, TypeError, KeyError, IndexError, zipfile.BadZipFile, AssetError):
+    except (OSError, ValueError, TypeError, KeyError, IndexError, zlib.error, zipfile.BadZipFile, AssetError):
         pass
     raise AssetError(f"{engine} returned no valid {target.suffix} file.")
 
