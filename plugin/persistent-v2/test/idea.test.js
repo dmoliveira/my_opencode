@@ -56,7 +56,10 @@ test("honor explicit priority, limit context, admit only typed new work and back
   }, "p0 " + text)
   expect(value.records.map(r => [r.entity_type, r.priority])).toEqual([["epic", "P0"], ["task", "P0"], ["task", "P0"]])
   expect(value.links).toContainEqual({ from: "task:2", edge: "depends-on", to: "task:1" })
-  expect(build({ ...draft, priority: "P0" }).rank).toBe("P1")
+  for (const priority of ["P0", "P1", "P2", "P3"]) {
+    expect(build({ ...draft, priority }).rank).toBe("P2")
+    expect(build(draft, `${priority} ${text}`).rank).toBe(priority)
+  }
   for (const changes of [
     { scope: "other" }, { matches: ["task_42"] }, { tasks: [] }, { tasks: [{ ...draft.tasks[0], after: [1] }] },
     { tasks: [{ ...draft.tasks[0], command: "run" }] }, { tasks: [{ ...draft.tasks[0], title: "a\nb" }] },
@@ -71,11 +74,12 @@ async function fixture(storage = new Map()) {
   const calls = []
   const writes = []
   const notices = []
+  const prompts = []
   const tracker = {
     identity: "store-a", scope: "owner/repo",
     existing: async () => [],
     rows: [],
-    queue: async () => ({ rows: tracker.rows, more: false }),
+    queue: async label => ({ rows: tracker.rows.filter(row => !label || row.tagged), more: false }),
     apply: async plan => { writes.push(plan.value); return ["task_9"] },
   }
   const model = {
@@ -92,8 +96,14 @@ async function fixture(storage = new Map()) {
       if (!data.message.startsWith("Captured")) events.emit("result", data.message)
     } } }),
   })
-  const permission = { assert: async () => {} }
+  const permission = { assert: async () => {}, hook: async (_, handler) => { permission.evaluate = handler } }
   let context
+  const session = {
+    time: {},
+    get: async () => ({ location: { directory: "/work" }, time: session.time }),
+    prompt: async request => { prompts.push(request) },
+    hook: async (_, handler) => { context = handler },
+  }
   const unload = await setup({
     location: { directory: "/work", project: { id: "repo" } }, options: {},
     experimental: { generate: model }, rpc, permission,
@@ -105,10 +115,7 @@ async function fixture(storage = new Map()) {
         entries: [...storage].filter(([key]) => key.startsWith(prefix)).slice(0, limit).map(([key, value]) => ({ key, value })),
       }),
     },
-    session: {
-      get: async () => ({ location: { directory: "/work" }, time: {} }),
-      hook: async (_, handler) => { context = handler },
-    },
+    session,
     command: { transform: async register => register({ add: def => commands.set(def.name, def.execute) }) },
   }, async () => tracker)
   const submit = (input, sessionID = "a") => commands.get("idea")({ sessionID, prompt: { text: input } })
@@ -129,7 +136,7 @@ async function fixture(storage = new Map()) {
     await context({ sessionID, messages })
     return messages.at(-1).content[0].text
   }
-  return { tracker, storage, calls, writes, notices, status, model, unload, send, turn, permission }
+  return { tracker, storage, calls, writes, notices, status, model, unload, send, turn, permission, session, prompts }
 }
 
 test("uncertain writes replay the identical plan across reload without another model turn", async () => {
@@ -153,14 +160,14 @@ test("read-only and destination changes fail closed; invalid plans are recoverab
   const f = await fixture()
   f.permission.assert = async () => { throw Error("denied") }
   expect(await f.send(text)).toContain("does not allow")
-  expect(f.storage.size).toBe(0)
+  expect([...f.storage.keys()].every(key => key.startsWith("tasks/log/"))).toBe(true)
   expect(f.calls).toHaveLength(0)
   f.permission.assert = async () => {}
   f.model.answer = async () => "not JSON"
   expect(await f.send(text)).toContain("invalid task plan")
   const ref = (await f.send("status")).match(/pending retry: (\w+)/)[1]
   expect(await f.send("discard " + ref)).toContain("Discarded")
-  expect(f.storage.size).toBe(0)
+  expect(JSON.stringify([...f.storage])).not.toContain(text)
   f.model.answer = async () => { f.tracker.identity = "store-b"; return JSON.stringify(draft) }
   expect(await f.send(text)).toContain("store changed")
   expect(f.writes).toHaveLength(0)
@@ -184,7 +191,107 @@ test("matches reuse existing IDs; only a verified, same-session continuous check
   expect(await f.turn("done")).toBe("Continue.")
   f.tracker.rows = [row]
   expect(await f.turn(null)).toContain("oc pickup --task task_7")
+  expect(await f.send("status")).toContain("Offered · not started")
+  await f.send(text)
   expect(await f.turn("done")).toBe("Continue.")
+  f.unload()
+})
+
+test("pre-P2 committed plans replay their original inferred priority; new intake pins P2", async () => {
+  const f = await fixture()
+  f.model.answer = async () => JSON.stringify({ ...draft, priority: "P3" })
+  f.tracker.apply = async plan => { f.writes.push(plan.value); throw Error("lost receipt") }
+  await f.send(text)
+  expect(f.writes[0].records[0].priority).toBe("P2")
+  const saved = [...f.storage].find(([key]) => key.startsWith("pending/"))[1]
+  saved.priority = ""
+  f.unload()
+  const next = await fixture(f.storage)
+  expect(await next.send("retry")).toContain("P3 created")
+  expect(next.calls).toHaveLength(0)
+  next.unload()
+})
+
+test("select one failed intake by its visible reference without replaying an earlier failure", async () => {
+  const f = await fixture()
+  f.model.answer = async () => { throw Error("private") }
+  const first = (await f.send("first idea")).match(/retry ([a-f0-9]{10})/)[1]
+  const second = (await f.send("second idea")).match(/retry ([a-f0-9]{10})/)[1]
+  expect(await f.send("pending")).toContain("2 pending retry")
+  f.model.answer = async () => JSON.stringify(draft)
+  expect(await f.send("retry " + second)).toContain("created task_9")
+  expect(f.calls.at(-1).prompt).toContain("second idea")
+  expect(await f.send("pending")).toContain(`1 pending retry: ${first}`)
+  expect(await f.send("retry " + second)).toContain("Unknown")
+  expect(f.calls).toHaveLength(3)
+  f.unload()
+})
+
+test("busy sessions, permission changes and unready or unrelated tasks never prompt the agent", async () => {
+  const f = await fixture()
+  f.tracker.rows = [row]
+  f.status.state = "off"
+  expect(await f.send("pickup task_7")).toContain("No such open idea")
+  f.tracker.existing = async () => ["task_7"]
+  await f.send(text)
+  expect(await f.send("status")).toContain("no active Continuous")
+  f.tracker.rows = [{ ...row, ready: false, wait: "Claimed" }]
+  expect(await f.send("pickup task_7")).toContain("Claimed")
+  f.tracker.rows = [row]
+  f.session.time.busy = 100
+  expect(await f.send("pickup")).toContain("busy")
+  f.session.time.idle = 101
+  f.status.state = "resting"
+  expect(await f.send("pickup")).toContain("goal active")
+  f.status.state = "off"
+  f.permission.assert = async () => { throw Error("private error") }
+  expect(await f.send("pickup")).toContain("does not allow")
+  expect(f.prompts).toHaveLength(0)
+  expect(f.calls).toHaveLength(0)
+  f.unload()
+})
+
+test("manual P3 pickup survives a failed prompt and reload, without a second automatic offer", async () => {
+  const f = await fixture()
+  f.tracker.rows = [{ ...row, priority: "P3" }]
+  f.tracker.existing = async () => [row.id]
+  await f.send(text)
+  expect(await f.turn("done")).toBe("Continue.")
+  expect(await f.send("status")).toContain("Manual backlog")
+  f.status.state = "off"
+  f.session.prompt = async () => { throw Error("private error") }
+  expect(await f.send("pickup")).toContain("not confirmed")
+  expect(JSON.stringify([...f.storage])).toContain("not confirmed")
+  expect(JSON.stringify([...f.storage])).not.toContain("private")
+  f.unload()
+  const next = await fixture(f.storage)
+  next.status.state = "off"
+  next.tracker.rows = f.tracker.rows
+  expect(await next.send("pickup")).toContain("Offered task_7")
+  expect(await next.send("pickup")).toContain("No new ready")
+  expect(next.prompts).toHaveLength(1)
+  expect(next.prompts[0].delivery).toBe("queue")
+  expect(next.prompts[0].text).toContain("oc pickup --task task_7")
+  expect(next.prompts[0].text).not.toContain(row.title)
+  expect(await next.send("pickup task_7")).toContain("Offered task_7")
+  next.tracker.rows = [{ ...row, tagged: true }]
+  expect(await next.send("pickup task_7", "b")).toContain("Offered task_7")
+  expect(next.calls).toHaveLength(0)
+  next.unload()
+})
+
+test("a failed checkpoint preserves its pointer and passive reads never turn asks into prompts", async () => {
+  const f = await fixture()
+  const evaluation = { action: "read", effect: "ask", metadata: { codememoryPassive: true } }
+  await f.permission.evaluate(evaluation)
+  expect(evaluation.effect).toBe("deny")
+  f.tracker.rows = [row]
+  await f.send(row.title)
+  f.permission.assert = async () => { throw Error("private path") }
+  expect(await f.turn("done")).toBe("Continue.")
+  expect(JSON.stringify([...f.storage])).toContain("Store read denied")
+  f.permission.assert = async () => {}
+  expect(await f.turn("done")).toContain("oc pickup --task task_7")
   f.unload()
 })
 

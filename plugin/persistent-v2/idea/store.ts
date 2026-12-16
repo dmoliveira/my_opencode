@@ -11,6 +11,7 @@ const unavailable = "Could not read the project store. Check `oc config --doctor
 const limit = 200
 
 export type Settings = { cwd: string; oc: string; python: string; initRoot?: string }
+export class Unconfigured extends IdeaError {}
 
 // Never echo the config, task text, stderr or model response in a notice.
 async function run(settings: Settings, args: string[], signal: AbortSignal) {
@@ -67,7 +68,7 @@ type OpenOptions = { create?: boolean; browse?: boolean }
 async function discover(settings: Settings, signal: AbortSignal, { create, browse }: OpenOptions) {
   const config = await run(settings, ["config"], signal)
   if (config !== undefined) return config
-  if (browse) throw new IdeaError("No Codememory config. Check the project and `oc config --doctor`.")
+  if (browse) throw new Unconfigured("No Codememory config. Check the project and `oc config --doctor`.")
   if (!settings.initRoot) {
     throw new IdeaError("No Codememory config. Run `oc init --backend sqlite` then `oc db migrate` at the project root.")
   }
@@ -118,9 +119,13 @@ export async function openStore(settings: Settings, signal: AbortSignal, options
     for (const item of data.items) {
       if (!taskID(item?.id) || typeof item.title !== "string" || typeof item.priority !== "string" ||
           !/^P[0-3]$/.test(item.priority)) throw new IdeaError(unavailable)
+      // Never forward oc's free-form diagnostics, which may include paths.
+      const wait = item.claim_stale ? "Stale claim" : item.claim_ambiguous ? "Ambiguous claim"
+        : item.claimed_by_active_session ? "Claimed" : item.blocked_by_open_dependency ? "Waiting for dependency"
+        : item.blocked_by_gate ? "Waiting for gate" : item.blocked_by_link ? "Blocked by link" : undefined
       rows.push({
         id: item.id, title: item.title, priority: item.priority, status: item.status,
-        ready: item.ready === true && item.status === "not-started" && item.claimed_by_active_session === false &&
+        wait, ready: !wait && item.ready === true && item.status === "not-started" && item.claimed_by_active_session === false &&
           item.blocked_by_link === false && item.blocked_by_open_dependency === false && item.blocked_by_gate === false,
       })
     }

@@ -29,7 +29,8 @@ async function fixture(run) {
       }),
     },
   }
-  const read = taskReader(ctx, settings, id => id)
+  const { read, overview } = taskReader(ctx, settings, id => id)
+  const counts = () => overview(sessionID, AbortSignal.timeout(4000))
   const browse = (args, offset = 0) =>
     read({ sessionID, offset, ...parseTasks(args, sessionID) }, AbortSignal.timeout(4000))
   const config = {
@@ -48,7 +49,8 @@ JSON
       create table __codememory_migrations(dirty);
       insert into __codememory_migrations values (0);
       create table task(id primary key, scope_key default 'owner/repo', title default 'New task', summary, goal,
-        priority default 'P2', status default 'not-started', created_at default '2026-12-10T00:00:00Z', started_at, done_at);
+        priority default 'P2', status default 'not-started', created_at default '2026-12-10T00:00:00Z', started_at, done_at,
+        labels default '[]');
       create table session(id, scope_key, last_task_id, title, actor);
       create table link(from_id, from_type, edge_type, to_id, to_type);
       create table session_file_change(session_id, task_id);
@@ -62,7 +64,7 @@ JSON
       insert into event values (1,'task_4','task','failed','2026-12-10T02:25:00Z','private reason');
       insert into event values (2,'task_4','task','updated','2026-12-13T02:25:00Z','private update');
     `)
-    await run({ browse, ctx, db, storage, install, oc, database, directory })
+    await run({ browse, counts, ctx, db, storage, install, oc, database, directory })
   } finally {
     db.close()
     await rm(directory, { recursive: true, force: true })
@@ -111,6 +113,29 @@ test("both kinds of sessions use scoped evidence and exact ID tokens, including 
     storage.set("offers/ses_fixture/task_2", identity)
     storage.set("handled/ses_fixture/task_5", identity)
     expect(await ids("session all")).toEqual(["task_1", "task_2", "task_3", "task_4", "task_5"])
+    storage.delete("offers/ses_fixture/task_2")
+    storage.set("handled/ses_fixture/task_2", { store: identity, offered: true })
+    expect(await ids("session")).toEqual(["task_1", "task_2"])
+  }))
+
+test("one scoped aggregate counts beyond a page, including only exact idea labels, and fails closed", () =>
+  fixture(async ({ counts, ctx, db, browse, oc, install }) => {
+    db.exec(`with recursive n(i) as (select 1 union all select i+1 from n where i<${pageSize + 5})
+             insert into task(id, labels) select 'task_'|| (1000+i), '["idea","idea-123"]' from n;
+             update task set labels='["other","idea","idea"]' where id in ('task_1','task_3','task_6');
+             update task set labels='["idea-123"]' where id='task_4'`)
+    ctx.storage.scan = async () => { throw Error("sidebar must not page through session history") }
+    const snapshot = await counts()
+    expect(snapshot.tasks).toEqual({ doing: 1, done: 1, "not-started": pageSize + 5, failed: 1, canceled: 1, blocked: 1 })
+    expect(snapshot.ideas).toEqual({ doing: 1, done: 1, "not-started": pageSize + 5, failed: 0, canceled: 0, blocked: 0 })
+    expect((await browse("ideas closed")).rows.map(item => item.id)).toEqual(["task_3"])
+    ctx.permission.assert = async () => { throw Error("private") }
+    expect((await counts()).error).toContain("denied")
+    ctx.permission.assert = async () => {}
+    await rm(oc)
+    expect((await counts()).error).toContain("ocPath")
+    await install()
+    expect(await counts()).toEqual(snapshot)
   }))
 
 test("page boundaries are stable, and --find searches beyond the page as literal text", () =>
