@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+EVIDENCE_MODULE = REPO_ROOT / "plugin/gateway-core/dist/hooks/validation-evidence-ledger/evidence.js"
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
@@ -41,6 +43,8 @@ class CompletionGateEvidenceTest(unittest.TestCase):
         return repo
 
     def node_eval(self, source: str, *arguments: str) -> dict:
+        if not EVIDENCE_MODULE.is_file() or not shutil.which("node"):
+            self.skipTest("build gateway-core with Node to check cross-runtime evidence")
         completed = subprocess.run(
             ["node", "--input-type=module", "-e", source, *arguments],
             cwd=REPO_ROOT,
@@ -76,13 +80,9 @@ class CompletionGateEvidenceTest(unittest.TestCase):
             nested = repo / "src"
             nested.mkdir()
             self.assertEqual({}, completion_gates.load_validation_snapshot(nested))
-            module_url = (
-                REPO_ROOT
-                / "plugin/gateway-core/dist/hooks/validation-evidence-ledger/evidence.js"
-            ).as_uri()
             result = self.node_eval(
                 "import { markValidationEvidence } from "
-                + json.dumps(module_url)
+                + json.dumps(EVIDENCE_MODULE.as_uri())
                 + "; console.log(JSON.stringify(markValidationEvidence('cross-runtime', ['test'], process.argv[1])))",
                 str(repo),
             )
@@ -100,13 +100,9 @@ class CompletionGateEvidenceTest(unittest.TestCase):
             repo = self.create_repo(Path(tmp))
             (repo / "untracked.txt").write_text("payload\n", encoding="utf-8")
             os.chmod(repo / "untracked.txt", 0o755)
-            module_url = (
-                REPO_ROOT
-                / "plugin/gateway-core/dist/hooks/validation-evidence-ledger/evidence.js"
-            ).as_uri()
             node_value = self.node_eval(
                 "import { captureGitStateFingerprint } from "
-                + json.dumps(module_url)
+                + json.dumps(EVIDENCE_MODULE.as_uri())
                 + "; console.log(JSON.stringify(captureGitStateFingerprint(process.argv[1])))",
                 str(repo),
             )

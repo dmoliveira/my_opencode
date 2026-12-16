@@ -65,9 +65,11 @@ For changes to the V2 adapters and shared guards, also run:
 npm --prefix plugin/gateway-core ci --ignore-scripts --no-audit --no-fund
 npm --prefix plugin/gateway-core run lint
 npm --prefix plugin/gateway-core test
+python3 scripts/isolated_unittest.py tests.test_gateway_state_protocol tests.test_completion_gates_evidence
 ```
 
-Tests build the ignored `dist/` directory locally.
+The npm tests build `dist/` locally. Python skips the Node interoperability
+checks until that build exists; CI runs them after the build.
 To include GitHub metadata in validation, set `MY_OPENCODE_CHECK_PR_METADATA=1`.
 
 ## Git and GitHub fast path

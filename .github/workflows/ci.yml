@@ -59,8 +59,12 @@ jobs:
           npm --prefix plugin/gateway-core run lint
           npm --prefix plugin/gateway-core run test
 
-      - name: Verify shared state transactions across Node and Python
-        run: python -m unittest tests.test_gateway_state_protocol
+      - name: Verify shared state and validation evidence across Node and Python
+        run: |
+          test -f plugin/gateway-core/dist/state/storage.js
+          test -f plugin/gateway-core/dist/state/protocol.js
+          test -f plugin/gateway-core/dist/hooks/validation-evidence-ledger/evidence.js
+          python scripts/isolated_unittest.py tests.test_gateway_state_protocol tests.test_completion_gates_evidence
 
       - name: Load the native profile in an isolated OpenCode V2 home
         run: |
