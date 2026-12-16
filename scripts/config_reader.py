@@ -171,9 +171,20 @@ def _parse_config_text(content: str, path: Path) -> dict[str, Any]:
 
 
 def _load_json_or_jsonc(path: Path) -> dict[str, Any]:
-    raw = path.read_bytes()
-    if len(raw) > MAX_CONFIG_BYTES:
-        raise ValueError(f"Config exceeds {MAX_CONFIG_BYTES} bytes: {path}")
+    with path.open("rb", buffering=0) as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if size > MAX_CONFIG_BYTES:
+            raise ValueError(f"Config exceeds {MAX_CONFIG_BYTES} bytes: {path}")
+        # Read a stable file in one allocation. Check for EOF even after a
+        # short read: the file can grow or report zero size despite having data.
+        raw = stream.read(max(size, 1))
+        if raw and (chunk := stream.read(1)):
+            raw = bytearray(raw)
+            while chunk:
+                raw.extend(chunk)
+                if len(raw) > MAX_CONFIG_BYTES:
+                    raise ValueError(f"Config exceeds {MAX_CONFIG_BYTES} bytes: {path}")
+                chunk = stream.read(min(64 * 1024, MAX_CONFIG_BYTES + 1 - len(raw)))
     return _parse_config_text(raw.decode("utf-8", errors="strict"), path)
 
 
