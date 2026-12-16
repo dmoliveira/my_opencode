@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 import multiprocessing
 import os
@@ -10,7 +11,8 @@ import threading
 import time
 import unittest
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest import mock
 
@@ -212,6 +214,55 @@ class LayeredConfigTransactionTest(unittest.TestCase):
             assert_current(local, "aggressive")
             local.unlink()
             assert_current(user, "default")
+
+    def test_settings_reports_use_the_layer_read_without_loading_a_writer(self) -> None:
+        reports = (
+            ("auto_slash_command", "status"),
+            ("browser_command", "status"),
+            ("hooks_command", "status"),
+            ("keyword_mode_command", "status"),
+            ("quality_command", "status"),
+            ("quality_command", "doctor"),
+            ("rules_command", "status"),
+            ("tmux_command", "status"),
+        )
+        with (
+            self.isolated() as (_, home, project),
+            mock.patch.dict(sys.modules, {"config_layering": None}),
+        ):
+            os.environ.pop("OPENCODE_CONFIG_PATH", None)
+            for name, _ in reports:
+                sys.modules.pop(name, None)
+            user = home / ".config/opencode/my_opencode.json"
+            local = project.resolve() / ".opencode/my_opencode.jsonc"
+            _write_config(user, {"quality": {"profile": "fast"}})
+            selected = load_layered_config()
+            _write_config(local, {"quality": {"profile": "strict"}})
+
+            for name, action in reports:
+                with self.subTest(command=name, action=action):
+                    command = importlib.import_module(name)
+                    args = [action] if name == "hooks_command" else [action, "--json"]
+                    with (
+                        mock.patch.object(
+                            command, "load_layered_config", return_value=selected
+                        ),
+                        redirect_stdout(StringIO()) as first,
+                    ):
+                        self.assertEqual(0, command.main(args))
+                    with redirect_stdout(StringIO()) as second:
+                        self.assertEqual(0, command.main(args))
+                    for output, path, profile in (
+                        (first.getvalue(), user, "fast"),
+                        (second.getvalue(), local, "strict"),
+                    ):
+                        if name == "hooks_command":
+                            self.assertIn(f"config: {path}", output.splitlines())
+                            continue
+                        report = json.loads(output)
+                        self.assertEqual(str(path), report["config"])
+                        if name == "quality_command":
+                            self.assertEqual(profile, report["quality"]["profile"])
 
     def test_learn_capture_keeps_its_destination_when_a_layer_appears(self) -> None:
         import learn_command as learn

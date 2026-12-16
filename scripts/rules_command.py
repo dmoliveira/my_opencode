@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -12,11 +11,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from config_layering import (  # type: ignore
-    edit_layered_config,
-    load_layered_config,
-    resolve_write_path,
-)
+from config_reader import load_layered_config  # type: ignore
 from rules_engine import discover_rules, resolve_effective_rules  # type: ignore
 
 
@@ -80,11 +75,13 @@ def persisted_state(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_state() -> tuple[dict[str, Any], dict[str, Any], Path]:
-    config, _ = load_layered_config()
-    return config, state_from_config(config), resolve_write_path()
+    config, write_path = load_layered_config()
+    return config, state_from_config(config), write_path
 
 
 def edit_state(mutator) -> tuple[dict[str, Any], Path]:
+    from config_layering import edit_layered_config  # type: ignore
+
     state: dict[str, Any] = {}
 
     def mutate(config: dict[str, Any]) -> None:
