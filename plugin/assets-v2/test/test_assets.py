@@ -334,6 +334,22 @@ class AssetTest(unittest.TestCase):
                           dict(b, after=0, repeat=2), dict(a, after=1.8 / 22050))
         self.assertEqual(joined, (0,) + (-32768, 32767, 40) * 2 + (-7, 6) * 2 + (0, 0, -32768, 32767, 40))
 
+    def test_sequence_scales_repeats_without_changing_the_cached_clip(self):
+        cue = self.clip("cue.wav", [-7, -1, 3, 5])
+        result = self.mix("sequence.wav", dict(cue, gain=0.5, repeat=2),
+                          dict(cue, after=1 / 22050), dict(cue, after=0, gain=0, repeat=2))
+        self.assertEqual(result, (-4, 0, 2, 2) * 2 + (0, -7, -1, 3, 5) + (0,) * 8)
+
+    def test_sequence_uses_one_peak_even_when_tracks_are_out_of_order(self):
+        quiet = self.clip("quiet.wav", [400, -200])
+        peak = self.clip("peak.wav", [-16384, 8000])
+        # The first listed clip starts last. The middle clip sets the
+        # attenuation for all three, including the earlier half-volume cue.
+        result = self.mix("gain.wav", dict(quiet, at=6 / 22050), dict(quiet, gain=0.5),
+                          dict(peak, after=0, gain=4, repeat=2))
+        self.assertEqual(result, (100, -50, -32768, 16000, -32768, 16000, 200, -100))
+        self.assertEqual(self.mix("boost.wav", dict(quiet, gain=2, repeat=2)), (800, -400) * 2)
+
     def test_mix_after_uses_previous_track_not_furthest_end(self):
         bed = self.clip("bed.wav", [40] * 9)
         cue = self.clip("cue.wav", [6, 8])

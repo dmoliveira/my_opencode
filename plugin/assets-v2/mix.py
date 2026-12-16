@@ -32,6 +32,41 @@ def read_clip(path, rate, limit):
     return samples
 
 
+def peak_divisor(samples, gain):
+    """Attenuate only if the actual peak would exceed signed 16-bit PCM."""
+    return max(UNITY, max(samples) * gain / 32767, min(samples) * gain / -32768)
+
+
+def sequence(layers):
+    """Join clips in time order, or return None if they need to be summed."""
+    end = 0
+    for samples, start, _, repeat in layers:
+        if start < end:
+            return None
+        end = start + len(samples) * repeat
+
+    # Repeats don't change a clip's peak. Find one divisor for the whole
+    # sequence before rendering, including any quieter clips at the start.
+    divisor = UNITY
+    for samples, _, gain, _ in layers:
+        if gain > divisor:
+            divisor = max(divisor, peak_divisor(samples, gain))
+
+    output = array.array("h")
+    for samples, start, gain, repeat in layers:
+        if start > len(output):
+            output.extend(array.array("h", [0]) * (start - len(output)))
+        if not gain:
+            samples = array.array("h", [0]) * len(samples)
+        elif gain != divisor:
+            samples = array.array("h", (round(sample * gain / divisor) for sample in samples))
+        block = samples if repeat == 1 else samples * repeat
+        if len(layers) == 1 and not start:
+            return block
+        output.extend(block)
+    return output
+
+
 def mix(tracks, rate):
     if not isinstance(tracks, list) or not 1 <= len(tracks) <= 16:
         raise AssetError("Use 1–16 WAV tracks.")
@@ -41,7 +76,6 @@ def mix(tracks, rate):
     layers = []
     length = 0
     previous_end = 0
-    can_copy = True
     for index, track in enumerate(tracks, 1):
         path = track.get("path") if isinstance(track, dict) else None
         if not isinstance(path, str) or not path.endswith(".wav"):
@@ -76,22 +110,13 @@ def mix(tracks, rate):
         budget -= frames
         if end > limit or budget < 0:
             raise AssetError("Mix up to 120 seconds of output and 240 seconds of combined inputs.")
-        can_copy = can_copy and gain == 1 and start >= previous_end
         previous_end = end
         length = max(length, end)
         layers.append((samples, start, round(gain * UNITY), repeat))
 
-    # A sequence at unity gain needs only gap silence and the original PCM.
-    if can_copy:
-        output = array.array("h")
-        for samples, start, _, repeat in layers:
-            if start > len(output):
-                output.extend(array.array("h", [0]) * (start - len(output)))
-            block = samples if repeat == 1 else samples * repeat
-            if len(layers) == 1 and not start:
-                return block
-            output.extend(block)
-        return output
+    joined = sequence(sorted(layers, key=lambda layer: layer[1]))
+    if joined is not None:
+        return joined
 
     # Scale the track with the most repeated frames once and copy it into
     # the empty timeline. Add the other layers without modifying the cache.
@@ -109,7 +134,9 @@ def mix(tracks, rate):
         for i, sample in enumerate(samples, start):
             timeline[i] += sample * gain
 
-    # Apply a single attenuation only on overflow. Hard clipping or scaling
-    # each track independently would alter the requested balance.
-    divisor = max(UNITY, max(timeline) / 32767, min(timeline) / -32768)
+    # With nonnegative gains totaling at most unity, even coincident
+    # full-scale peaks fit. Repeats never overlap themselves.
+    divisor = UNITY
+    if sum(gain for _, _, gain, _ in layers) > UNITY:
+        divisor = peak_divisor(timeline, 1)
     return array.array("h", (round(sample / divisor) for sample in timeline))

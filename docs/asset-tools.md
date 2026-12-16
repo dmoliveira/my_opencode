@@ -247,6 +247,10 @@ For gaps or overlaps between plays, use separate tracks with the same path.
 
 The output ends with the last track. If the sum would clip, the mixer turns
 down the entire mix just enough to fit, preserving the relative levels.
+For clips that don't overlap, it sets the level once per track and copies
+the result for each repeat. For example, `{path: "assets/rain.wav",
+gain: 0.25, repeat: 24}` turns a five-second clip into two minutes of
+quiet rain without an intermediate file.
 
 Use 1–16 tracks of 22,050 Hz mono 16-bit PCM, the format produced by the
 asset tools. The mixer accepts up to 120 seconds of output and 240 seconds
@@ -579,6 +583,14 @@ in total (five increases of up to 38 tokens), with the same 30 turns.
 Including both sequencing cases, the 15 matched workflows used 188,314 →
 178,100 tokens and 37 → 35 turns. All 18 files matched byte for byte.
 Seven tasks took up to 0.32 s longer.
+
+Across 91 paired WAV renders, 0.13.3 took 15.334 s versus 33.011 s for
+0.13.2. Median time for two minutes of quarter-volume rain fell from
+383 to 70 ms, and peak memory from 61 to 37 MiB. Three case medians
+increased, by up to 43 ms on a loud overlapping mix. All WAVs matched
+byte for byte. Ten OpenCode replays used the same 125,227 tokens and
+25 turns. Total tool time fell from 4.561 to 2.205 s, with one 14 ms
+increase on a full-volume loop.
 
 Validating numeric inputs before rendering reduced the full catalog from
 600 to 591 tokens. In 15 matched 0.11.0 → 0.11.1 replays, all 26 outputs
