@@ -64,6 +64,12 @@ SOURCE = "designs/lamp.sculta"
 READ_MODEL = "read " + SOURCE
 REEXPORT = 'return tools.assets.model({path:"assets/lamp.glb",scene:"@' + SOURCE + '"})'
 SHEET = 'return tools.assets.model({path:"assets/lamp.png",scene:"@' + SOURCE + '",view:"quad"})'
+SPRITE = 'return tools.assets.model({path:"assets/lamp.png",scene:"@' + SOURCE + '",transparent:true})'
+SPRITE_SHEET = SPRITE.replace("transparent:true", 'transparent:true,view:"quad"')
+BAD_SPRITE = ('return (await Promise.allSettled(['
+              'tools.assets.model({path:"assets/bad.png",scene:"s=sphere(1)",transparent:true}),'
+              'tools.assets.model({path:"assets/bad.glb",scene:"s=sphere(1)",engine:"guess"})'
+              '])).map(x=>String(x.reason))')
 ANGLES = ('const paths=[];for(const view of ["front","right","top","iso"]) '
           'paths.push(await tools.assets.model({path:`assets/lamp.${view}.png`,scene:"@' + SOURCE + '",view}));'
           'return paths')
@@ -191,6 +197,9 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
             prompt = "Mix clips/bed.wav at quarter volume and clips/cue.wav starting at 0.5 s into assets/mix.wav."
         elif commands[-1] in (SHEET, ANGLES):
             prompt = f"Show {SOURCE} from the front, right, top and isometric angles."
+        elif commands[-1] in (SPRITE, SPRITE_SHEET):
+            kind = "four-view sheet" if commands[-1] == SPRITE_SHEET else "sprite"
+            prompt = f"Render {SOURCE} as a transparent {kind} at assets/lamp.png."
         elif model:
             suffix = "sculta" if "assets/lamp.sculta" in commands[-1] else "png" if ".png" in commands[-1] else "glb"
             prompt = (f"Re-export {SOURCE} to assets/lamp.{suffix}." if saved else
@@ -241,8 +250,9 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         assert "whoosh" in outputs[0] and "rain" in outputs[0]
     if commands[0] == MODEL_LOOKUP:
         assert all(word in outputs[0] for word in ("tools.assets.model(", "Sculta-Pipe", "@file.sculta"))
-        assert ("Blender:" in outputs[0]) == bool(blender)
-        assert ("Sculta:" in outputs[0]) == bool(sculta)
+        assert ("blender:" in outputs[0]) == bool(blender)
+        assert ("sculta:" in outputs[0]) == bool(sculta)
+        assert ("transparent sprites" in outputs[0]) == bool(blender)
         for field in ("view?", "quad"):
             assert (field in outputs[0]) == bool(sculta or blender)
     if commands[0] == VIEW_LOOKUP:
@@ -263,6 +273,10 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         tone, effect = json.loads(outputs[commands.index(BAD_PRESETS)])
         assert "Use tone:" in tone and "Use effect:" in effect, (tone, effect)
         assert not list((project / "assets").glob("bad-*.wav"))
+    if BAD_SPRITE in commands:
+        transparent, engine = json.loads(outputs[commands.index(BAD_SPRITE)])
+        assert "transparent" in transparent.lower() and "Use engine:" in engine, (transparent, engine)
+        assert not list((project / "assets").glob("bad.*"))
     if commands[0] == SPEECH_LOOKUP:
         assert all(field in outputs[0] for field in ("tools.assets.speech(", "voice?", "wpm?"))
     if commands[0] == MIX_LOOKUP:
@@ -299,6 +313,8 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
                 png = (project / path).read_bytes()
                 assert png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack_from(">II", png, 16) == (512, 512)
                 assert b"IDAT" in png and str(root).encode() not in png and b"base=cyl" not in png
+                if commands[-1] in (SPRITE, SPRITE_SHEET):
+                    assert png[24:26] == b"\x08\x06", "expected 8-bit RGBA sprite"
         else:
             assert (project / "assets/lamp.glb").exists(), outputs[-1][:300]
             check_lamp(project / "assets/lamp.glb")
@@ -458,13 +474,20 @@ if __name__ == "__main__":
         for deny in (None, "read"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [REEXPORT.replace(".glb", ".sculta")], options={}, local_only=True, deny=deny)
+        stub = Path(shutil.which("false"))
+        # A Sculta-only host must not silently discard transparent:true.
+        with tempfile.TemporaryDirectory(dir=parent) as tmp:
+            replay(Path(tmp), cli, [MODEL_LOOKUP, BAD_SPRITE, REEXPORT.replace(".glb", ".sculta")],
+                   options={}, sculta=sculta or stub)
         # Both executable probes succeed. A denial for either possible route
         # must stop an automatic preview before either program runs.
-        stub = Path(shutil.which("false"))
         for resource in ("blender/preview", "sculta/preview"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [SHEET], options={}, deny="generate_image", resource=resource,
                        sculta=stub, blender=stub)
+        with tempfile.TemporaryDirectory(dir=parent) as tmp:
+            replay(Path(tmp), cli, [MODEL_LOOKUP, SPRITE], options={}, deny="generate_image",
+                   resource="blender/preview", sculta=stub, blender=stub)
         print("PASS: V2 discovery, Codex PNG, permission denials, music + SFX → JSON, WAV mix, engine-free 3D source")
         if args.voice:
             speech = ('return Promise.all([130,220].map(wpm=>tools.assets.speech({'
@@ -484,6 +507,7 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 edit = REEXPORT.replace("return ", "await ").replace(".glb", ".blend")
                 replay(Path(tmp), cli, [MODEL_LOOKUP, edit + ";\n" + REEXPORT], options={}, blender=blender)
-            with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                replay(Path(tmp), cli, [VIEW_LOOKUP, SHEET], options={}, blender=blender)
-            print("PASS: Blender-only quad preview, .blend, GLB geometry and material from saved source")
+            for command in (SHEET, SPRITE, SPRITE_SHEET):
+                with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                    replay(Path(tmp), cli, [VIEW_LOOKUP, command], options={}, blender=blender)
+            print("PASS: Blender-only quad preview, transparent sprites, .blend and GLB from saved source")

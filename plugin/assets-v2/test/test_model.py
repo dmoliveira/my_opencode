@@ -42,9 +42,9 @@ else:
         assert part["at"] == [1,2,0] and part["color"] == [0.9,0.2,0.6]
     else:
         assert Path("source.glb").read_bytes().startswith(b"glTF")
-    out = Path(sys.argv[-1])
-    if out.suffix == ".png":
-        view = sys.argv[-2]
+    color, view, name = sys.argv[sys.argv.index("--")+1:]
+    out = Path(name)
+    assert color == "RGB" or (color == "RGBA" and out.suffix == ".png")
 if out.suffix == ".png":
     with (root / "views").open("a") as log:
         print(engine, view, file=log)
@@ -65,9 +65,11 @@ elif out.suffix == ".png":
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
     size = 1 if mode == "tiny" else 512
-    header = struct.pack(">IIBBBBB", size, size, 8, 0, 0, 0, 0)
+    rgba = engine == "blender" and color == "RGBA" and mode != "opaque"
+    header = struct.pack(">IIBBBBB", size, size, 8, 6 if rgba else 0, 0, 0, 0)
+    row = bytes(size*2) + b"\x46\xaf\xe3\xff" * (size//2) if rgba else bytes(size)
     out.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
-                    + chunk(b"IDAT", zlib.compress(bytes((size+1)*size))) + chunk(b"IEND", b""))
+                    + chunk(b"IDAT", zlib.compress((b"\0" + row)*size)) + chunk(b"IEND", b""))
 elif out.suffix == ".obj":
     out.write_text("# " + engine + "\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
 elif out.suffix == ".blend":
@@ -202,6 +204,35 @@ class ModelTest(unittest.TestCase):
             with self.subTest(path=path, view=view):
                 self.assertIn("view", self.render(path, "@missing.sculta", view=view)["error"])
         self.assertFalse(self.calls.exists())
+
+    def test_transparent_preview_uses_blender_and_preserves_advanced_geometry(self):
+        self.assertEqual(self.render("normal.png", transparent=False)["engine"], "sculta")
+        self.assertEqual(self.render("sprite.png", transparent=True, sculta=None)["engine"], "blender")
+        sheet = self.render("sheet.png", ADVANCED, transparent=True, view="quad")
+        self.assertEqual(sheet["engine"], "sculta+blender")
+        self.assertEqual((self.root / "sheet.png").read_bytes()[24:26], b"\x08\x06")
+        self.assertEqual((self.root / "views").read_text().splitlines(), [
+            "sculta iso", "blender iso", "blender quad",
+        ])
+        self.assertEqual(self.calls.read_text().splitlines(), ["sculta", "blender", "sculta", "blender"])
+
+    def test_transparency_never_falls_back_to_an_opaque_preview(self):
+        for path, options in (("x.obj", {}), ("x.sculta", {}), ("x.png", {"engine": "sculta"})):
+            error = self.render(path, "@missing.sculta", transparent=True, **options)["error"]
+            self.assertIn("transparent", error.lower())
+        for value in (1, 0, "yes", None):
+            self.assertIn("transparent", self.render("x.png", transparent=value)["error"])
+        self.assertIn("missing", self.render("x.png", transparent=True, blender=None)["error"])
+        self.assertIn("missing", self.render("x.png", ADVANCED, transparent=True, sculta=None)["error"])
+        pinned = self.render("x.png", ADVANCED, engine="blender", transparent=True)
+        self.assertIn("portable", pinned["error"])
+        lock = self.root / f"opencode-assets-{os.getuid()}-blender.lock"
+        with lock.open() as lease:
+            fcntl.flock(lease, fcntl.LOCK_EX)
+            self.assertIn("busy", self.render("x.png", ADVANCED, transparent=True)["error"])
+        self.assertFalse(self.calls.exists())
+        self.assertIn("RGBA", self.render("x.png", transparent=True, blender="opaque")["error"])
+        self.assertEqual(self.calls.read_text().splitlines(), ["blender"])
 
     def test_timeout_cleans_up_before_fallback(self):
         result = self.render("recovered.obj", sculta="hang")
