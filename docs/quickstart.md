@@ -10,7 +10,8 @@ agent works directly. No tracking session, plugin or setup prompt is required.
 
 The V2 tools first shipped in [v1.0.0](plan/release-notes-2026-12-16-v1-0-0.md).
 You’ll need Git, Make and Python 3.11+. Start in your projects directory and
-skip any checkout you already have. To follow `main`, omit `--branch v1.0.0`.
+skip any checkout you already have. To follow `main` and try
+[unreleased features](../CHANGELOG.md#unreleased), omit `--branch v1.0.0`.
 
 ```sh
 git clone https://github.com/dmoliveira/agents.md.git agents_md
