@@ -83,7 +83,7 @@ export default Plugin.define({
     }
 
     await ctx.tool.transform(editor => {
-      const kinds = [image && "Codex images", "local music/SFX", speech && "speech",
+      const kinds = [image && "Codex images", "music/SFX mix", speech && "speech",
         blender || sculta ? "JSON/3D" : "JSON/3D source"].filter(Boolean)
       editor.namespace({ name: "assets", description: kinds.join(", ") })
 
@@ -111,7 +111,16 @@ export default Plugin.define({
               ctx.permission.assert({ sessionID, agent, source, action, resources })
             await check(action, path)
             await check("edit", path)
-            if (name === "sfx") await check("assets_sound", path)
+            if (name === "sfx" || name === "mix") await check("assets_sound", path)
+            if (name === "mix") {
+              const { tracks } = input as { tracks: { path: string }[] }
+              if (tracks.length < 1 || tracks.length > 16) throw new Error("Use 1–16 WAV tracks.")
+              const files = new Set(tracks.map(track => track.path))
+              for (const file of files) {
+                if (!projectPath(file) || !file.endsWith(".wav")) throw new Error("Use relative .wav tracks.")
+              }
+              await check("read", ...files)
+            }
             if (name === "image") await check("generate_image", "codex/subscription")
             if (name === "model") {
               const { scene, engine = "auto" } = input as { scene: string, engine?: string }
@@ -158,7 +167,7 @@ export default Plugin.define({
 
       if (image) add("image", "Codex PNG → new relative path. WxH.", "prompt",
         { prompt: text, size: text })
-      add("sound", "Music .wav ≤30s. C4+G4:2 - D#5:0.5 (+ chord, - rest, :beats). Default 120 bpm. FX: assets.sfx.", "notes", {
+      add("sound", "Local music .wav ≤30s, 120 bpm. C4+G4:2 - D#5:0.5 (+ chord, - rest, :beats). FX: assets.sfx.", "notes", {
         notes: text, bpm: { type: "number" }, tone: { type: "string", enum: ["bell", "sine", "chip", "pluck"] },
       })
       add("sfx", "Sound effect .wav (0.02–30s).", "effect", {
@@ -167,6 +176,15 @@ export default Plugin.define({
       })
       if (speech) add("speech", "macOS .wav; voice name/locale (pt-BR), 80–350 wpm.", "text", {
         text, voice: text, wpm: { type: "integer" },
+      })
+      add("mix", "Mix local audio assets (.wav). at: seconds, gain: 0–4.", "tracks", {
+        tracks: {
+          type: "array",
+          items: {
+            type: "object", additionalProperties: false, required: ["path"],
+            properties: { path: text, at: { type: "number" }, gain: { type: "number" } },
+          },
+        },
       })
       add("json", "New .json under assets/ or data/.", "data", { data: {} })
       const formats = [
