@@ -171,7 +171,7 @@ def sculta(scene, work, target, view="iso"):
                       work, target)
 
 
-def blender(scene, work, target, bridge, view):
+def blender(scene, work, target, bridge, view, transparent):
     with slot("blender") as binary:
         parts = portable(scene)
         if parts:
@@ -181,9 +181,13 @@ def blender(scene, work, target, bridge, view):
         else:
             raise Unavailable("Blender needs portable primitives here; use Sculta for the full language")
         script = Path(__file__).with_name("blender_export.py")
+        mode = "RGBA" if transparent else "RGB"
         args = [binary, "--background", "--factory-startup", "--disable-autoexec", "--offline-mode",
-                "--threads", "2", "--python-exit-code", "31", "--python", str(script), "--", view, target.name]
-        return export("blender", args, work, target), "blender" if parts else "sculta+blender"
+                "--threads", "2", "--python-exit-code", "31", "--python", str(script), "--", mode, view, target.name]
+        data = export("blender", args, work, target)
+        if transparent and data[24:26] != b"\x08\x06":  # PNG IHDR: 8-bit RGBA
+            raise AssetError("Blender returned no RGBA preview.")
+        return data, "blender" if parts else "sculta+blender"
 
 
 def scene_text(scene):
@@ -208,17 +212,24 @@ def scene_text(scene):
 def build(request, work):
     suffix = Path(request["path"]).suffix
     view = request.get("view", "iso")
+    choice = request.get("engine", "auto")
+    transparent = request.get("transparent", False)
+    if "transparent" in request and (suffix != ".png" or type(transparent) is not bool):
+        raise AssetError("Use transparent: true or false only with a .png preview.")
+    if transparent and choice not in ("auto", "blender"):
+        raise AssetError("Transparent PNGs require Blender. Omit engine or use blender.")
     if "view" in request and suffix != ".png":
         raise AssetError("Use view only with a .png preview.")
     if view not in VIEWS:
         raise AssetError("Use a PNG view: " + ", ".join(VIEWS) + ".")
     scene = scene_text(request["scene"])
-    choice = request.get("engine", "auto")
     if suffix == ".sculta" and choice == "auto":
         # A source written at the size limit must still be readable as input.
         data = scene.rstrip().encode()
         return data + (b"\n" if len(data) < MAX_SCENE else b""), {"engine": "source", "compiled": False}
-    candidates = [key for key, formats in FORMATS.items() if suffix in formats and choice in ("auto", key)]
+    # Sculta's preview has an opaque background. Never substitute it for a sprite.
+    route = "blender" if transparent else choice
+    candidates = [key for key, formats in FORMATS.items() if suffix in formats and route in ("auto", key)]
     if not candidates:
         raise AssetError(f"Engine and {suffix} do not match. Omit engine for automatic routing.")
     failures = []
@@ -231,7 +242,8 @@ def build(request, work):
             if engine == "sculta":
                 data = sculta(scene, folder, target, view)
             else:
-                data, engine = blender(scene, folder, target, suffix == ".blend" and choice == "auto", view)
+                bridge = choice == "auto" and (suffix == ".blend" or transparent)
+                data, engine = blender(scene, folder, target, bridge, view, transparent)
             return data, {"engine": engine, "fallback": failures}
         except Unavailable as error:
             failures.append(str(error))

@@ -11,6 +11,9 @@ Repository tags and OpenCode CLI versions are independent.
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
+- **Added:** [Render transparent PNG sprites](docs/asset-tools.md#render-a-transparent-sprite)
+  from 3D scenes with `assets.model` and Blender. Use `transparent: true`
+  for a single angle or a four-view sheet.
 - **Improved:** Find [project asset tools](docs/asset-tools.md#what-the-model-can-use)
   with searches like `rain`, `pluck`, `soundtrack` or `manifest`. Music tones
   and sound effects are searchable by name in Code Mode.
