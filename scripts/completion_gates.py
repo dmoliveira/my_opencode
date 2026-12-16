@@ -177,6 +177,7 @@ def git_state_fingerprint(
     directory: Path,
     *,
     diagnostics: list[str] | None = None,
+    require_evidence_file: bool = False,
 ) -> dict[str, str] | None:
     try:
         root_text = _git_bytes(
@@ -186,7 +187,13 @@ def git_state_fingerprint(
         ).decode(
             "utf-8", errors="strict"
         ).strip()
+        if not root_text:
+            return None
         root = Path(root_text).resolve()
+        if require_evidence_file:
+            # A miss needs no diff or untracked scan. Presence never grants
+            # trust: the reader still checks the file after fingerprinting.
+            (root / os.fsdecode(EVIDENCE_RELATIVE_PATH)).lstat()
         head = _git_bytes(
             root,
             ["rev-parse", "--verify", "HEAD"],
@@ -194,7 +201,7 @@ def git_state_fingerprint(
         ).decode(
             "ascii", errors="strict"
         ).strip().lower()
-        if not root_text or len(head) not in {40, 64} or any(
+        if len(head) not in {40, 64} or any(
             char not in "0123456789abcdef" for char in head
         ):
             return None
@@ -293,7 +300,7 @@ def git_state_fingerprint(
 def validation_evidence_path(directory: Path) -> Path:
     fingerprint = git_state_fingerprint(directory)
     root = Path(fingerprint["root"]) if fingerprint else directory.resolve()
-    return root / ".opencode" / "runtime" / "validation-evidence.json"
+    return root / os.fsdecode(EVIDENCE_RELATIVE_PATH)
 
 
 def worktree_evidence_key(directory: Path) -> str:
@@ -328,10 +335,12 @@ def load_validation_snapshot(
     *,
     diagnostics: list[str] | None = None,
 ) -> dict[str, Any]:
-    fingerprint = git_state_fingerprint(directory, diagnostics=diagnostics)
+    fingerprint = git_state_fingerprint(
+        directory, diagnostics=diagnostics, require_evidence_file=True
+    )
     if not fingerprint:
         return {}
-    path = Path(fingerprint["root"]) / ".opencode" / "runtime" / "validation-evidence.json"
+    path = Path(fingerprint["root"]) / os.fsdecode(EVIDENCE_RELATIVE_PATH)
     if not _safe_evidence_file(path):
         return {}
     try:

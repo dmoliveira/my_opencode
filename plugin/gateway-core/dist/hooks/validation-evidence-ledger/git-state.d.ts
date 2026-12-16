@@ -8,5 +8,6 @@ export interface GitStateFingerprint {
     digest: string;
 }
 export declare function captureGitStateFingerprint(directory: string): GitStateFingerprint | null;
+export declare function capturePersistedEvidenceFingerprint(directory: string): GitStateFingerprint | null;
 export declare function sameGitState(left: GitStateFingerprint | null | undefined, right: GitStateFingerprint | null | undefined): boolean;
 export {};
