@@ -94,11 +94,10 @@ gateway/sidebar activation.
 
 The experimental V2 execution sidebar is a separate, unconfigured TUI plugin
 under `plugin/gateway-sidebar-v2`. It reads the existing private, bounded status
-format for the displayed session's location. Its unit tests and isolated tmux
-smoke cover status updates and plugin unload/reload on OpenCode 2.2.6, 2.3.2,
-and 2.4.3. Private live smokes against separately installed, version-pinned
-`@opencode/cli` packages for all three versions rendered, refreshed, unloaded,
-and reloaded the sidebar without submitting a prompt; CI now pins all three.
+format for the displayed session's location. Isolated tmux smokes on OpenCode
+2.2.6, 2.3.2, 2.4.3 and 2.5.1 rendered, refreshed, unloaded and reloaded
+the sidebar without submitting a prompt. CI pins all four hosts and runs the
+host-independent typecheck and unit tests once.
 This is sidebar qualification only, not evidence of gateway security parity.
 Leave the sidebar unconfigured until the V2 gateway and its activation gates are
 complete.
@@ -109,8 +108,8 @@ ledger. It checks each session's actual location against its own plugin
 location and records generic milestones rather than tool output. Deletion and
 move cleanup are best-effort for sessions observed during that plugin lifetime;
 old entries remain bounded. A private-server smoke exercises a real V2 shell,
-session deletion and, on 2.2.6, the rendered sidebar. The smoke targets do not
-include 2.4.3. This adapter is not a V2 gateway entrypoint and does not enforce
+session deletion and, on 2.2.6, the rendered sidebar. The writer smoke targets
+2.2.5 and 2.2.6. This adapter is not a V2 gateway entrypoint and does not enforce
 or qualify security policy.
 
 ```sh

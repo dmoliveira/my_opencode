@@ -3,14 +3,14 @@
 import { isAbsolute } from "node:path"
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context } from "@opencode/plugin/tui/context"
-import { createEffect, createSignal, onCleanup } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import {
   statusForSession,
   type ExecutionStatusSnapshot,
 } from "./state-reader.ts"
 import { watchExecutionStatus } from "./status-watcher.ts"
 
-const SUPPORTED_OPENCODE_VERSIONS: ReadonlySet<string> = new Set(["2.2.6", "2.3.2", "2.4.3"])
+const SUPPORTED_OPENCODE_VERSIONS: ReadonlySet<string> = new Set(["2.2.6", "2.3.2", "2.4.3", "2.5.1"])
 
 function displayText(value: unknown, fallback: string): string {
   if (typeof value !== "string") return fallback
@@ -21,12 +21,13 @@ function displayText(value: unknown, fallback: string): string {
 function ExecutionView(props: { context: Context; sessionID: string }) {
   const [snapshot, setSnapshot] = createSignal<ExecutionStatusSnapshot | null>(null)
   const session = () => props.context.data.session.get(props.sessionID)
+  const directory = createMemo(() => session()?.location.directory)
 
   createEffect(() => {
-    const directory = session()?.location.directory
+    const path = directory()
     setSnapshot(null)
-    if (!directory || !isAbsolute(directory)) return
-    onCleanup(watchExecutionStatus(directory, setSnapshot))
+    if (!path || !isAbsolute(path)) return
+    onCleanup(watchExecutionStatus(path, props.sessionID, setSnapshot))
   })
 
   const status = () => statusForSession(snapshot(), props.sessionID)

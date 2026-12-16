@@ -10,6 +10,7 @@ import {
 // One watcher belongs to one rendered session location and never writes state.
 export function watchExecutionStatus(
   directory: string,
+  sessionID: string,
   update: (snapshot: ExecutionStatusSnapshot | null) => void,
 ): () => void {
   let rootWatcher: FSWatcher | undefined
@@ -20,7 +21,7 @@ export function watchExecutionStatus(
 
   const refresh = () => {
     const current = ++generation
-    void readExecutionStatus(directory).then((snapshot) => {
+    void readExecutionStatus(directory, sessionID).then((snapshot) => {
       if (!closed && current === generation) update(snapshot)
     }).catch(() => {
       if (!closed && current === generation) update(null)
