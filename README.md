@@ -1,106 +1,64 @@
-# my_opencode 🚀
+# [![my_opencode — OpenCode field guide](docs/pages/banner.webp)](https://dmoliveira.github.io/my_opencode/)
 
-![CI](https://img.shields.io/github/actions/workflow/status/dmoliveira/my_opencode/ci.yml?branch=main&label=CI)
-![Latest Release](https://img.shields.io/github/v/release/dmoliveira/my_opencode?label=latest%20release)
-![License](https://img.shields.io/github/license/dmoliveira/my_opencode)
+[![CI status on main][ci]][checks] [![Latest release][release]][latest] [![MIT license][license]](LICENSE) [![Open the field guide][docs]][guide]
 
-The repo uses `build` as the default agent. Work directly, with no automatic
-delegation, memory injection, retries, MCP connections or sidebar. OpenCode
-discovers the project's `AGENTS.md` and shared `.agents/skills` normally.
+[ci]: https://img.shields.io/github/actions/workflow/status/dmoliveira/my_opencode/ci.yml?branch=main&label=CI&style=flat-square&labelColor=152436&color=b7afff
+[checks]: https://github.com/dmoliveira/my_opencode/actions/workflows/ci.yml
+[release]: https://img.shields.io/github/v/release/dmoliveira/my_opencode?label=release&style=flat-square&labelColor=152436&color=ffbf89
+[latest]: https://github.com/dmoliveira/my_opencode/releases/latest
+[license]: https://img.shields.io/badge/license-MIT-8fc9ff?style=flat-square&labelColor=152436
+[docs]: https://img.shields.io/badge/docs-guide-6ee7c4?style=flat-square&labelColor=152436
+[guide]: https://dmoliveira.github.io/my_opencode/
 
-## Start here
+**A lean OpenCode setup for working across Git branches and sessions.**
+The project uses `build` as the default agent. Delegation, memory, plugins and MCP connections are opt-in.
 
-- **OpenCode V2:** [set up the lean profile](docs/quickstart.md#native-v2-profile)
-  for `/review` (read-only), `/check`, `/handoff` and `/pickup`.
-  In the terminal, use `/btw <question>` for a side question or `/fork`
-  to branch from an earlier message.
-  `make lean-v2-config` prints native JSON. For an existing setup,
-  [preview a workflow refresh](docs/quickstart.md#preview-a-workflow-refresh)
-  in a separate home. The V1 gateway cannot protect V2 sessions.
-- **OpenCode V1:** follow the [quickstart](docs/quickstart.md) for a managed
-  installation or a linked checkout. The tracked gateway build supplies the
-  tool, secret, dependency and worktree guards. The default hook set excludes
-  automatic continuation, prompt injection, delegation advice and retries.
-- **Upgrading:** existing global agents, commands, plugins and settings can
-  still load alongside the project. Check where `~/.config/opencode/my_opencode`
-  points before updating; it may be a separate checkout.
+**[🚀 Set up V2](docs/quickstart.md)** · [Upgrade](docs/quickstart.md#preview-a-workflow-refresh) · [Commands](https://dmoliveira.github.io/my_opencode/#commands) · [All guides](docs/index.md)
 
-Before editing, use a dedicated Git worktree on a task branch. Keep the primary
-checkout on `main` for inspection and sync. See the [worktree guide](docs/parallel-wt-playbook.md).
+## 🆕 What’s new
 
-## Optional tools
+- **[Unreleased on `main`](CHANGELOG.md#unreleased)** — use the V2 shortcuts below, [browse tasks](docs/ideas.md#browse-tasks) or [watch jobs in tmux](docs/parallel-wt-playbook.md#visible-jobs).
+- **[v0.4.22](docs/plan/release-notes-2026-04-18-v0-4-22.md)** — resumes stalled sessions and reduces false Git warnings. [Release history](docs/plan/v0.4-release-index.md)
 
-- [Async ideas](docs/ideas.md) — `/idea [p0–p3] <text>` uses GPT-6 Luna
-  to create or match Codememory tasks while the main session keeps working.
-  New ideas default to P2. Check `/idea pending` for blockers and retries,
-  or `/idea pickup` to send one ready idea to an idle session.
-- [Task browser](docs/ideas.md#browse-tasks) — `/tasks` shows open work in the
-  repo. Click [▼ Codememory](docs/ideas.md#codememory-sidebar) to fold the
-  task and idea counts. Try `/tasks ideas`, `/tasks session all` or
-  `/tasks closed` without a model call.
-- [Persistent mode](docs/persistent-mode.md) — use `/persistent` in OpenCode V2
-  for continuous improvement, a finite goal or monitoring. Pick 4h, 12h, 24h, 48h or 7d.
-  Use `/permissions` for one session or `/permissions global` to save a
-  default for all projects, with or without a goal.
-- [Codememory](docs/codememory-workflow.md) — `/pickup` shows the current
-  binding. Use `/pickup next`, `/pickup task_123` or `/pickup session_123`
-  for one other read. `/handoff` uses the chat; `/handoff task_123` adds task context.
-- [Historical review pilot](docs/quickstart.md#historical-review-pilot) — opt in
-  to `/eval` in this checkout to compare bug detection, noise and review cost.
-- [Code navigation](docs/quickstart.md#on-demand-code-navigation) — `make code-context`
-  for an outline, `make code-context MODE=symbol QUERY=changed_files` for
-  references or `python3 scripts/code_context.py show scripts/selftest.py run_script run_script_layered`
-  for related definitions under one output budget.
-- [Output views](docs/quickstart.md#filter-large-command-results) and
-  [parallel writer checks](docs/parallel-wt-playbook.md#explicit-v2-parallel-work)
-  use the shared checkout. `make integration-check` reports missing options.
-- [Visible jobs](docs/parallel-wt-playbook.md#visible-jobs) — `scripts/lean_panes.sh ai-oc-41-42-b19f358a`
-  shows CLI exits, task IDs and worker activity for one named tmux session.
-- `optional/commands.json` — legacy V1 template reference for the
-  [command handbook](docs/command-handbook.md). Run the Python backends
-  directly for deterministic output without a model turn.
-- `optional/skills/` — reference material outside automatic skill discovery.
-- `agent/` — optional V1 [specialist pack](docs/agents-playbook.md), including
-  `tasker`, `strategic-planner`, `ambiguity-analyst` and `plan-critic`.
-- `scripts/mcp_command.py` — legacy MCP configuration. All servers, including
-  Google Drive, start disabled. See [MCP controls](docs/command-handbook.md).
-- `plugin/gateway-core/` — V1 gateway source, checked-in distribution and tests.
-- `scripts/tui_config.py` — opt-in [V1 sidebar](docs/execution-status-sidebar.md).
+## ⚡ Your first change
 
-**Safety holds:** read the [quickstart](docs/quickstart.md) before using
-background jobs, live diagnostics, digest writers, ast-grep or Playwright CLI
-installation. Preserve their existing state.
+With the [lean V2 profile](profiles/lean-v2.json), type these in OpenCode:
 
-## Checks
+| Command | What happens |
+| --- | --- |
+| [`/check plan`](docs/lean-tools.md#validate-a-change) | Preview the checks without running them. |
+| [`/review`](docs/lean-tools.md#review-a-change) | Ask one read-only reviewer to look for bugs in local edits. |
+| [`/check`](docs/lean-tools.md#validate-a-change) | Test branch commits and uncommitted changes. |
+| [`/handoff`](docs/lean-tools.md#hand-off-work) | Summarize the chat for the next session, without tools. |
+| [`/pickup`](docs/codememory-workflow.md#choose-one-read) | Read the worktree’s task if you use Codememory. |
 
-Use `make check-changed` for local iteration. It compares against the merge
-base with local `origin/main`, then `main`, then `HEAD`. Set `CHECK_BASE=HEAD`
-for just staged, unstaged and untracked changes (`/check local`). Preview
-with `/check plan` or `/check local plan`. Targeted Python checks follow
-direct and indirect imports to affected tests. CI runs the full suite.
+Prefer the shell? Run `make check-changed` in this repo or [look up a shell equivalent](docs/tooling-quick-ref.md).
 
-`make validate-static` checks Python syntax, script reachability, configuration
-and documentation. `make validate` runs those checks before the test suite.
+## 🧰 Add what you need
 
-`make context BRIEF=1 CACHE=1` checks compaction headroom, checkpoint cost
-and uncached growth in one V2 service read. Use `BRIEF=1` alone for pressure
-or `CACHE=1` alone for individual peaks. `TOTALS=1` shows prompt use across
-compactions, by itself or alongside either view. `make context` also checks configuration.
-`make integration-check` checks shared links and `oc`. `make benchmark` compares
-workflows on a temporary database. All three run without a model request.
+- **[Ideas and tasks](docs/ideas.md)** — capture work with `/idea`, browse with `/tasks` or fold the [▼ Codememory sidebar](docs/ideas.md#codememory-sidebar). Browsing uses no model calls.
+- **[Persistent mode](docs/persistent-mode.md)** — use `/persistent` to finish a goal or monitor CI. Set access for [one session or all projects](docs/persistent-mode.md#session-permissions).
+- **[Code navigation](docs/lean-tools.md#on-demand-code-navigation)** — find definitions, callers and tests locally. [Filter large logs](docs/lean-tools.md#filter-large-command-results) or [check context use](docs/lean-tools.md#context-pressure-and-cache-reuse).
+- **[Visible jobs](docs/parallel-wt-playbook.md#visible-jobs)** — `scripts/lean_panes.sh` shows CLI exits and worker activity for a named tmux session.
 
-Full local checks:
+## 🛠️ Contributing
 
-```sh
-make validate
-make selftest
-npm --prefix plugin/gateway-core ci --ignore-scripts --no-audit --no-fund
-npm --prefix plugin/gateway-core run lint
-npm --prefix plugin/gateway-core test
-```
+Edit in a [task worktree](docs/parallel-wt-playbook.md#prepare-the-branch) and keep the primary checkout on `main`.
 
-The gateway test command rebuilds `dist/`. Include the matching output when
-changing TypeScript. `make validate` uses local checks; set
-`MY_OPENCODE_CHECK_PR_METADATA=1` to include the optional GitHub metadata check.
+[Local checks](docs/tooling-quick-ref.md#local-checks) · [Validation policy](docs/validation-policy.md) · [Performance measurements](docs/lean-harness.md)
 
-[Docs hub](docs/index.md) · [Shared playbook](https://github.com/dmoliveira/agents.md) · [Support](https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00)
+<details>
+<summary><strong>Maintaining an OpenCode V1 installation?</strong></summary>
+
+Start with [V1 setup](docs/quickstart.md#v1-installation) and the
+[safety holds](docs/quickstart.md#safety-holds-for-optional-tools).
+The V1 gateway does not protect V2 sessions.
+
+- `plugin/gateway-core/` — [gateway settings](docs/quickstart.md#v1-gateway-settings) and tracked build.
+- `scripts/mcp_command.py` — legacy MCP controls in the [V1 handbook](docs/command-handbook.md).
+- `scripts/tui_config.py` — optional [execution sidebar](docs/execution-status-sidebar.md).
+- The [specialist pack](docs/agents-playbook.md) includes `tasker`, `strategic-planner`, `ambiguity-analyst` and `plan-critic`.
+
+</details>
+
+[Shared instructions](https://github.com/dmoliveira/agents.md) · [Latest release][latest] · [Support the project](https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00)

@@ -1,5 +1,12 @@
 # Persistent mode for OpenCode V2
 
+**Persistent plugin** · [Enable](#enable) · [Permissions](#session-permissions) · [Steer](#steer-and-track-progress) · [Switch goals](#switch-between-goals) · [Recover](#interruptions-and-recovery)
+
+Use this plugin when a task needs more than one pass or a wait between
+checks. [GPT Ultra](#gpt-ultra) and permission controls also work without a running goal.
+
+## Start a run
+
 Use `/persistent` in an idle top-level session. Pick **4h, 12h, 24h, 48h
 or 7d**, choose a mode and describe the task. The first pass starts
 immediately. The deadline is a wall-clock limit including pauses and rest.

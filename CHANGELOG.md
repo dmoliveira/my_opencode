@@ -1,8 +1,15 @@
 # Changelog
 
-All notable changes to this project are documented in this file.
+[Latest release](https://github.com/dmoliveira/my_opencode/releases/latest) · [v0.4 release history](docs/plan/v0.4-release-index.md) · [All GitHub releases](https://github.com/dmoliveira/my_opencode/releases)
 
 ## Unreleased
+
+### OpenCode V2 on `main`
+
+- [Install the lean profile](docs/quickstart.md#native-v2-profile) for `/review`, `/check`, `/handoff` and `/pickup`.
+- [Capture an idea or browse tasks](docs/ideas.md) with the optional idea plugin. Fold the Codememory sidebar to hide counts.
+- [Run a bounded goal](docs/persistent-mode.md) or [check on a tmux job](docs/parallel-wt-playbook.md#visible-jobs).
+- [Find a command](https://dmoliveira.github.io/my_opencode/#commands) by task or source. The [V2 tool reference](docs/lean-tools.md) covers advanced examples.
 
 ### Adds
 - Added `pressure-escalation-guard` to block non-essential subagent task escalations under high continuation pressure, with blocker/critical override patterns.
@@ -202,6 +209,15 @@ All notable changes to this project are documented in this file.
 - Added `health_score_collector.py` backend for health signal collection, weighted score computation, drift suppression-state tracking, and runtime snapshot history persistence; marked Epic 26 Task 26.2 complete in the roadmap.
 - Added `/health` command integration with status/trend/drift reporting, JSON export outputs, doctor/install smoke wiring, and score-bucket remediation guidance; marked Epic 26 Task 26.3 complete in the roadmap.
 - Expanded health verification coverage for deterministic score stability, precise policy-drift attribution, and install-smoke drift refresh checks; marked Epic 26 Task 26.4 and exit criteria complete in the roadmap.
+
+## v0.4.22 - 2026-04-18
+
+### Fixes
+
+- Recovered stalled conversations and reduced false positives in protected-branch and dependency checks.
+- Restored local configuration and the docs summary after self-tests so release checks leave the checkout clean.
+
+[Release notes and validation](docs/plan/release-notes-2026-04-18-v0-4-22.md) · [Tagged source](https://github.com/dmoliveira/my_opencode/tree/v0.4.22)
 
 ## v0.2.0 - 2026-02-12
 

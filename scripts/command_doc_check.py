@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Validate command-handbook references against opencode command map."""
+"""Check V1 examples and the complete handbook index against optional/commands.json."""
 
 from __future__ import annotations
 
@@ -19,11 +18,11 @@ def load_known_commands() -> set[str]:
     return set(command_map) if isinstance(command_map, dict) else set()
 
 
-def parse_referenced_heads() -> set[str]:
+def parse_referenced_heads(text: str) -> set[str]:
     heads: set[str] = set()
     inside_block = False
     pattern = re.compile(r"^/([a-z0-9][a-z0-9\-]*)\b")
-    for line in HANDBOOK.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         if line.strip().startswith("```"):
             inside_block = not inside_block
             continue
@@ -42,21 +41,25 @@ def main() -> int:
         return 1
 
     known = load_known_commands()
-    referenced = parse_referenced_heads()
-    unknown = sorted(item for item in referenced if item not in known)
-    missing = sorted(item for item in known if item not in referenced)
+    examples, _, index = HANDBOOK.read_text(encoding="utf-8").partition(
+        "\n## Complete slash-command index\n"
+    )
+    indexed = parse_referenced_heads(index)
+    referenced = parse_referenced_heads(examples) | indexed
+    unknown = sorted(referenced - known)
+    missing = sorted(known - indexed)
 
     if unknown or missing:
         print("command-doc-check: FAIL")
         for item in unknown:
             print(f"- unknown command in handbook: /{item}")
         for item in missing:
-            print(f"- missing command in handbook: /{item}")
+            print(f"- missing command in handbook index: /{item}")
         return 1
 
     print("command-doc-check: PASS")
     print(f"references_checked: {len(referenced)}")
-    print(f"commands_covered: {len(known)}")
+    print(f"commands_covered: {len(indexed)}")
     return 0
 
 

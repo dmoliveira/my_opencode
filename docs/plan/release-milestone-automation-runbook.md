@@ -21,12 +21,6 @@ This runbook targets release-documentation milestones where code is already merg
 - Include a timeline table with: milestone, scope, PR link, merged timestamp, merge commit
 - Source merge metadata from `gh pr view <number> --json number,title,mergedAt,mergeCommit,url`
 
-- Refresh v0.4 index after adding milestone docs:
-
-```bash
-python3 scripts/update_release_index.py
-```
-
 2) Generate release-notes draft from milestone sources
 
 - Use `/release-train rollup` via script:
@@ -39,6 +33,7 @@ python3 scripts/release_train_command.py rollup \
 ```
 
 - Ensure `## Milestone Sources`, `## Included PRs`, and `## Validation Evidence` sections are present.
+- [Update the release links](#keep-the-release-version-current) once both documents exist.
 
 3) Run validation gates before publishing docs
 
@@ -168,49 +163,36 @@ Profile presets for publish planning:
 - release tag published with release-notes file
 - local `main` synced and clean after publish
 
-## v0.4.x Cadence Examples
+## Keep the release version current
 
-- `v0.4.2`: `docs/plan/v0.4.2-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-2.md`
-- `v0.4.3`: `docs/plan/v0.4.3-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-3.md`
-- `v0.4.4`: `docs/plan/v0.4.4-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-4.md`
-- `v0.4.5`: `docs/plan/v0.4.5-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-5.md`
-- `v0.4.6`: `docs/plan/v0.4.6-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-6.md`
-- `v0.4.7`: `docs/plan/v0.4.7-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-7.md`
-- `v0.4.8`: `docs/plan/v0.4.8-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-8.md`
-- `v0.4.9`: `docs/plan/v0.4.9-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-9.md`
-- `v0.4.10`: `docs/plan/v0.4.10-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-10.md`
-- `v0.4.11`: `docs/plan/v0.4.11-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-11.md`
-- `v0.4.12`: `docs/plan/v0.4.12-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-12.md`
-- `v0.4.13`: `docs/plan/v0.4.13-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-13.md`
-- `v0.4.14`: `docs/plan/v0.4.14-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-14.md`
-- `v0.4.15`: `docs/plan/v0.4.15-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-15.md`
-- `v0.4.16`: `docs/plan/v0.4.16-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-16.md`
-- `v0.4.17`: `docs/plan/v0.4.17-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-17.md`
-- `v0.4.18`: `docs/plan/v0.4.18-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-18.md`
-- `v0.4.19`: `docs/plan/v0.4.19-flow-milestones-changelog.md` + `docs/plan/release-notes-2026-03-01-v0-4-19.md`
-
-Reference index for all v0.4.x milestones: `docs/plan/v0.4-release-index.md`.
-
-Example dry-run verification evidence: `docs/plan/release-train-dry-run-verification-2026-03-01.md`.
-
-`release-index-update` verification snippet:
+1. Add a dated version heading to the [changelog](../../CHANGELOG.md). Move
+   only the changes in the tag out of **Unreleased**.
+2. Link the version and its notes in the [README](../../README.md) under
+   **What’s new**. Keep the README and Pages badges pointed at GitHub’s
+   latest release. Label work available only on `main` as unreleased.
+3. For v0.4.x, regenerate the [release history](v0.4-release-index.md) and
+   [publishing summary](docs-automation-summary.md) in order:
 
 ```bash
 make release-index-update
-git --no-pager diff -- docs/plan/v0.4-release-index.md
+make docs-automation-summary-update
+make docs-automation-check
+git --no-pager diff -- docs/plan/v0.4-release-index.md docs/plan/docs-automation-summary.md
 ```
 
-If no new milestone files were added, the diff should be empty.
+After publishing, compare `gh release view --json tagName,url` with the
+version shown on `main`. Verify that both the README and the release history
+open the correct notes. A tag can include files that never reached `main`.
 
-Wave-level consolidation template: `docs/plan/release-wave-rollup-template.md`.
+## Close a release wave
+
+[Dry-run example](release-train-dry-run-verification-2026-03-01.md) · [Rollup template](release-wave-rollup-template.md) · [Closure checklist](wave-closure-checklist-template.md)
 
 Wave-transition policy:
 
 - Close current wave only after all planned checklist items are complete and validation evidence is recorded.
 - Publish a closure artifact before opening the next minor plan scaffold.
 - Start the next wave in a fresh plan doc (for example `v2.1-...`) to avoid mixing scope across waves.
-
-Wave-closure checklist template: `docs/plan/wave-closure-checklist-template.md`.
 
 Wave linkage integrity check:
 

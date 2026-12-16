@@ -1,8 +1,9 @@
 # README Deep Notes
 
-This document contains detailed historical implementation notes moved out of the root README to keep the primary guide concise.
-
-Note: this archive includes historical implementation notes and may mention legacy or compatibility command forms alongside canonical ones. Use `docs/quickstart.md` and `docs/command-handbook.md` for the current operator-facing command surface.
+> [!NOTE]
+> **Historical archive.** Some installation and command examples below are
+> obsolete. Use the [quickstart](quickstart.md), [V2 reference](tooling-quick-ref.md)
+> or [V1 handbook](command-handbook.md) for current instructions.
 
 **Safety hold:** Background mutations, untrusted background-record reads, and
 live ast-grep installation, retries, recovery, or version probes are not safe
@@ -10,7 +11,7 @@ to run as examples. Live Playwright CLI installation and retries are also on
 hold. Preserve ast-grep journals and stages and the Playwright CLI cache.
 `/doctor`, `/doctor status`, and `/doctor run` also access the background store
 and its lock; avoid them on live state that must be preserved. Some health and
-swarm operations read background records. See `docs/command-handbook.md`.
+swarm operations read background records. See the [safety holds](quickstart.md#safety-holds-for-optional-tools).
 
 ## Roadmap plan 🗺️
 

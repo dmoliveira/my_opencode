@@ -1,82 +1,82 @@
-# Tooling Quick Reference
+# ⚡ Command quick reference
 
-Use the commands relevant to the current task. See the [quickstart](quickstart.md)
-for installation and restrictions on live diagnostics.
+Type `/` commands in **OpenCode**. Run `make`, `python3` and `oc` in a **shell**.
+The [lean V2 profile](quickstart.md#native-v2-profile) adds four shortcuts.
+The shell commands below work directly, without a model turn.
 
-## Core references
+## Review and test
 
-- `docs/index.md`
-- `docs/codememory-workflow.md`
-- `docs/codememory-conventions.md`
-- `docs/github-cli.md`
-- `docs/validation-policy.md`
-- `docs/iterative-testing-workflow.md`
-- `docs/concise-communication-workflow.md`
-- `docs/orchestration-advanced.md`
+| OpenCode V2 | Shell in this repo |
+| --- | --- |
+| `/review` | `~/.local/bin/opencode-review` (diff preview only) |
+| `/review staged` | `~/.local/bin/opencode-review staged` |
+| `/check plan` | `python3 -B scripts/check_changed.py --plan` |
+| `/check` | `make check-changed` |
+| `/check local plan` | `python3 -B scripts/check_changed.py --base HEAD --plan` |
+| `/check local` | `make check-changed CHECK_BASE=HEAD` |
 
-## Canonical instruction file
+**Which scope?** `/review` starts with uncommitted changes; `/review branch`
+looks at commits. `/check` includes both. Add `local` to check just the index,
+working tree and non-ignored new files.
+[Review one file or hunk →](lean-tools.md#review-a-change)
 
-- Repo-root `AGENTS.md` is the source of truth.
-- Runtime mirrors such as `my_opencode/AGENTS.md` should resolve to the repo-root file via symlink.
+## Keep your place
 
-## High-value commands in this repo
+| Need | Try | Requires |
+| --- | --- | --- |
+| A one-off answer outside chat history | `/btw Why did that fail?` | [V2 terminal](quickstart.md#side-questions) |
+| A separate conversation | `/fork` from a message or `/new` from scratch | V2 terminal |
+| A summary of this chat | `/handoff` | [Lean profile](lean-tools.md#hand-off-work) |
+| A saved task or worktree binding | `/pickup task_123` or `/pickup` | Lean profile + [Codememory](codememory-workflow.md#choose-one-read) |
+| A request for later | `/idea Add CSV export to orders` | [Ideas plugin](ideas.md#enable) |
+| A list of open tasks | `/tasks` | [Ideas plugin](ideas.md#browse-tasks) |
+| A goal or a CI monitor | `/persistent` | [Persistent plugin](persistent-mode.md#enable) |
+| Access for this session | `/permissions` | [Persistent plugin](persistent-mode.md#session-permissions) |
 
-- `/btw <question>`: ask about this conversation without extending its history (V2 TUI)
-- `/fork`: branch from a message for a multi-turn detour; `/new`: start fresh
-- `make help`: list available targets
-- `make check-changed`: check the current branch and working tree locally
-- `make check-changed CHECK_BASE=HEAD`: check just the working tree and index
-- `python3 scripts/check_changed.py --plan`: list checks without running them
-- `make lean-v2-config`: render the [native V2 profile](quickstart.md#native-v2-profile)
-- `make context`: inspect V2 usage, instructions, integrations and profile drift
-- `make integration-check OC_SOURCE=/path/to/codememory`: verify the installed build against source
-- `make benchmark`: time recovery and discovery on a disposable SQLite fixture
-- `make validate`: validate scripts and JSON config
-- `make selftest`: run deterministic command self-tests
-- `make install-test`: run installer smoke test in a temp `HOME`
-- `make doctor` / `make doctor-json`: runtime/plugin diagnostics
-- `make gateway-status` / `make gateway-doctor`: gateway plugin status and diagnostics
-- `make devtools-status`: external productivity tooling status
-- `make release-check`: verify release prerequisites
+## Inspect the workspace
 
-`check-changed` uses the local merge base without fetching. It checks branch,
-index and worktree changes separately, so a reversal cannot hide an earlier
-change. It skips whitespace checks for empty ranges. It selects docs
-checks, matching Python tests and affected plugin packages. Unmapped changes
-and shared configuration fall back to `make validate`; installer and command
-catalog changes also run `make selftest`. Plugin checks use the dependencies
-already installed for that package. On failure, rerun the printed command
-for the unabridged log.
+| Shell | Use it for |
+| --- | --- |
+| `make help` | List available targets. |
+| `make lean-v2-config` | Print the native profile without applying it. |
+| `make context` | Compare live settings, instructions and installed helpers with the profile. |
+| `make context BRIEF=1 CACHE=1` | Check [room before compaction and cache reuse](lean-tools.md#context-pressure-and-cache-reuse). Add `TOTALS=1` for the whole session. |
+| `make code-context` | [Outline a file](lean-tools.md#on-demand-code-navigation); defaults to `scripts/check_changed.py`. |
+| `scripts/lean_panes.sh ai-oc-41-42-b19f358a` | [Check visible jobs](parallel-wt-playbook.md#visible-jobs). Substitute the exact tmux group name. |
+| `make integration-check` | Verify shared links and `oc`. Add `OC_SOURCE=/path/to/codememory` to compare the installed build with source. |
+| `make benchmark` | Time task recovery and discovery on a disposable SQLite fixture. |
 
-## Optional Codememory commands
+## Local checks
 
-- `oc pickup --task <task_id>`: known task (`/pickup task_123`)
-- `oc pickup --session <session_id>`: known session (`/pickup session_123`)
-- `oc current`: worktree binding (`/pickup` or `/pickup current`)
-- `oc next --limit 3`: recommendation and preview (`/pickup next`)
-- `oc resume --task <task_id> --limit 5`: expand file history only when needed
-- `oc add task "<title>" ...`
-- `oc add session "<title>" --task <task_id> --worktree . --branch <branch> ...`
-- `oc report improvement "<title>" --body "<context>" ...`
+Start with `make check-changed`. On failure, follow the printed command
+or [read the saved log](lean-tools.md#replay-a-failure). Only the final
+`check-changed: PASS` confirms that the whole selection passed.
+
+- `make validate-static` — check syntax, configuration, docs and script references.
+- `make validate` — run static checks and the full Python suite.
+- `make selftest` — exercise deterministic command workflows.
+- `make install-test` — smoke-test the installer in a temporary home.
+- `make release-check` — check release prerequisites.
+
+For a V1 gateway change, also run:
+
+```sh
+npm --prefix plugin/gateway-core ci --ignore-scripts --no-audit --no-fund
+npm --prefix plugin/gateway-core run lint
+npm --prefix plugin/gateway-core test
+```
+
+Tests rebuild `dist/`. Include matching output with TypeScript changes.
+To include GitHub metadata in validation, set `MY_OPENCODE_CHECK_PR_METADATA=1`.
 
 ## Git and GitHub fast path
 
-- `git fetch --all --prune --quiet`
-- `git status --short --branch`
-- `gh pr view --json number,title,headRefName,mergeStateStatus`
-- `gh issue list --state open --limit 20 --json number,title,state,url`
-- `gh repo view --json name,defaultBranchRef`
+```sh
+git status --short --branch
+git --no-pager diff --stat
+git --no-pager diff --check
+gh pr view --json number,title,headRefName,mergeStateStatus
+gh issue list --state open --limit 20 --json number,title,state,url
+```
 
-## Search and doc review helpers
-
-- `rg -n "pattern" docs -g "*.md"`
-- `fd -e md docs`
-- `git --no-pager diff --stat`
-- `git --no-pager diff --check`
-
-## Local execution defaults
-
-- Prefer JSON or machine-readable output first when a command supports it.
-- Prefer worktree branches over editing the protected main project folder.
-- Keep shell commands non-interactive and CI-safe.
-- Use the smallest validation bundle that matches the active slice.
+[GitHub CLI patterns](github-cli.md) · [Tracking work with `oc`](codememory-workflow.md#start-and-finish-tracked-work) · [V1 commands and restrictions](command-handbook.md) · [All guides](index.md)

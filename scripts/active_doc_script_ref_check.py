@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Ensure active operator docs do not reference missing scripts/*.py files."""
 
 from __future__ import annotations
@@ -12,6 +11,7 @@ ACTIVE_DOCS = [
     REPO_ROOT / "README.md",
     REPO_ROOT / "docs" / "index.md",
     REPO_ROOT / "docs" / "quickstart.md",
+    REPO_ROOT / "docs" / "lean-tools.md",
     REPO_ROOT / "docs" / "command-handbook.md",
     REPO_ROOT / "docs" / "operator-playbook.md",
     REPO_ROOT / "docs" / "tooling-quick-ref.md",
