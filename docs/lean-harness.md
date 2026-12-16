@@ -2380,6 +2380,29 @@ and explicit override settings. Fresh-cache runs used layered JSONC.
 Status output and exits matched, and no settings files changed. These
 timings measure status, not edits or hook execution.
 
+### Configuration writers and hook audits
+
+The settings writer loads argument parsing only for its provisioning CLI.
+On macOS, ASCII paths need only case folding; other paths still use NFD
+normalization before folding. Lock tokens and staging names use the same
+32 and 16 bytes of OS randomness, respectively, encoded as lowercase hex.
+
+On macOS against `903165d2`, 180 paired warm runs on Python 3.11, 3.12
+and 3.14 covered creating and appending to a hook audit and changing a
+quality profile. Median paired elapsed time fell 5.9%, CPU time 8.0% and
+peak RSS 4.1%. Both execution orders improved. Output, file contents and
+modes matched after normalizing fixture paths and timestamps. Another 18
+pairs with fresh bytecode caches saved 12.5% elapsed time; 36 same-version
+controls measured a 1.2% decrease.
+
+As with the Gateway, a contender can observe the owner token after unlink.
+It treats zero links as incomplete and skips the poll only if the lock
+directory has disappeared. The deadline and exclusive `mkdir` still apply.
+In a two-writer fixture, 36 previously rejected zero-link handoffs succeeded.
+Across 108 other handoffs timed during token lookup, open or verification,
+redundant polls fell from 108 to zero and median elapsed time fell from
+34.4 to 9.3 ms. This measures owner turnover, not ordinary write latency.
+
 ### Gateway writer handoff
 
 When a Gateway writer releases its lock during another writer's token

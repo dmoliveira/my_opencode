@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-import argparse
 import copy
 import hashlib
 import json
 import math
 import os
-import secrets
 import stat
 import sys
 import threading
 import time
-import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Literal, Sequence
@@ -646,11 +643,11 @@ def _lock_name(key: str) -> str:
     return f"{hashlib.sha256(key.encode('utf-8')).hexdigest()}.lock"
 
 
-def _inspect_lock(path: Path) -> str:
+def _stat_lock_directory(path: Path) -> os.stat_result | None:
     try:
-        metadata = path.lstat()
+        return path.lstat()
     except FileNotFoundError:
-        return "missing"
+        return None
     except OSError as cause:
         raise _transaction_error(
             "config_lock_unsafe",
@@ -658,6 +655,12 @@ def _inspect_lock(path: Path) -> str:
             phase="lock_acquire",
             cause=cause,
         )
+
+
+def _inspect_lock(path: Path) -> str:
+    metadata = _stat_lock_directory(path)
+    if metadata is None:
+        return "missing"
     if (
         not stat.S_ISDIR(metadata.st_mode)
         or metadata.st_uid != os.geteuid()
@@ -709,7 +712,7 @@ def _inspect_lock(path: Path) -> str:
         if (
             not stat.S_ISREG(token_metadata.st_mode)
             or token_metadata.st_uid != os.geteuid()
-            or token_metadata.st_nlink != 1
+            or token_metadata.st_nlink not in {0, 1}
             or stat.S_IMODE(token_metadata.st_mode) & 0o077
             or token_metadata.st_size > 65
         ):
@@ -718,8 +721,11 @@ def _inspect_lock(path: Path) -> str:
                 "config lock token is unsafe",
                 phase="lock_acquire",
             )
+        # A concurrent release can unlink the token during stat. Never open
+        # that inode or infer from it that the directory is gone.
         if (
-            stat.S_IMODE(token_metadata.st_mode) != PRIVATE_FILE_MODE
+            token_metadata.st_nlink == 0
+            or stat.S_IMODE(token_metadata.st_mode) != PRIVATE_FILE_MODE
             or token_metadata.st_size < 65
         ):
             return "initializing"
@@ -770,9 +776,8 @@ def _inspect_lock(path: Path) -> str:
                 phase="lock_acquire",
                 cause=cause,
             )
-        try:
-            current = path.lstat()
-        except FileNotFoundError:
+        current = _stat_lock_directory(path)
+        if current is None:
             return "missing"
         if (current.st_dev, current.st_ino) != (metadata.st_dev, metadata.st_ino):
             return "initializing"
@@ -813,6 +818,10 @@ def _acquire_lock(path: Path, deadline: float) -> _OwnedLock:
             break
         except FileExistsError:
             state = _inspect_lock(path)
+            # An incomplete publication may instead be a retiring owner.
+            # Only skip the poll after removal; mkdir still decides ownership.
+            if state == "initializing" and _stat_lock_directory(path) is None:
+                state = "missing"
             if time.monotonic() >= deadline:
                 raise _transaction_error(
                     "config_lock_timeout",
@@ -850,7 +859,7 @@ def _acquire_lock(path: Path, deadline: float) -> _OwnedLock:
             )
         identity = (metadata.st_dev, metadata.st_ino)
         active.add(key)
-        token = (secrets.token_hex(32) + "\n").encode("ascii")
+        token = (os.urandom(32).hex() + "\n").encode("ascii")
         token_fd = os.open(
             path / LOCK_OWNER_TOKEN,
             os.O_WRONLY
@@ -1169,9 +1178,13 @@ def _load_discovery(discovery: _LayeredDiscovery) -> dict[str, Any]:
 
 def _canonical_path_key(path: Path) -> str:
     key = os.fspath(path)
-    if sys.platform == "darwin":
-        key = unicodedata.normalize("NFD", key).casefold()
-    return key
+    if sys.platform != "darwin":
+        return key
+    if not key.isascii():
+        import unicodedata
+
+        key = unicodedata.normalize("NFD", key)
+    return key.casefold()
 
 
 def _same_target_authority(left: _PathSnapshot, right: _PathSnapshot) -> bool:
@@ -1316,7 +1329,7 @@ def _stage_configs(
                     "config target parent changed before staging",
                     phase="stage",
                 )
-            plan.stage_name = f"{STAGE_PREFIX}{secrets.token_hex(16)}"
+            plan.stage_name = f"{STAGE_PREFIX}{os.urandom(16).hex()}"
             stage_fd = os.open(
                 plan.stage_name,
                 os.O_WRONLY
@@ -2258,7 +2271,7 @@ def provision_config_symlink(
             | getattr(os, "O_DIRECTORY", 0)
             | getattr(os, "O_NOFOLLOW", 0),
         )
-        stage_name = f".my-opencode-link.stage-{secrets.token_hex(16)}"
+        stage_name = f".my-opencode-link.stage-{os.urandom(16).hex()}"
         try:
             os.symlink(raw_target, stage_name, dir_fd=parent_fd)
             changed = True
@@ -2519,6 +2532,8 @@ def provision_config_move(
 
 
 def _main(argv: Sequence[str]) -> int:
+    import argparse
+
     parser = argparse.ArgumentParser(prog="config_layering.py")
     subparsers = parser.add_subparsers(dest="command", required=True)
     provision = subparsers.add_parser("provision-link")

@@ -462,6 +462,52 @@ class LayeredConfigTransactionTest(unittest.TestCase):
             )
             self.assertFalse(lock_path.exists())
 
+    def test_contender_observes_owner_release_during_token_lookup(self) -> None:
+        for observation in ("missing", "unlinked", "directory_remains", "expired"):
+            with (
+                self.subTest(observation=observation),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                lock = Path(tmp) / "config.lock"
+                lock.mkdir(mode=PRIVATE_DIRECTORY_MODE)
+                token = lock / LOCK_OWNER_TOKEN
+                token.write_bytes(b"a" * 64 + b"\n")
+                token.chmod(PRIVATE_FILE_MODE)
+                real_stat = os.stat
+
+                def release_during_lookup(name, *args, **kwargs):
+                    if name != LOCK_OWNER_TOKEN or "dir_fd" not in kwargs:
+                        return real_stat(name, *args, **kwargs)
+                    with token.open("rb") as owner:
+                        token.unlink()
+                        if observation != "directory_remains":
+                            lock.rmdir()
+                        if observation == "missing":
+                            return real_stat(name, *args, **kwargs)
+                        return os.fstat(owner.fileno())
+
+                with (
+                    mock.patch.object(os, "stat", release_during_lookup),
+                    mock.patch.object(time, "sleep") as wait,
+                ):
+                    if observation in ("directory_remains", "expired"):
+                        with self.assertRaises(ConfigTransactionError) as raised:
+                            _acquire_lock(lock, time.monotonic())
+                        self.assertEqual(
+                            "config_lock_timeout", raised.exception.reason_code
+                        )
+                        self.assertEqual(
+                            observation == "directory_remains", lock.is_dir()
+                        )
+                    else:
+                        held = _acquire_lock(lock, time.monotonic() + 5)
+                        try:
+                            self.assertEqual(held.token, token.read_bytes())
+                        finally:
+                            _release_lock(held)
+                        self.assertFalse(lock.exists())
+                    wait.assert_not_called()
+
     def test_lock_token_rejects_stable_unsafe_and_malformed_entries(self) -> None:
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp)
@@ -668,6 +714,22 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                 )
             self.assertEqual("config_alias_collision", raised.exception.reason_code)
             self.assertEqual([], calls)
+
+    def test_darwin_unicode_alias_fails_before_mutation(self) -> None:
+        with (
+            self.isolated() as (root, _home, _project),
+            mock.patch("config_layering.sys.platform", "darwin"),
+        ):
+            mutate = mock.Mock()
+            with self.assertRaises(ConfigTransactionError) as raised:
+                edit_config_batch(
+                    (
+                        ConfigFileParticipant(root / "Caf\u00e9.json", mutate),
+                        ConfigFileParticipant(root / "cafe\u0301.json", mutate),
+                    )
+                )
+            self.assertEqual("config_alias_collision", raised.exception.reason_code)
+            mutate.assert_not_called()
 
     def test_destination_and_stage_swaps_fail_before_replacement(self) -> None:
         with self.isolated() as (root, _home, _project):
