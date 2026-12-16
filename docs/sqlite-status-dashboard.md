@@ -62,5 +62,6 @@ Default output contains absolute local paths and storage metadata and is
 it does not make sizes, permissions, health or retention metadata automatically
 safe to share. No session IDs, prompts, messages, SQL rows, owner error text,
 database URLs or secret values are included in this concise view. Inspect any
-support artifact locally before sharing. The separate `/session search --redact`
-and `/session handoff --redact` contracts remain the supported share-safe paths.
+support artifact locally before sharing. For session details use the redacted
+reports from `python3 scripts/session_command.py search --redact` or
+`python3 scripts/session_command.py handoff --redact`.

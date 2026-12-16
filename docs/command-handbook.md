@@ -26,10 +26,10 @@ All bundled MCP servers start disabled.
 
 ## Standalone scripts
 
-Run Python tools from the checkout. Some of their usage messages use short
-command labels. For example, `session doctor` means
-`python3 scripts/session_command.py doctor --json`. These scripts do not
-register additional shortcuts in OpenCode.
+Run Python tools from the checkout. Some usage messages and older contracts
+use short labels such as `/session doctor`. Run that example in the shell as
+`python3 scripts/session_command.py doctor`. These scripts do not register
+additional shortcuts in OpenCode.
 
 ### Session digests
 

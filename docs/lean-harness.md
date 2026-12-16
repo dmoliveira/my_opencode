@@ -2,6 +2,8 @@
 
 Looking for commands? Start with the [quick reference](tooling-quick-ref.md).
 This notebook records how the workflows were tested and what the results mean.
+Measurements for the V1 installer, gateway and command templates refer to the
+[historical integration](https://github.com/dmoliveira/my_opencode/tree/v1.0.0).
 
 | Question | Evidence |
 | --- | --- |

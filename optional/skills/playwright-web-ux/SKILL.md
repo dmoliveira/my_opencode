@@ -11,7 +11,7 @@ Validate the real implemented web experience in-browser and produce concrete UX 
 - Consider Playwright MCP when its integrated network, storage, assertion, vision, or protocol tools are useful and its state effects are acceptable.
 - Keep the same quality bar in both paths: deterministic state setup, user-visible assertions, and evidence-backed findings.
 
-**Safety hold:** Do not run live `/devtools install playwright-cli` or retry it.
+**Safety hold:** Do not run live `python3 scripts/devtools_command.py install playwright-cli` or retry it.
 Preserve the existing Playwright CLI cache, npm config, and attestation files
 until cache-write authority and no-clobber publication are qualified. See
 `docs/command-handbook.md`. This hold does not qualify MCP or `npx` as safe

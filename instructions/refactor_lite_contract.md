@@ -1,18 +1,18 @@
-# /refactor-lite Command Contract (E3-T1)
+# Refactor Lite Command Contract (E3-T1)
 
-This contract defines the behavior of `/refactor-lite` before backend implementation.
+This contract defines the behavior of the standalone refactoring tool.
 
 ## Syntax
 
 Primary form:
 
 ```text
-/refactor-lite <target> [--scope <path|glob>] [--strategy safe|balanced|aggressive] [--dry-run] [--json]
+python3 scripts/refactor_lite_command.py <target> [--scope <path|glob>] [--strategy safe|balanced|aggressive] [--dry-run] [--json]
 ```
 
 Shortcuts:
 
-- `/refactor-lite <target>` defaults to `--strategy safe` and inferred scope from current repo.
+- The tool defaults to `--strategy safe` and inferred scope from the current repo.
 - `--scope` accepts comma-separated file paths or globs (`src/**/*.py,tests/**`).
 - `--dry-run` prints plan and validation steps without writing changes.
 
@@ -68,5 +68,4 @@ JSON mode (`--json`):
 ## Non-goals for Task 3.1
 
 - No code edits/execution backend yet.
-- No command registration in `opencode.json` yet.
 - No AST/LSP integration yet (covered by later epics/tasks).
