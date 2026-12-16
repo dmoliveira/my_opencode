@@ -7,7 +7,7 @@ feature; it does not depend on gateway activation.
 
 - Implement a TUI-only V2 plugin at `plugin/codememory-dashboard-v2`, exporting
   `./tui` and using `@opencode/plugin/tui`.
-- Start with OpenCode **2.4.3** as the only supported host. The existing
+- Support OpenCode **2.4.3** and **2.5.1**. The existing
   execution sidebar's qualification on 2.2.6 and 2.3.2 covers its slot API,
   not the `session.panel` API. Add another exact host version only after its
   pinned SDK typecheck and isolated live smoke pass.
@@ -133,4 +133,4 @@ including rejected commands, malformed output, timeouts, and output limits.
 The isolated no-model TUI smoke must use a disposable HOME/config and a
 disposable Codememory store, verify the rendered epics and next-task state, and
 confirm the graph is unchanged after refresh and unload. Run it against the
-exact pinned OpenCode 2.4.3 host before claiming support.
+exact pinned OpenCode host before claiming support for that version.
