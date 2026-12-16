@@ -11,6 +11,48 @@ requested parallel work.
 3. Never `git checkout` or `git switch` the main project folder onto a task branch.
 4. Treat linked worktrees as the normal editing surface; only block them when that linked worktree itself is on a protected branch.
 
+## Visible jobs
+
+For a long check, use [background shell](https://opencode.ai/docs/tools/#shell)
+and continue independent work. OpenCode V2 notifies the parent on completion.
+Use tmux for a live terminal or reconnecting. For example:
+
+> Run the integration tests in a visible pane while you review the docs.
+> Give me the attach command and verify the result when you're done.
+
+Follow the shared [CLI recipe](https://github.com/dmoliveira/agents.md/blob/main/docs/cli-panes.md)
+or, for requested parallel AI work, the [worker guide](https://github.com/dmoliveira/agents.md/blob/main/docs/opencode-panes.md).
+Resolve both beside the real `AGENTS.md`. Record the full `ai-oc-<task>-<run>`
+name and stable `%pane` IDs. Use the exact name from the launch receipt:
+
+```sh
+scripts/lean_panes.sh ai-oc-41-42-b19f358a
+```
+
+```text
+ai-oc-41-42-b19f358a
+%7 worker-41-parser view-pid=932 task_23 ses_example running
+%8 cli-tests exit=7 task_24
+```
+
+This reads one to eight panes tagged `@oc_task=cli-…` or `worker-…` on
+the current tmux server. `@oc_task_id` is optional; reuse an existing
+[Codememory task](codememory-workflow.md#start-and-finish-tracked-work).
+The command reads no screen contents or tracker records. Check once at a
+milestone. Its exit code describes the snapshot, not the tests.
+
+- **CLI:** `pid` means live; `exit` or `signal` describes the retained
+  process. Confirm the expected output. Use the CLI's own control interface.
+- **Worker:** `view-` describes the terminal only. One `GET /api/session/active`
+  on the shared V2 service checks all tagged `@oc_session` IDs. `not-active`
+  does not establish success. For `unknown`, check the service, `jq` and
+  GNU `timeout` or `gtimeout`.
+  Verify the session, worktree, outstanding input and result before acting.
+  Steer by `ses_…`, never by typing into a pane.
+
+For the timing and model costs behind these defaults, see the
+[local comparison](lean-harness.md#overlapping-waits).
+
 ## Explicit V2 parallel work
 
 Keep routine tasks in the parent. For a requested split, identify two
