@@ -50,7 +50,7 @@ async function fixture(storage = new Map(), now = start, directory = "/work", pr
     rpc: { register: async (_, handlers) => {
       rpc = handlers
       return { events: { emit: async (name, data) => {
-        if (name === "changed") changes.push(data.sessionID)
+        if (name === "changed") changes.push(data.global ? "*" : data.sessionID)
         if (name === "notice") notices.push(data)
         if (name === "permissions") permissions.push(data)
       } } }
@@ -158,6 +158,76 @@ test("Full access keeps denies, survives reload and restores existing rules on D
   await restarted.unload()
 })
 
+test("global permissions reach open and new projects, survive reload, and can be cleared from either", async () => {
+  const first = await fixture(new Map(), start, "/one", "global-one")
+  const other = await fixture(first.storage, start, "/two", "global-two")
+  expect(await other.evaluate("shell")).toBe("ask")
+  await first.access("global")
+  expect(first.permissions.at(-1)).toMatchObject({ open: true, global: true, mode: "default" })
+  await first.access("global allow")
+  expect(await other.evaluate("external_directory")).toBe("allow")
+  expect(await other.evaluate("shell", "blocked", "deny")).toBe("deny")
+  expect(first.changes).toEqual(["*"])
+  await first.event("session.deleted")
+  await first.unload()
+
+  const fresh = await fixture(first.storage, start, "/three", "global-three")
+  expect(await fresh.status("new")).toEqual({ state: "off", globalAccess: "full" })
+  await fresh.access("global status", "new")
+  expect(fresh.permissions.at(-1)).toMatchObject({ open: false, global: true, globalAccess: "full" })
+  for (const invalid of ["global full extra", "global constructor", "global deny all", "global global"]) {
+    await fresh.access(invalid, "new")
+  }
+  expect(fresh.changes).toEqual([])
+  await fresh.access("global deny", "new")
+  expect(await other.evaluate("shell")).toBe("deny")
+  expect(await other.evaluate("read", ".env")).toBe("deny")
+  expect(await other.evaluate("edit", "ok", "allow")).toBe("allow")
+  await other.access("global default")
+  expect(await fresh.evaluate("shell")).toBe("ask")
+  expect(await fresh.status()).toEqual({ state: "off" })
+  expect([...first.calls, ...other.calls, ...fresh.calls]).toEqual([])
+  await Promise.all([other.unload(), fresh.unload()])
+})
+
+test("session overrides win until reset, and in-flight tools follow the latest global mode", async () => {
+  const f = await fixture()
+  await f.access("read-only")
+  await f.access("global auto", "b")
+  expect(await f.status()).toEqual({ state: "off", access: "read-only", globalAccess: "auto" })
+  await expect(f.beforeTool("shell")).rejects.toThrow("Read-only")
+  await f.access("default")
+  expect(await f.evaluate("shell")).toBe("allow")
+  expect(await f.evaluate("read", ".env")).toBe("ask")
+  const get = f.session.get
+  f.session.get = async () => { throw new Error("session lookup unavailable") }
+  expect(await f.tools(["read", "shell"])).toContain("shell")
+  await f.beforeTool("shell")
+  expect(await f.evaluate("shell")).not.toBe("allow")
+  f.session.get = get
+  await f.access("global read-only", "b")
+  await expect(f.beforeTool("shell")).rejects.toThrow("Read-only")
+  expect(await f.tools(["read", "shell"])).toEqual(["read"])
+  await f.unload()
+})
+
+test("global grants exclude children and failed updates do not report success", async () => {
+  const f = await fixture()
+  await f.access("global full")
+  f.info.parentID = "parent"
+  expect(await f.evaluate("shell")).toBe("ask")
+  await f.access("global deny")
+  expect(f.notices.at(-1).message).toContain("top-level")
+  f.info.parentID = undefined
+  expect(await f.evaluate("shell")).toBe("allow")
+  f.store.set = async () => { throw new Error("out of space") }
+  await f.access("global deny")
+  expect(f.notices.at(-1).message).toContain("/permissions status")
+  expect(f.changes).toEqual(["*"])
+  expect(await f.evaluate("shell")).toBe("allow")
+  await f.unload()
+})
+
 test("Read-only blocks previously advertised tools, including nested and custom tools", async () => {
   const f = await fixture()
   const inspect = ["read", "glob", "grep", "webfetch", "websearch", "question"]
@@ -179,10 +249,10 @@ test("Read-only blocks previously advertised tools, including nested and custom 
 test("only decisions that access mode can change read storage", async () => {
   const f = await fixture()
   const inspect = ["read", "glob", "grep", "webfetch", "websearch", "question"]
+  await f.access("full")
   const get = f.store.get
   let reads = 0
   f.store.get = async key => { reads++; return get(key) }
-  await f.access("full")
   expect(await f.tools([])).toEqual([])
   expect(await f.tools(inspect)).toEqual(inspect)
   for (const action of [...inspect, "external_directory"]) {

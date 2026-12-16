@@ -37,7 +37,9 @@ function Indicator(props: { ctx: Plugin.Context; sessionID: string }) {
       location: { directory: path }, signal,
     }) as Promise<Status>, setStatus)
     const unsubscribe = api.events.on("changed", event => {
-      if (event.data.sessionID === sessionID && event.location.directory === path) reader.invalidate()
+      if (event.data.global || (event.data.sessionID === sessionID && event.location.directory === path)) {
+        reader.invalidate()
+      }
     })
     const reloaded = props.ctx.data.on("plugin.updated", event => {
       if (!event.location || event.location.directory === path) void reader.refresh()
@@ -57,7 +59,7 @@ function Indicator(props: { ctx: Plugin.Context; sessionID: string }) {
     if (value.state === "off") return
     const tick = () => {
       const current = Date.now()
-      if (current >= value.deadline) setStatus({ state: "off", access: value.access })
+      if (current >= value.deadline) setStatus({ state: "off", access: value.access, globalAccess: value.globalAccess })
       else setNow(current)
     }
     const timer = setInterval(tick, 10_000)
@@ -71,11 +73,11 @@ function Indicator(props: { ctx: Plugin.Context; sessionID: string }) {
     return line && current.state !== "off" ? `${line} · ends ${localTime.format(current.deadline)}` : ""
   })
   const color = () => status().state === "paused" ? props.ctx.theme.text.feedback.warning.base : props.ctx.theme.text.muted
-  const access = createMemo(() => status().access)
+  const access = createMemo(() => status().access ?? status().globalAccess)
   return (
     <>
       <Show when={access()}>{mode =>
-        <text fg={props.ctx.theme.text.muted}>Permissions · <b>{accessModes[mode()].title}</b> · /permissions</text>
+        <text fg={props.ctx.theme.text.muted}>Permissions · <b>{accessModes[mode()].title}</b>{status().access ? "" : " (global)"} · /permissions</text>
       }</Show>
       <Show when={label()}>
         <text fg={color()}><b>∞ </b>{label()}</text>
@@ -85,13 +87,22 @@ function Indicator(props: { ctx: Plugin.Context; sessionID: string }) {
   )
 }
 
-async function showPermissions(ctx: Plugin.Context, sessionID: string, directory: string, mode: Access) {
-  const selected = await ctx.ui.dialog.select<Access>({
-    title: "Permissions · this session",
-    current: mode,
-    options: (Object.keys(accessModes) as Access[]).map(value => ({ value, ...accessModes[value] })),
+async function showPermissions(ctx: Plugin.Context, sessionID: string, directory: string,
+                               mode: Access, globalMode: Access, global: boolean) {
+  const current = global ? globalMode : mode
+  const options = (Object.keys(accessModes) as Access[]).map(value => {
+    const { title, description } = accessModes[value]
+    const follow = value === "default" && !global && globalMode !== "default"
+    return { value, title, description: follow ? `Follow global: ${accessModes[globalMode].title}` : description }
   })
-  if (!selected || selected === mode) return
+  const selected = await ctx.ui.dialog.select<Access | "global">({
+    title: global ? "Global permissions · all projects" : "Permissions · this session",
+    current,
+    options: global ? options : [...options, {
+      value: "global", title: "Global permissions", description: `All projects · ${accessModes[globalMode].title}`,
+    }],
+  })
+  if (!selected || selected === current) return
   const here = () => {
     const route = ctx.ui.router.current()
     return route.type === "session" && route.sessionID === sessionID &&
@@ -100,11 +111,11 @@ async function showPermissions(ctx: Plugin.Context, sessionID: string, directory
   if (!here()) return
   const status = await ctx.client.rpc(Persistent).status({ sessionID }, { location: { directory } }) as Status
   if (!here()) return
-  if ((status.access ?? "default") !== mode) {
+  if ((status.access ?? "default") !== mode || (status.globalAccess ?? "default") !== globalMode) {
     ctx.ui.toast.show({ sessionID, message: "Permissions changed. Reopen /permissions." })
     return
   }
-  await ctx.client.session.command({ sessionID, name: "permissions", text: selected })
+  await ctx.client.session.command({ sessionID, name: "permissions", text: global ? `global ${selected}` : selected })
 }
 
 async function showGoals(ctx: Plugin.Context) {
@@ -180,14 +191,21 @@ export default Plugin.define({
     }
     const api = ctx.client.rpc(Persistent)
     const unsubscribePermissions = api.events.on("permissions", ({ data, location }) => {
-      const { sessionID, mode, open } = data
-      if (typeof sessionID !== "string" || !current(sessionID) || !isAccess(mode)) return
+      const { sessionID, mode, open, globalAccess = "default", global = false } = data
+      if (typeof sessionID !== "string" || !current(sessionID) || !isAccess(mode) || !isAccess(globalAccess)) return
       if (!open) {
-        const { title, description } = accessModes[mode]
-        ctx.ui.toast.show({ sessionID, title: `Session permissions · ${title}`, message: description })
+        const inherited = mode === "default" && globalAccess !== "default"
+        const { title, description } = accessModes[global || inherited ? globalAccess : mode]
+        const scope = global ? "Global" : "Session"
+        const detail = global && mode !== "default" ? `\nThis session overrides it: ${accessModes[mode].title} · /permissions default to follow`
+          : !global && !inherited ? `\nGlobal: ${accessModes[globalAccess].title}` : ""
+        ctx.ui.toast.show({
+          sessionID, title: `${scope} permissions · ${title}${!global && inherited ? " (global)" : ""}`,
+          message: description + detail,
+        })
         return
       }
-      void showPermissions(ctx, sessionID, location.directory, mode).catch(() => {
+      void showPermissions(ctx, sessionID, location.directory, mode, globalAccess, global === true).catch(() => {
         if (current(sessionID)) ctx.ui.toast.show({ sessionID, variant: "error", message: "Check /permissions status." })
       })
     })

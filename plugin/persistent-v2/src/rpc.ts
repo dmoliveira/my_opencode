@@ -1,4 +1,5 @@
 import { Rpc } from "@opencode/plugin/rpc"
+import { accessModes } from "./permissions.ts"
 
 const session = {
   type: "object",
@@ -7,7 +8,8 @@ const session = {
   additionalProperties: false,
 } as const
 
-const access = { type: "string", enum: ["default", "read-only", "auto", "full"] } as const
+const access = { type: "string", enum: Object.keys(accessModes) } as const
+const global = { type: "boolean" } as const
 
 const timing = {
   mode: { type: "string", enum: ["goal", "continuous", "monitor"] },
@@ -32,6 +34,7 @@ export const Persistent = Rpc.define({
         properties: {
           state: { type: "string", enum: ["off", "active", "paused", "resting"] },
           access,
+          globalAccess: access,
           ...timing,
         },
         required: ["state"],
@@ -56,11 +59,11 @@ export const Persistent = Rpc.define({
     },
   },
   events: {
-    changed: { schema: session },
+    changed: { schema: { ...session, properties: { ...session.properties, global } } },
     permissions: {
       schema: {
         type: "object",
-        properties: { ...session.properties, mode: access, open: { type: "boolean" } },
+        properties: { ...session.properties, mode: access, globalAccess: access, global, open: { type: "boolean" } },
         required: ["sessionID", "mode", "open"],
         additionalProperties: false,
       },

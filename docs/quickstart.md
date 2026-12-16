@@ -687,9 +687,10 @@ once the task is verified, or **Monitor** to rest between checks. Pick a
 4h, 12h, 24h, 48h or 7d limit. Use `/persistent list` to switch sessions
 and `/persistent wake` to check a resting goal early.
 
-The same plugin adds [session permissions](persistent-mode.md#session-permissions).
-Type `/permissions` to choose **Default**, **Read-only**, **Auto** or **Full access**
-for just this session. You can use it before starting a goal or on its own.
+The same plugin adds [permission controls](persistent-mode.md#session-permissions).
+Use `/permissions global` to save a default for open and future projects.
+Use `/permissions` to override it in one session, or `/permissions default`
+to follow the global choice again. These work with or without a goal.
 
 For independent parallel work, the plugin also adds [GPT Ultra](persistent-mode.md#gpt-ultra).
 In **Build**, select a supported OpenAI model with `/models`, cycle to `ultra`

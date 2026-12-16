@@ -77,18 +77,36 @@ or start a persistent goal.
 
 ## Session permissions
 
-Type `/permissions` or use **Ctrl+P → Change session permissions** in a
-session. Pick a level with the arrow keys and Enter. The current selection
-is marked in the picker. A non-default selection also appears above the
-prompt. `/permissions status` shows the selection without changing it.
-These controls work with or without a persistent goal and make no model calls.
+To choose once for all projects, type `/permissions global` or select
+**Global permissions** in `/permissions`. The choice is saved across restarts
+and applies on the next permission check in open and new top-level sessions
+that use this plugin on the same OpenCode service. Enable the plugin in your
+global config to cover every project.
+
+```text
+/permissions global allow
+/permissions global deny
+/permissions global status
+/permissions global default
+```
+
+`allow` is another name for **Full access**. `deny` rejects requests that
+would otherwise ask you. `global default` clears the saved global choice.
+You can also put `global` before any of the modes below.
+
+**A session choice takes priority.** Use `/permissions` or **Ctrl+P → Change
+session permissions** for one session. Pick **Default** to follow the global
+choice again. `/permissions status` shows which mode applies and the global
+setting. The indicator above the prompt marks inherited access with `(global)`.
+These controls work with or without a goal and make no model calls.
 
 | Command | Effect on new tool calls in this session |
 | --- | --- |
-| `/permissions default` | Use the existing OpenCode rules and client approval settings. |
+| `/permissions default` | Remove this session's override. Follow the global choice, or OpenCode's rules and client settings if none is set. |
 | `/permissions read-only` | Allow inspection with read, glob, grep, web fetch, web search and questions, subject to the usual rules. Block edits, shell, code execution, subagents and other tools. |
 | `/permissions auto` | Approve read, glob, grep, edit and shell requests. Leave external-directory, `.env` file read/edit and integration prompts to OpenCode. |
 | `/permissions full` | Approve all permission requests, including external directories and integrations. Explicit denials and enforced policies still apply. |
+| `/permissions deny` | Reject permission prompts automatically. Actions already allowed by OpenCode can still run. |
 
 For example, choose `/permissions auto` in a coding session, then start
 `/persistent goal 12h Fix the flaky tests and verify the suite`. A separate
@@ -97,11 +115,10 @@ shell requests that reach it; the file prompt exceptions don't restrict what a
 shell command can do. To handle remaining prompts manually, keep OpenCode's
 [terminal setting](https://opencode.ai/docs/cli/config/) on **prompt**.
 
-The choice is saved by session ID. It survives reloads and same-project
-worktree moves, including after a goal stops or expires. New sessions start
-at Default. Use `/permissions default` to remove the override. The plugin
-doesn't rewrite agent rules, grant access to child sessions, answer requests
-already on screen or interrupt tools already running.
+Session overrides survive reloads and same-project worktree moves, including
+after a goal stops or expires. The plugin doesn't rewrite agent rules, grant
+access to child sessions, answer requests already on screen or interrupt tools
+already running.
 
 ## Steer and track progress
 
@@ -266,7 +283,8 @@ advances after `done`, moves the session mid-request, then verifies a single
 wake, a visible blocker and an independent native schedule.
 The permissions run checks the picker and palette, shell and external-directory
 approvals, explicit denials, a switch to Read-only mid-request and restoration
-of the original prompt. The worktree and restart runs also check saved access.
+of the original prompt. It then checks global inheritance after a restart,
+live updates across projects and rejection of a stale picker selection.
 The Ultra run checks the actual requests for both reasoning presets, ordinary
 Max and a project-defined `ultra` against a local Responses endpoint.
 The recovery run holds an incoming prompt while Stop cancels it, steers a
