@@ -16,7 +16,8 @@ async function browse(ctx: Plugin.Context, input: string, signal: AbortSignal, r
   }
   const filter = parseTasks(input, sessionID)
   if (!filter) return dialog.alert({ title: input.trim() === "help" ? "Codememory tasks" : "Check /tasks filters", message: help })
-  if (intake) filter.ideas = "pending"
+  const ideas = intake !== undefined
+  if (ideas) filter.ideas = "pending"
   if (!directory) return ctx.ui.toast.show({ message: "Session directory unavailable. Reopen /tasks." })
 
   const api = ctx.client.rpc(Ideas)
@@ -40,16 +41,22 @@ async function browse(ctx: Plugin.Context, input: string, signal: AbortSignal, r
     const { rows, more, scope } = result
     const saved = result.intake ?? []
     const waiting = saved.filter(item => !item.processing).length
-    const count = rows.length && (more || offset) ? `${offset + 1}–${offset + rows.length}${more ? "+" : ""}` : String(rows.length)
+    const range = more || offset ? `${offset + 1}–${offset + rows.length}${more ? "+" : ""}` : String(rows.length)
+    const count = rows.length ? ` (${range})` : ""
     const next = filter.status === "open" ? "closed" : filter.status === "closed" ? "all" : "open"
     const session = filter.session === sessionID ? "this session" : filter.session
-    const label = [filter.status, filter.ideas && "ideas", filter.priority, session, filter.find && "filtered", scope].filter(Boolean).join(" · ")
+    const label = ideas
+      ? [filter.status, saved.length > waiting && `${saved.length - waiting} processing`, waiting && `${waiting} to retry`]
+      : [filter.status, filter.ideas && "ideas", filter.priority, session, filter.find && "filtered", scope]
+    const title = `${ideas ? "Ideas" : "Tasks"}${count} · ${label.filter(Boolean).join(" · ")}`
+    const idWidth = Math.min(12, Math.max(0, ...rows.map(task => task.id.length)))
+    const statuses = new Map(rows.map(task => [task.id, task.status]))
     while (here()) {
       const now = Date.now()
-      const tasks = rows.map(row => displayTask(row, now))
+      const tasks = rows.map(row => displayTask(row, now, idWidth))
       const options = [
         ...saved.map(({ ref, processing }) => ({
-          title: `Intake · ${ref} · ${processing ? "Processing" : "Retry needed"}`,
+          title: `${processing ? "● Processing" : "! Retry needed"}  ${ref}`,
           value: ref, description: processing ? "Triage in progress" : `/idea retry ${ref} · /idea discard ${ref}`,
         })),
         ...tasks.map(task => task.option),
@@ -62,15 +69,14 @@ async function browse(ctx: Plugin.Context, input: string, signal: AbortSignal, r
         dialog.clear()
       }
       const pending = dialog.select({
-        title: intake ? `Ideas (${count}) · ${filter.status} · ${saved.length - waiting} processing · ${waiting} pending retry`
-          : `Tasks (${count}) · ${label}`,
-        placeholder: options.length ? `Search ${more || offset ? "page · type next or prev to jump" : "tasks"} · Enter for details`
-          : intake ? "No matching ideas" : filter.session ? "No recorded matches · try /tasks all" : "No matching tasks",
+        title,
+        placeholder: options.length ? `Search ${more || offset ? "page · type next or prev to jump" : ideas ? "ideas" : "tasks"} · Enter for details`
+          : ideas ? "No matching ideas" : filter.session ? "No recorded matches · try /tasks all" : "No matching tasks",
         current, options,
         search: (query, items) => {
           const words = query.toLowerCase().trim().split(/\s+/)
           return items.filter(item => {
-            const text = `${item.value} ${item.title} ${item.description ?? ""}`.toLowerCase()
+            const text = `${item.value} ${statuses.get(item.value) ?? ""} ${item.title} ${item.description ?? ""}`.toLowerCase()
             return words.every(word => text.includes(word))
           })
         },
@@ -115,7 +121,9 @@ export default Plugin.define({
   id: "my-opencode-idea-tui",
   setup(ctx) {
     let active: AbortController | undefined
-    const sidebar = installSidebar(ctx)
+    const sidebar = installSidebar(ctx, view => {
+      void open(view === "log" ? "log" : "", view === "pending" ? "" : undefined)
+    })
     async function open(input: string, intake?: string) {
       active?.abort()
       const controller = active = new AbortController()
@@ -132,6 +140,10 @@ export default Plugin.define({
         palette: true, bind: false, slash: { name: "tasks", arguments: true },
         enabled: () => ctx.ui.router.current().type === "session",
         run: input => open(input ?? ""),
+      }, {
+        id: "my-opencode-idea.toggle", title: "Toggle Codememory details", group: "Codememory",
+        palette: true, bind: false, enabled: () => ctx.ui.router.current().type === "session",
+        run: sidebar.toggle,
       }],
     }))
     const unsubscribe = ctx.client.rpc(Ideas).events.on("notice", ({ data, location }) => {

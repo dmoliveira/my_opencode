@@ -1,4 +1,13 @@
-export const statuses = ["open", "closed", "all", "not-started", "doing", "blocked", "done", "failed", "canceled"]
+export const states = {
+  doing: { mark: "●", label: "Doing", tone: "info" },
+  "not-started": { mark: "○", label: "Idle", tone: "muted" },
+  blocked: { mark: "!", label: "Blocked", tone: "warning" },
+  done: { mark: "✓", label: "Done", tone: "success" },
+  failed: { mark: "×", label: "Failed", tone: "error" },
+  canceled: { mark: "–", label: "Canceled", tone: "muted" },
+} as const
+export const stateKeys = Object.keys(states) as (keyof typeof states)[]
+export const statuses = ["open", "closed", "all", ...stateKeys]
 export const pageSize = 200
 export const validSession = (id: string) => /^(ses_[\w-]{1,150}|session_\d{1,20})$/.test(id)
 export const validScope = (scope: string) => /^\w[\w./-]{0,199}$/.test(scope)
@@ -13,7 +22,7 @@ export const help = ` /tasks                    Open tasks in this repo
  /tasks all --find export   Search across pages
  /tasks log                 Read and delivery failures
 
-Combine a session, P0–P3 and one status:
+Combine a session, P0–P3 and one status (idle = not-started):
 ${statuses.join(", ")}.
 Put --find last. Enter shows times in your local zone.`
 
@@ -26,7 +35,7 @@ export type Filter = {
   ideas?: "repo" | "pending"
 }
 
-export type Counts = Record<"doing" | "not-started" | "done" | "blocked" | "failed" | "canceled", number>
+export type Counts = Record<keyof typeof states, number>
 export type Snapshot = { tasks: Counts; ideas: Counts } | { error: string } | { unconfigured: true }
 export type Overview = Snapshot & { processing: number; retry: number }
 
@@ -35,7 +44,7 @@ export type Task = {
   title: string
   description: string
   priority: string
-  status: string
+  status: keyof Counts
   opened: number | null
   started: number | null
   closed: number | null
@@ -59,6 +68,7 @@ export function parseTasks(input: string, current: string): Filter | undefined {
     if (!filter.status && statuses.includes(lower)) filter.status = lower
     else if (!filter.ideas && lower === "ideas") filter.ideas = "repo"
     else if (!filter.status && lower === "running") filter.status = "doing"
+    else if (!filter.status && lower === "idle") filter.status = "not-started"
     else if (!filter.priority && /^p[0-3]$/.test(lower)) filter.priority = word.toUpperCase()
     else if (!repo && !filter.session && lower === "session") filter.session = current
     else if (!repo && !filter.session && validSession(word)) filter.session = word
@@ -87,20 +97,22 @@ function stamp(time: number | null) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-export function displayTask(task: Task, now: number) {
+export function displayTask(task: Task, now: number, idWidth = 0) {
   const terminal = ["done", "failed", "canceled"].includes(task.status)
   const end = terminal ? task.closed : now
   const age = duration(task.opened, end)
   const running = task.status === "doing"
   const elapsed = duration(task.started, end)
-  const heading = `${task.id} · ${task.priority} ${task.status}`
+  const { mark, label } = states[task.status]
+  const heading = `${mark} ${label} · ${task.priority} · ${task.id}`
+  const handoff = task.status === "not-started" ? task.handoff : undefined
   const opened = stamp(task.opened)
   const closed = stamp(task.closed)
   const sameDay = opened.slice(0, 10) === closed.slice(0, 10)
   let range = task.opened == null ? opened : opened.slice(5)
   if (terminal) range += ` → ${task.closed == null ? closed : closed.slice(sameDay ? 11 : 5)}`
   const details = [
-    ...(task.handoff ? [task.handoff, ""] : []),
+    ...(handoff ? [handoff, ""] : []),
     task.title, task.description || "No description recorded.", "",
     `Opened   ${opened}`,
     `Started  ${task.started == null && task.status === "not-started" ? "—" : stamp(task.started)}`,
@@ -110,8 +122,9 @@ export function displayTask(task: Task, now: number) {
   if (task.started != null || running) details.push(`${running ? "Running" : "Since start"}  ${elapsed}`)
   return {
     option: {
-      title: `${heading} · ${task.title}`, description: task.handoff ?? task.description, value: task.id,
-      footer: `${range} · ${running && task.started != null ? `run ${elapsed}` : age}`,
+      title: `${mark} ${label.padEnd(8)}  ${task.priority}  ${task.id.padEnd(idWidth)}  ${task.title}`,
+      description: handoff || task.description ? `· ${handoff || task.description}` : "", value: task.id,
+      footer: handoff ? age : `${range} · ${running && task.started != null ? `run ${elapsed}` : age}`,
     },
     heading,
     details: details.join("\n"),

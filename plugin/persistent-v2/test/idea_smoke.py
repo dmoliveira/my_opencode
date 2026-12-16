@@ -10,7 +10,7 @@ import threading
 import time
 
 from live_smoke import (
-    PLUGIN, PrivateRuntime, ProfileProvider, ProfileState, child_env, make_worktree, preflight, terminal,
+    PLUGIN, PrivateRuntime, ProfileProvider, ProfileState, child_env, make_worktree, preflight, select_command, terminal,
 )
 
 sys.path.insert(0, str(PLUGIN.parents[1] / "tests"))
@@ -112,6 +112,12 @@ def exercise(root):
                     tmux("send-keys", "-l", f"/tasks {args}")
                     tmux("send-keys", "Enter")
 
+                def click(label):
+                    # Send a left click at the actual text, not a fixed sidebar offset.
+                    y, line = next((i, line) for i, line in enumerate(screen(label).splitlines(), 1) if label in line)
+                    x = line.index(label) + 2
+                    tmux("send-keys", "-l", f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m")
+
                 slash("status", name="idea")
                 screen("No Codememory store yet")
                 assert not store.exists() and not side
@@ -122,7 +128,7 @@ def exercise(root):
                 screen("Captured")
                 if not state.callback.arrived.wait(5):
                     raise RuntimeError("missing side request")
-                screen("Here: 1 triage")
+                screen("Intake  1 processing")
                 slash("pending", name="idea")
                 intake = screen("Triage in progress")
                 assert "SIDE_ONLY" not in intake and "1 processing" in intake
@@ -132,7 +138,17 @@ def exercise(root):
                 screen("already processing")
                 state.callback.released.set()
                 screen("P2 created task_1, task_2")
-                screen("Idle           2      2")
+                expanded = screen("▼ Codememory")
+                assert "○ Idle" in expanded and "2       2" in expanded and "·       ·" in expanded
+                click("▼ Codememory")
+                folded = screen("▶ Codememory")
+                assert "2 open · 2 ideas" in folded and "○ Idle" not in folded
+                select_command(screen, tmux, "Toggle Codememory details")
+                screen("▼ Codememory")
+                click("/idea pending")
+                assert "0 processing" not in screen("Ideas (2)")
+                tmux("send-keys", "Escape")
+                screen("Ideas (2)", present=False)
                 slash("SIDE_ONLY export CSV", name="idea")
                 screen("Already tracked")
                 slash("status", name="idea")
@@ -152,7 +168,7 @@ def exercise(root):
                 assert side[0]["model"] == "gpt-6-luna" and side[0]["reasoning"]["effort"] == "low"
                 assert "SIDE_ONLY" in str(side) and "MAIN_ONLY" not in str(side) and not side[0].get("tools")
                 tasks("closed")
-                screen("Tasks (0)")
+                screen("Tasks · closed")
                 tmux("send-keys", "C-f")
                 screen("Tasks (2)")
                 tmux("send-keys", "Escape")
@@ -187,12 +203,14 @@ def exercise(root):
                 screen("Tasks (2)")
                 tmux("send-keys", "Escape")
                 screen("Tasks (2)", present=False)
-                screen("Done           1      1")
-                screen("Idle           2      1")
+                # The permissions toast can cover the top counters briefly.
+                screen("▼ Codememory")
+                counts = screen("2       1")
+                assert "✓ Done" in counts and "1       1" in counts, counts
                 (root / "bin/oc").unlink()
                 tasks()
                 screen("Cannot run oc")
-                screen("Unavailable · /tasks log")
+                screen("Unavailable")
                 (root / "bin/oc").symlink_to(binary)
                 tmux("send-keys", "Enter")
                 screen("Unrelated task")
@@ -235,4 +253,4 @@ if __name__ == "__main__":
     preflight(parent)
     with tempfile.TemporaryDirectory(prefix="idea-", dir=parent) as path:
         exercise(Path(path))
-    print("PASS: P2 intake, sidebar, pending, checkpoint, /tasks, retry, log and explicit P3 pickup")
+    print("PASS: P2 intake, sidebar counts, folding and shortcuts, pending, checkpoint, /tasks, retry, log and P3 pickup")

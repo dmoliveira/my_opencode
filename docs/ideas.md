@@ -38,24 +38,30 @@ checkpoint hint, but Codememory still says `not-started`. Use the ID to offer
 it again if needed. **Enter** shows details, **Ctrl+R** refreshes and **Ctrl+F**
 cycles open, closed and all. Viewing the list never calls a model.
 
-The right sidebar shows repo-wide totals:
+The right sidebar shows repo-wide totals. Click **▼ Codememory** to fold it
+like MCP, or choose **Toggle Codememory details** from **Ctrl+P**. The fold
+stays local to this terminal. Click **/tasks** or **/idea pending** below the
+counts to open the corresponding list.
 
 ```text
-Repo       Tasks  Ideas
-Doing          2      1
-Idle           8      3
-Done          32      6
-Blocked        1      0
-Here: 1 triage · 1 retry
-/tasks · /idea pending
+▼ Codememory            Tasks   Ideas
+● Doing                     2       1
+○ Idle                      8       3
+! Blocked                   1       ·
+✓ Done                     32       6
+  /tasks  ·  /idea pending
 ```
+
+Folded, the same counts read `▶ Codememory    11 open · 4 ideas`. A pending
+retry or active intake takes the place of the idea count when folded.
 
 **Tasks** includes all tasks in the configured scope. **Ideas** counts the
 subset labeled `idea`, once per task, even if a single submission produced
 multiple tasks. Matches without that label still appear in `/idea pending`
 in their originating session. **Idle** means `not-started`, including tasks
-waiting on dependencies. Blocked, failed and canceled appear separately when
-nonzero. **Here** shows unfinished intake for the current session only.
+waiting on dependencies. A faint `·` means zero. Blocked, failed and canceled
+appear only when nonzero. **Intake** shows processing and retry counts for
+the current session only when there is unfinished intake.
 
 The sidebar uses one read-only aggregate, even for large repos. It refreshes
 on session changes, idea notices, task browsing, tracked `oc` shell calls,
@@ -119,13 +125,13 @@ submits a prompt or sends task text to a model.
 | `/tasks help` · `/tasks log` | Quick reference · recent read, intake and delivery failures |
 
 Combine one status (`open`, `closed`, `all`, `doing`/`running`, `blocked`,
-`not-started`, `done`, `failed`, `canceled`), a session and a priority
+`not-started`/`idle`, `done`, `failed`, `canceled`), a session and a priority
 (`p0`–`p3`). Put `--find` last. Type inside the list to narrow the current
 page locally. Select **Next page** or **Previous page** for more than 200
 matches. **Ctrl+F** cycles open → closed → all, **Ctrl+R** reads again,
 **Enter** shows details, and **Esc** goes back.
 
-Rows show the ID, priority, status, title, short summary (or goal), local
+Rows show the status, priority, ID, title, short summary (or goal), local
 opening and closing times and elapsed time. **Run** counts from the recorded
 start for `doing`; other rows show age from creation to now or to closure.
 Details include full dates, lifetime and time since start when available.
