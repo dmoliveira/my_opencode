@@ -9,6 +9,8 @@ import { promisify } from "node:util"
 const exec = promisify(execFile)
 const renderer = fileURLToPath(new URL("./render.py", import.meta.url))
 const text = { type: "string" }
+const tones = ["bell", "sine", "chip", "pluck"]
+const effects = ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"]
 
 function projectPath(path: string) {
   return path.length > 0 && path.length <= 512 && path.split("/").every(part => /^[\w-][\w. -]*$/.test(part))
@@ -87,15 +89,22 @@ export default Plugin.define({
         blender || sculta ? "JSON/3D" : "JSON/3D source"].filter(Boolean)
       editor.namespace({ name: "assets", description: kinds.join(", ") })
 
-      function add(name: string, description: string, required: string, properties: Record<string, object>) {
+      function add(name: string, description: string, required: string, properties: Record<string, object>,
+                   preset?: { key: string, values: string[] }) {
         const action = "assets_" + name
+        const schema = {
+          type: "object", additionalProperties: false,
+          properties: { path: text, ...properties }, required: ["path", required],
+        }
+        // Code Mode search indexes descriptions, not the values of an enum.
+        // Show presets once there; retain the full enum for direct tool calls.
+        const codemode = { pinned: pin.includes(name), ...(preset && { input: schema }) }
         editor.add({
           name, description,
-          options: { namespace: "assets", codemode: { pinned: pin.includes(name) } },
-          input: {
-            type: "object", additionalProperties: false,
-            properties: { path: text, ...properties }, required: ["path", required],
-          },
+          options: { namespace: "assets", codemode },
+          input: preset ? {
+            ...schema, properties: { ...schema.properties, [preset.key]: { ...text, enum: preset.values } },
+          } : schema,
           output: text,
           async execute(input, call) {
             const signal = AbortSignal.any([call.signal, lifetime.signal])
@@ -103,6 +112,12 @@ export default Plugin.define({
             const { path } = input as { path: string }
             if (!projectPath(path)) {
               throw new Error("Use a new project-relative file path.")
+            }
+            if (preset) {
+              const value = (input as Record<string, unknown>)[preset.key]
+              if (value !== undefined && (typeof value !== "string" || !preset.values.includes(value))) {
+                throw new Error(`Use ${preset.key}: ${preset.values.join(", ")}.`)
+              }
             }
             const session = await ctx.session.get({ sessionID }, { signal })
             if (session.location.directory !== directory) throw new Error("Session directory changed.")
@@ -165,19 +180,19 @@ export default Plugin.define({
         })
       }
 
-      if (image) add("image", "Codex PNG → new relative path. WxH.", "prompt",
+      if (image) add("image", "New Codex PNG illustration/icon/sprite WxH.", "prompt",
         { prompt: text, size: text })
-      add("sound", "Local music .wav ≤30s, 120 bpm. C4+G4:2 - D#5:0.5 (+ chord, - rest, :beats). FX: assets.sfx.", "notes", {
-        notes: text, bpm: { type: "number" }, tone: { type: "string", enum: ["bell", "sine", "chip", "pluck"] },
-      })
-      add("sfx", "Sound effect .wav (0.02–30s).", "effect", {
-        effect: { type: "string", enum: ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"] },
-        seconds: { type: "number" }, seed: { type: "integer" },
-      })
-      if (speech) add("speech", "macOS .wav; voice name/locale (pt-BR), 80–350 wpm.", "text", {
+      add("sound", `Local music .wav ≤30s 120bpm. Compose song, loop, melody or chime. Tone: ${tones.join(" ")}. ` +
+        "C4+G4:2 - D#5:0.5 (+ chord - rest :beats).", "notes", {
+        notes: text, bpm: { type: "number" }, tone: text,
+      }, { key: "tone", values: tones })
+      add("sfx", `UI sound effect or ambience .wav 0.02–30s. FX: ${effects.join(" ")}.`, "effect", {
+        effect: text, seconds: { type: "number" }, seed: { type: "integer" },
+      }, { key: "effect", values: effects })
+      if (speech) add("speech", "macOS TTS narration/voiceover .wav; voice/locale 80–350 wpm.", "text", {
         text, voice: text, wpm: { type: "integer" },
       })
-      add("mix", "Mix local audio assets (.wav). at: seconds, gain: 0–4.", "tracks", {
+      add("mix", "Local audio mixer .wav soundtrack. at seconds, volume gain 0–4.", "tracks", {
         tracks: {
           type: "array",
           items: {
@@ -186,7 +201,7 @@ export default Plugin.define({
           },
         },
       })
-      add("json", "New .json under assets/ or data/.", "data", { data: {} })
+      add("json", "assets/*.json or data/*.json: manifest playlist dataset", "data", { data: {} })
       const formats = [
         sculta || blender ? "mesh .sculta GLB OBJ STL" : ".sculta source",
         sculta && "Sculta: STEP 3MF",

@@ -24,6 +24,27 @@ PROMPT = "Amber reading light, cozy library"
 IMAGE = 'return tools.assets.image({path:"assets/hero.png",prompt:"' + PROMPT + '",size:"1536x1024"})'
 SEARCH = 'return search({namespace:"assets"})'
 LOOKUP = 'return search("assets.image")'
+TERMS = {
+    "image": ["icon", "sprite", "illustration"],
+    "sound": ["melody", "chime", "loop", "bell", "sine", "chip", "pluck"],
+    "sfx": ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"],
+    "mix": ["mixer", "soundtrack"],
+    "json": ["manifest", "playlist", "dataset"],
+}
+if sys.platform == "darwin" and Path("/usr/bin/say").is_file():
+    TERMS["speech"] = ["TTS", "narration", "voiceover"]
+FIND = ("return " + json.dumps([q for group in TERMS.values() for q in group])
+        + ".map(q=>search(q).items[0]?.path)")
+BAD_PRESETS = ('return (await Promise.allSettled(['
+               'tools.assets.sound({path:"assets/bad-tone.wav",notes:"C4",tone:"kazoo"}),'
+               'tools.assets.sfx({path:"assets/bad-fx.wav",effect:"glitter"})'
+               '])).map(x=>String(x.reason))')
+BY_PURPOSE = ('return ["chime","rain","manifest"].flatMap(query=>'
+              'search({namespace:"assets",query,limit:1}).items)')
+PLAYLIST = ('const data=await Promise.all(['
+            'tools.assets.sound({path:"assets/chime.wav",notes:"C4 E4"}),'
+            'tools.assets.sfx({path:"assets/rain.wav",effect:"rain",seconds:2,seed:7})]);'
+            'return tools.assets.json({path:"assets/list.json",data})')
 SPEECH_LOOKUP = 'return search("assets.speech")'
 MIX_LOOKUP = 'return search("assets.mix")'
 MIX = ('return tools.assets.mix({path:"assets/mix.wav",tracks:['
@@ -205,10 +226,9 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         assert "assets (" in catalog and "music/SFX" in catalog, "missing asset namespace"
         assert ("Codex images" in catalog) == (not local_only)
         assert ("tools.assets.image(" in catalog) == (not local_only and "image" in options.get("pin", ["image"]))
-        assert "tools.assets.sound(" not in catalog and "tools.assets.sfx(" not in catalog
-        assert ("tools.assets.mix(" in catalog) == ("mix" in options.get("pin", []))
+        for tool in ("sound", "sfx", "mix", "json", "model"):
+            assert (f"tools.assets.{tool}(" in catalog) == (tool in options.get("pin", []))
         assert "3D" in catalog and ("3D source" in catalog) == (not sculta and not blender)
-        assert ("tools.assets.model(" in catalog) == ("model" in options.get("pin", []))
     else:
         assert "tools.assets.image(" not in catalog
     calls = root / "home/calls"
@@ -229,6 +249,20 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         assert json.loads(outputs[0]) == ["tools.assets.model"] * 4, outputs[0]
     if commands[0] == LOOKUP:
         assert "tools.assets.image(" in outputs[0]
+    if commands[0] == FIND:
+        hits = json.loads(outputs[0])
+        expected = [(q, "tools.assets." + name) for name, group in TERMS.items() for q in group]
+        assert len(hits) == len(expected)
+        for (query, tool), hit in zip(expected, hits):
+            assert hit == tool, (query, tool, hit)
+    if commands[0] == BY_PURPOSE:
+        assert [item["path"] for item in json.loads(outputs[0])] == [
+            "tools.assets.sound", "tools.assets.sfx", "tools.assets.json",
+        ]
+    if BAD_PRESETS in commands:
+        tone, effect = json.loads(outputs[commands.index(BAD_PRESETS)])
+        assert "Use tone:" in tone and "Use effect:" in effect, (tone, effect)
+        assert not list((project / "assets").glob("bad-*.wav"))
     if commands[0] == SPEECH_LOOKUP:
         assert all(field in outputs[0] for field in ("tools.assets.speech(", "voice?", "wpm?"))
     if commands[0] == MIX_LOOKUP:
@@ -347,6 +381,17 @@ def benchmark(parent, cli, destination, sculta=None, blender=None, *, models=Fal
     for mode in ("default", alternative):
         prefix = "model-" if models else "mix-" if ffmpeg else ""
         (destination / f"{prefix}{mode}.json").write_text(encode({"baseline": rows["shell"], "candidate": rows[mode]}))
+    if not models and not ffmpeg:
+        comparison = {}
+        playlists = []
+        for name, lookup in (("baseline", SEARCH), ("candidate", BY_PURPOSE)):
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                calls = [lookup, PLAYLIST]
+                result = replay(Path(tmp), cli, calls, options={}, sculta=sculta, blender=blender)
+                comparison[name] = [measure(codec, "playlist", name, calls, tmp, result)]
+                playlists.append({p.name: p.read_bytes() for p in (Path(tmp) / "project/assets").iterdir()})
+        assert playlists[0] == playlists[1], "discovery changed the playlist or its WAVs"
+        (destination / "discovery.json").write_text(encode(comparison))
     if models:
         comparison = {"baseline": [], "candidate": []}
         for task, lookup in (("reexport", []), ("reexport-cold", [MODEL_LOOKUP])):
@@ -395,13 +440,9 @@ if __name__ == "__main__":
     else:
         for deny in (None, "edit", "generate_image"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                replay(Path(tmp), cli, [IMAGE], options={}, deny=deny)
-        calls = [SEARCH, 'const data=await Promise.all(['
-                         'tools.assets.sound({path:"assets/chime.wav",notes:"C4 E4"}),'
-                         'tools.assets.sfx({path:"assets/rain.wav",effect:"rain",seconds:2,seed:7})]);'
-                         'return tools.assets.json({path:"assets/list.json",data})']
+                replay(Path(tmp), cli, [IMAGE] if deny else [FIND, BAD_PRESETS, IMAGE], options={}, deny=deny)
         with tempfile.TemporaryDirectory(dir=parent) as tmp:
-            replay(Path(tmp), cli, calls, options={}, local_only=True)
+            replay(Path(tmp), cli, [SEARCH, PLAYLIST], options={}, local_only=True)
         for deny in ("assets_sfx", "assets_sound"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, ['return tools.assets.sfx({path:"assets/rain.wav",effect:"rain"})'],
