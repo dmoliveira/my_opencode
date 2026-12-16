@@ -1,10 +1,12 @@
-# Release Notes Draft (2026-03-01) - v0.4.11
+# v0.4.11 · Release documentation only
+
+**March 1, 2026** · [GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v0.4.11)
 
 ## Milestone Sources
-- docs/plan/v0.4.11-flow-milestones-changelog.md
+- [Previous milestone (#353)](v0.4.11-flow-milestones-changelog.md) · [Release history](v0.4-release-index.md)
 
 ## Included PRs
-- #353
+- #354 · [Record v0.4.11 in the release documentation](https://github.com/dmoliveira/my_opencode/pull/354)
 
 ## Validation Evidence
 - make release-index-update

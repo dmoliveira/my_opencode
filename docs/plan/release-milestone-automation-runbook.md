@@ -165,12 +165,26 @@ Profile presets for publish planning:
 
 ## Keep the release version current
 
-1. Add a dated version heading to the [changelog](../../CHANGELOG.md). Move
-   only the changes in the tag out of **Unreleased**.
-2. Link the version and its notes in the [README](../../README.md) under
-   **What’s new**. Keep the README and Pages badges pointed at GitHub’s
-   latest release. Label work available only on `main` as unreleased.
-3. For v0.4.x, regenerate the [release history](v0.4-release-index.md) and
+1. **Draft.** Start the notes with `# vX.Y.Z · Short plain-text highlight`.
+   List the PRs that landed between tags. A planning milestone can reference
+   work that shipped earlier. Use `git tag --sort=version:refname --contains <sha>`
+   to find tags containing a merge. Check the first stable tag against
+   [GitHub releases](https://github.com/dmoliveira/my_opencode/releases).
+2. **Prepare the candidate.** Before `make release-check VERSION=X.Y.Z`, the
+   tip commit must update `CHANGELOG.md`. Add `## vX.Y.Z - candidate`
+   above **Published highlights** and link the version to its dated notes
+   in the [README](../../README.md). Label it a candidate until published.
+   Regenerate the index and summary below.
+3. **Check publication.** Run `gh release view vX.Y.Z --json tagName,url,publishedAt,isDraft,isPrerelease`.
+   For a published stable release, put
+   `[GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/vX.Y.Z)`
+   above the first section of its notes, using the actual tag. The offline
+   index uses that matching link to distinguish published notes from drafts.
+4. **Update the guides.** Move the entry under [Published highlights](../../CHANGELOG.md#published-highlights)
+   and replace `candidate` with the UTC publication date. Leave any changes
+   outside the tag under **Unreleased**. Update **What’s new** in the README
+   and keep the badges pointed at GitHub.
+5. **Regenerate.** For v0.4.x, update the [release history](v0.4-release-index.md) and
    [publishing summary](docs-automation-summary.md) in order:
 
 ```bash
@@ -180,9 +194,9 @@ make docs-automation-check
 git --no-pager diff -- docs/plan/v0.4-release-index.md docs/plan/docs-automation-summary.md
 ```
 
-After publishing, compare `gh release view --json tagName,url` with the
-version shown on `main`. Verify that both the README and the release history
-open the correct notes. A tag can include files that never reached `main`.
+Submit the updates to `main` via a PR. Compare `gh release view --json tagName,url`
+with the live README and verify its notes link. A tag can include files
+that never reached `main`.
 
 ## Close a release wave
 

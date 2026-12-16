@@ -1,32 +1,26 @@
-# Release Notes Draft (2026-02-24) - v0.4.0
+# v0.4.0 · Simpler commands and session handoffs
 
-## Summary
+**February 23, 2026 UTC** · [GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v0.4.0) · [Release history](v0.4-release-index.md)
 
-- Finalized the flow-automation milestone wave with v1.0 and v1.1 tracked upgrades.
-- Expanded command-level operational safety and continuity workflows for hotfix, ship, review, changes, and doctor paths.
-- Kept command-doc parity and deterministic selftest coverage in lockstep for each flow addition.
-
-## Included Pull Requests
-
-- [#315](https://github.com/dmoliveira/my_opencode/pull/315) - harden flow intents and standardize reason codes
-- [#316](https://github.com/dmoliveira/my_opencode/pull/316) - add flow follow-up commands and exports
-
-## Highlights
-
-- Hotfix flow: stricter close gates plus postmortem template output with explicit incident linkbacks.
-- Ship flow: release preflight + PR scaffolding + guarded `create-pr` confirmation path.
-- Review flow: checklist generation now supports artifact writes via `--write <path>`.
-- Doctor flow: reason-code registry export via `/doctor reason-codes --json`.
-
-## Validation Evidence
-
-- `make validate`
-- `make selftest`
-- `make install-test`
-- `pre-commit run --all-files`
+The V1 catalog dropped redundant aliases. `/autoflow` became the standard
+plan command. `/continuation-stop` stops a loop, `/session handoff` helps
+resume a conversation and `/init-deep` prepares nested project instructions.
 
 ## Milestone Sources
 
-- `docs/plan/v0.4.0-flow-milestones-changelog.md`
-- `docs/plan/v1.0-claude-flow-plus-plan.md`
-- `docs/plan/v1.1-flow-followups-plan.md`
+- [Commit timeline](v0.4.0-flow-milestones-changelog.md) · [Tagged source](https://github.com/dmoliveira/my_opencode/tree/v0.4.0)
+- The original filename uses the local date, February 24. The later PRs
+  listed in the old draft first shipped in [v0.4.1](release-notes-2026-03-01-v0-4-1.md).
+
+## Included PRs
+
+- #289 · [Simplify the gateway and trim the command list](https://github.com/dmoliveira/my_opencode/pull/289)
+- #292 · [Check the quickstart and handbook against the installation](https://github.com/dmoliveira/my_opencode/pull/292)
+- #293 · [Check README references for drift](https://github.com/dmoliveira/my_opencode/pull/293)
+
+The final handoff and stop commands landed as [direct commits](v0.4.0-flow-milestones-changelog.md#timeline).
+
+## Validation Evidence
+
+The published release records `make validate`, `make selftest`,
+`make install-test` and `pre-commit run --all-files`.
