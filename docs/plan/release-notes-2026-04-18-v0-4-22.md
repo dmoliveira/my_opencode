@@ -1,6 +1,6 @@
-# v0.4.22 · April 18, 2026
+# v0.4.22 · Session recovery and fewer false alarms
 
-[GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v0.4.22) · [Source at this tag](https://github.com/dmoliveira/my_opencode/tree/v0.4.22) · [Release history](v0.4-release-index.md)
+**April 18, 2026** · [GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v0.4.22) · [Source at this tag](https://github.com/dmoliveira/my_opencode/tree/v0.4.22) · [Release history](v0.4-release-index.md)
 
 This release helps stalled conversations resume. It also reduces false
 alarms when coordinating work on protected branches or retrying a reviewed

@@ -3,6 +3,7 @@
 Type `/` commands in **OpenCode**. Run `make`, `python3` and `oc` in a **shell**.
 The [lean V2 profile](quickstart.md#native-v2-profile) adds four shortcuts.
 The shell commands below work directly, without a model turn.
+[Missing a command?](upgrade.md#missing-a-command)
 
 ## Review and test
 
@@ -56,7 +57,7 @@ or [read the saved log](lean-tools.md#replay-a-failure). Only the final
 - `make validate` — run static checks and the full Python suite.
 - `make selftest` — exercise deterministic command workflows.
 - `make install-test` — smoke-test the installer in a temporary home.
-- `make release-check` — check release prerequisites.
+- `make release-check VERSION=X.Y.Z` — [check release prerequisites](plan/release-milestone-automation-runbook.md). Replace `X.Y.Z` with the proposed version.
 
 For a V1 gateway change, also run:
 

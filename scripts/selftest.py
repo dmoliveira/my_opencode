@@ -15145,17 +15145,24 @@ index 3333333..4444444 100644
             for line in release_index_text.splitlines()
             if line.startswith("| v0.4.")
         ]
-        latest_release_index_line = (
-            release_index_lines[-1] if release_index_lines else ""
-        )
-        latest_release_token = (
-            latest_release_index_line.split("|")[1].strip()
-            if latest_release_index_line
-            else ""
+        release_tokens = [line.split("|")[1].strip() for line in release_index_lines]
+        latest_release_token = release_tokens[0] if release_tokens else ""
+        expect(
+            bool(release_tokens)
+            and release_tokens == sorted(
+                release_tokens, key=lambda v: int(v.split(".")[-1]), reverse=True
+            ),
+            "the release index should list published versions newest first",
         )
         expect(
-            latest_release_token.startswith("v0.4."),
-            "release index update helper should preserve the latest v0.4.x index entry",
+            release_index_text.splitlines()
+            == tracked_release_index_before.decode("utf-8").splitlines(),
+            "release notes and published links changed; run make release-index-update",
+        )
+        expect(
+            "v0.4.20" not in release_tokens
+            and "[v0.4.20](release-notes-2026-03-10-v0-4-20.md)" in release_index_text,
+            "the untagged v0.4.20 draft should be discoverable but excluded from published releases",
         )
         expect(
             tracked_release_index_path.read_bytes() == tracked_release_index_before,

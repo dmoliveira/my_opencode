@@ -7,6 +7,7 @@
 | I want to… | Go to |
 | --- | --- |
 | Set up OpenCode | [First session](quickstart.md#default-workflow) · [Install V2](quickstart.md#native-v2-profile) · [Update an existing profile](quickstart.md#preview-a-workflow-refresh) |
+| Catch up after a break | [Check your version](upgrade.md#check-your-setup) · [Find a missing command](upgrade.md#missing-a-command) · [Review the highlights](../CHANGELOG.md#published-highlights) |
 | Check a change | [Review a diff](lean-tools.md#review-a-change) · [Select tests](lean-tools.md#validate-a-change) · [Read a failure](lean-tools.md#replay-a-failure) |
 | Find code | [Outline a file](lean-tools.md#on-demand-code-navigation) · [Find references and callers](lean-tools.md#references-and-callers) |
 | Pause and resume | [Write a handoff](lean-tools.md#hand-off-work) · [Recover a task](codememory-workflow.md#choose-one-read) |
@@ -51,6 +52,6 @@ The [migration inventory](plan/doing/opencode-v2-migration.md) explains the diff
 - [Reliability review](plan/opencode-reliability-review-runbook.md) · [Handoff semantics](specs/e8-plan-handoff-continuity-mapping.md) · [Upstream differences](upstream-divergence-registry.md)
 - [Owner admission proposal](specs/opencode-v2-owner-admission-proposal.md) · [Redaction experiment](specs/opencode-v2-auxiliary-redaction-probe.md) · [Background artifact design](specs/background-artifact-authority.md)
 - [Project plans](plan/) · [Historical implementation notes](readme-deep-notes.md)
-- **Releases:** [Unreleased changes](../CHANGELOG.md#unreleased) · [Latest release](https://github.com/dmoliveira/my_opencode/releases/latest) · [v0.4 history](plan/v0.4-release-index.md) · [Prepare a release](plan/release-milestone-automation-runbook.md)
+- **Releases:** [Changes on main](../CHANGELOG.md#unreleased) · [Latest release](https://github.com/dmoliveira/my_opencode/releases/latest) · [v0.4 index](plan/v0.4-release-index.md) · [Prepare a release](plan/release-milestone-automation-runbook.md)
 
 [Field guide](https://dmoliveira.github.io/my_opencode/) · [Publishing workflow](../.github/workflows/docs-automation.yml)

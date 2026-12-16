@@ -1,28 +1,18 @@
-# Release Notes Draft (2026-02-24) - v0.9 Claude-Flow Upgrades
+# Checkpoints, review and recovery
 
-## Summary
+**February 24, 2026 milestone** · First published in [v0.4.1](release-notes-2026-03-01-v0-4-1.md) · [Release history](v0.4-release-index.md)
 
-- Completed the full v0.9 Claude-style flow roadmap end-to-end (E1-E6) with small merged PR slices.
-- Added higher-level execution controls for rollback, contract-gated plan execution, local review, recovery triage, narrative generation, and intent routing.
-- Kept command surface canonical while adding deterministic selftest coverage and doc parity for each new flow.
+The `v0.9` in the filename identifies the workflow plan. The six V1
+changes below shipped together in the next stable tag after `v0.4.0`.
 
-## Included Pull Requests
+## Included PRs
 
-- [#308](https://github.com/dmoliveira/my_opencode/pull/308) - add checkpoint create/restore rollback flow
-- [#309](https://github.com/dmoliveira/my_opencode/pull/309) - add contract-enforced plan run command
-- [#310](https://github.com/dmoliveira/my_opencode/pull/310) - add structured local review command
-- [#311](https://github.com/dmoliveira/my_opencode/pull/311) - add resume smart failure triage bundle
-- [#312](https://github.com/dmoliveira/my_opencode/pull/312) - add changes explain narrative command
-- [#313](https://github.com/dmoliveira/my_opencode/pull/313) - add intent router do/ship command gates
-
-## Highlights
-
-- Rollback UX: `/checkpoint create|restore` now supports explicit overwrite confirmation and run-id mismatch guardrails.
-- Contract execution: `/plan run` requires explicit objective/scope/acceptance/stop sections before runtime delegation.
-- Pre-PR quality pass: `/review local` surfaces correctness/risk/tests/docs/migration sections plus remediation hints.
-- Recovery triage: `/resume smart` emits structured diagnostics and likely fix paths for faster recovery loops.
-- Handoff/release writing: `/changes explain` provides deterministic `why|risk|verify` narrative output from diff evidence.
-- Intent routing: `/do` and `/ship` map high-level intent to canonical guarded workflows (autopilot and release preflight).
+- #308 · [Create and restore checkpoints](https://github.com/dmoliveira/my_opencode/pull/308) with run-ID checks and overwrite confirmation.
+- #309 · [Check plans before delegation](https://github.com/dmoliveira/my_opencode/pull/309). `/plan run` requires an objective, scope, acceptance criteria and stop conditions.
+- #310 · [Review local work](https://github.com/dmoliveira/my_opencode/pull/310) with `/review local` before opening a PR.
+- #311 · [Diagnose a failed run](https://github.com/dmoliveira/my_opencode/pull/311) with `/resume smart`.
+- #312 · [Explain a diff](https://github.com/dmoliveira/my_opencode/pull/312) with `/changes explain` to show intent, risk and verification.
+- #313 · [Route `/do` and `/ship`](https://github.com/dmoliveira/my_opencode/pull/313) to autopilot and release checks.
 
 ## Validation Evidence
 
@@ -33,5 +23,4 @@
 
 ## Milestone Sources
 
-- `docs/plan/v0.9-claude-flow-upgrades-plan.md`
-- `docs/plan/v0.9-claude-flow-milestones-changelog.md`
+- [Workflow plan](v0.9-claude-flow-upgrades-plan.md) · [Merge timeline](v0.9-claude-flow-milestones-changelog.md)

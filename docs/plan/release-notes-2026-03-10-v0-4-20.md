@@ -1,17 +1,16 @@
-# Release Notes Draft (2026-03-10) - v0.4.20
+# v0.4.20 · Session diagnostics draft
+
+**Unpublished · March 10, 2026.** This work shipped in
+[v0.4.21](release-notes-2026-03-11-v0-4-21.md). There is no v0.4.20 tag.
 
 ## Milestone Sources
-- `docs/plan/v0.4.20-flow-milestones-changelog.md`
+- [Timeline](v0.4.20-flow-milestones-changelog.md) · [Release history](v0.4-release-index.md)
 
 ## Included PRs
-- #446
-- #449
-- #451
-- #454
-- [#446](https://github.com/dmoliveira/my_opencode/pull/446) - stuck session health diagnostics and doctor summary surfacing
-- [#449](https://github.com/dmoliveira/my_opencode/pull/449) - structured-output parity for gating hooks
-- [#451](https://github.com/dmoliveira/my_opencode/pull/451) - structured-output parity for non-gating hooks
-- [#454](https://github.com/dmoliveira/my_opencode/pull/454) - delegated PR-readiness end-to-end regression
+- #446 · [Stuck sessions in the doctor summary](https://github.com/dmoliveira/my_opencode/pull/446)
+- #449 · [Structured output for gating hooks](https://github.com/dmoliveira/my_opencode/pull/449)
+- #451 · [Structured output for other hooks](https://github.com/dmoliveira/my_opencode/pull/451)
+- #454 · [End-to-end check for delegated PR readiness](https://github.com/dmoliveira/my_opencode/pull/454)
 
 ## Validation Evidence
 - `npm --prefix plugin/gateway-core run lint`

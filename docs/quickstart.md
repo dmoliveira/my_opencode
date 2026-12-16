@@ -1,6 +1,6 @@
 # 🚀 Quickstart
 
-**[New V2 profile](#native-v2-profile)** · [Existing setup](#preview-a-workflow-refresh) · [V1 installation](#v1-installation) · [All guides](index.md)
+**[New V2 profile](#native-v2-profile)** · [Existing setup](#preview-a-workflow-refresh) · [V1 installation](#v1-installation) · [Which version?](upgrade.md) · [All guides](index.md)
 
 ## Default workflow
 

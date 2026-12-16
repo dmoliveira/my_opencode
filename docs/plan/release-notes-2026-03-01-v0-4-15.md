@@ -1,10 +1,13 @@
-# Release Notes Draft (2026-03-01) - v0.4.15
+# v0.4.15 · Clearer task checklists
+
+**March 1, 2026** · [GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v0.4.15)
 
 ## Milestone Sources
-- docs/plan/v0.4.15-flow-milestones-changelog.md
+- [Timeline](v0.4.15-flow-milestones-changelog.md) · [Release history](v0.4-release-index.md)
 
 ## Included PRs
-- #359
+- #358 · [Mark finished workflow tasks complete](https://github.com/dmoliveira/my_opencode/pull/358)
+- #359 · [Keep legend examples out of pending task counts](https://github.com/dmoliveira/my_opencode/pull/359)
 
 ## Validation Evidence
 - make release-index-update
