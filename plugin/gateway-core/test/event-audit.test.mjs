@@ -9,12 +9,12 @@ import {
   resetGatewayEventAuditStateForTest,
   writeGatewayEventAudit,
 } from "../dist/audit/event-audit.js"
-import GatewayCorePlugin from "../dist/index.js"
 
 const inheritedOtelToggle = process.env.MY_OPENCODE_OTEL_EXPORT_ENABLED
 
-const createAuditOnlyPlugin = (directory) =>
-  GatewayCorePlugin({ directory, config: { hooks: { enabled: false } } })
+function recordDispatch(directory, event_type = "session.idle") {
+  writeGatewayEventAudit(directory, { hook: "dispatch", reason_code: "event_dispatch", event_type })
+}
 
 test.beforeEach(() => {
   resetGatewayEventAuditStateForTest()
@@ -36,8 +36,7 @@ test("gateway event audit writes dispatch entries when enabled", async () => {
   const previous = process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
   process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT = "1"
   try {
-    const plugin = createAuditOnlyPlugin(directory)
-    await plugin.event({ event: { type: "session.idle", properties: {} } })
+    recordDispatch(directory, "session.idle")
 
     const auditPath = join(directory, ".opencode", "gateway-events.jsonl")
     const lines = readFileSync(auditPath, "utf-8")
@@ -57,202 +56,6 @@ test("gateway event audit writes dispatch entries when enabled", async () => {
   }
 })
 
-test("chat transform audits total, selected, and attempted hook counts", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-event-audit-transform-"))
-  const previous = process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
-  process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT = "1"
-  try {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: {
-        hooks: {
-          enabled: true,
-          order: ["tool-output-truncator", "semantic-output-summarizer"],
-          disabled: [],
-        },
-        semanticOutputSummarizer: { enabled: true },
-      },
-    })
-    await plugin["experimental.chat.messages.transform"](
-      { sessionID: "session-transform-counts" },
-      { messages: [] },
-    )
-    await plugin["experimental.chat.system.transform"](
-      { sessionID: "session-transform-counts" },
-      { system: [] },
-    )
-
-    const auditPath = join(directory, ".opencode", "gateway-events.jsonl")
-    const dispatches = readFileSync(auditPath, "utf-8")
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .filter((entry) =>
-        [
-          "chat_messages_transform_dispatch",
-          "chat_system_transform_dispatch",
-        ].includes(entry.reason_code),
-      )
-    assert.equal(dispatches.length, 2)
-    for (const dispatch of dispatches) {
-       assert.equal(dispatch.hook_count, 3)
-      assert.equal(dispatch.selected_hook_count, 0)
-      assert.equal(dispatch.loop_attempt_count, 0)
-    }
-  } finally {
-    if (previous === undefined) {
-      delete process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
-    } else {
-      process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT = previous
-    }
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-test("chat system transform records a structured runtime model observation", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-event-audit-model-"))
-  const previous = process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
-  process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT = "1"
-  try {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: { hooks: { enabled: false } },
-    })
-    await plugin["experimental.chat.system.transform"](
-      {
-        sessionID: "session-structured-model",
-        model: { providerID: "openai", id: "gpt-5.4-mini" },
-      },
-      { system: [] },
-    )
-    const auditPath = join(directory, ".opencode", "gateway-events.jsonl")
-    const observation = readFileSync(auditPath, "utf-8")
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .find((entry) => entry.reason_code === "agent_runtime_model_observed")
-    assert.equal(observation?.actual_model, "openai/gpt-5.4-mini")
-    assert.equal(
-      observation?.observation_source,
-      "experimental.chat.system.transform",
-    )
-  } finally {
-    if (previous === undefined) {
-      delete process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
-    } else {
-      process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT = previous
-    }
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-test("disabled semantic summarizer is not constructed", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-event-audit-disabled-"))
-  const previous = process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
-  process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT = "1"
-  try {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: {
-        hooks: {
-          enabled: true,
-          order: ["semantic-output-summarizer"],
-          disabled: [],
-        },
-      },
-    })
-    await plugin["experimental.chat.messages.transform"](
-      { sessionID: "session-disabled-summarizer" },
-      { messages: [] },
-    )
-    const auditPath = join(directory, ".opencode", "gateway-events.jsonl")
-    const dispatch = readFileSync(auditPath, "utf-8")
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .find((entry) => entry.reason_code === "chat_messages_transform_dispatch")
-     assert.equal(dispatch?.hook_count, 1)
-    assert.equal(dispatch?.selected_hook_count, 0)
-    assert.equal(dispatch?.loop_attempt_count, 0)
-  } finally {
-    if (previous === undefined) {
-      delete process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
-    } else {
-      process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT = previous
-    }
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-test("gateway event audit writes command.execute.after dispatch entries", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-event-audit-"))
-  const previous = process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
-  process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT = "1"
-  try {
-    const plugin = createAuditOnlyPlugin(directory)
-    await plugin["command.execute.after"](
-      { command: "gateway", arguments: "doctor", sessionID: "session-1" },
-      { output: "ok" },
-    )
-
-    const auditPath = join(directory, ".opencode", "gateway-events.jsonl")
-    const lines = readFileSync(auditPath, "utf-8")
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-    const dispatch = lines.find(
-      (item) => item.reason_code === "command_execute_after_dispatch",
-    )
-    assert.equal(dispatch?.event_type, "command.execute.after")
-    assert.equal(dispatch?.command, "[REDACTED]")
-  } finally {
-    if (previous === undefined) {
-      delete process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
-    } else {
-      process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT = previous
-    }
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-test("gateway event audit samples noisy dispatch events", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-event-audit-"))
-  const previousEnabled = process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
-  const previousRate = process.env.MY_OPENCODE_GATEWAY_DISPATCH_SAMPLE_RATE
-  process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT = "1"
-  process.env.MY_OPENCODE_GATEWAY_DISPATCH_SAMPLE_RATE = "5"
-  try {
-    const plugin = createAuditOnlyPlugin(directory)
-    for (let i = 0; i < 6; i += 1) {
-      await plugin.event({ event: { type: "session.updated", properties: { i } } })
-    }
-    const auditPath = join(directory, ".opencode", "gateway-events.jsonl")
-    const events = readFileSync(auditPath, "utf-8")
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .filter(
-        (event) =>
-          event.reason_code === "event_dispatch" &&
-          event.event_type === "session.updated",
-      )
-    assert.equal(events.length, 2)
-  } finally {
-    if (previousEnabled === undefined) {
-      delete process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
-    } else {
-      process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT = previousEnabled
-    }
-    if (previousRate === undefined) {
-      delete process.env.MY_OPENCODE_GATEWAY_DISPATCH_SAMPLE_RATE
-    } else {
-      process.env.MY_OPENCODE_GATEWAY_DISPATCH_SAMPLE_RATE = previousRate
-    }
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-
 test("gateway event audit rotates file when max bytes threshold is exceeded", async () => {
   const directory = mkdtempSync(join(tmpdir(), "gateway-event-audit-"))
   const previousEnabled = process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
@@ -262,9 +65,8 @@ test("gateway event audit rotates file when max bytes threshold is exceeded", as
   process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT_MAX_BYTES = "200"
   process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT_MAX_BACKUPS = "2"
   try {
-    const plugin = createAuditOnlyPlugin(directory)
     for (let i = 0; i < 10; i += 1) {
-      await plugin.event({ event: { type: "session.idle", properties: { i } } })
+      recordDispatch(directory, "session.idle")
     }
     const base = join(directory, ".opencode", "gateway-events.jsonl")
     const rotated = `${base}.1`
@@ -499,15 +301,11 @@ test("gateway event audit re-resolves provider-specific export settings across c
 
   try {
     process.env.OPENCODE_CONFIG_PATH = join(directoryA, "opencode.json")
-    await createAuditOnlyPlugin(directoryA).event({
-      event: { type: "session.idle", properties: { probe: "langfuse-switch" } },
-    })
+    recordDispatch(directoryA)
     await flushGatewayEventAuditExportsForTest()
 
     process.env.OPENCODE_CONFIG_PATH = join(directoryB, "opencode.json")
-    await createAuditOnlyPlugin(directoryB).event({
-      event: { type: "session.idle", properties: { probe: "otlp-switch" } },
-    })
+    recordDispatch(directoryB)
     await flushGatewayEventAuditExportsForTest()
 
     const langfuseRequest = requests.find(
@@ -594,8 +392,7 @@ test("gateway event audit exports OTLP span when observability enabled", async (
   )
 
   try {
-    const plugin = createAuditOnlyPlugin(directory)
-    await plugin.event({ event: { type: "session.idle", properties: { probe: true } } })
+    recordDispatch(directory, "session.idle")
     await flushGatewayEventAuditExportsForTest()
 
     assert.ok(requests.length >= 1)
@@ -745,8 +542,7 @@ test("gateway event audit derives OTLP auth header from Langfuse keys", async ()
   )
 
   try {
-    const plugin = createAuditOnlyPlugin(directory)
-    await plugin.event({ event: { type: "session.idle", properties: { probe: "keys" } } })
+    recordDispatch(directory, "session.idle")
     await flushGatewayEventAuditExportsForTest()
 
     assert.ok(requests.length >= 1)
@@ -825,8 +621,7 @@ test("gateway event audit exports to plain OTLP collector without auth headers",
   )
 
   try {
-    const plugin = createAuditOnlyPlugin(directory)
-    await plugin.event({ event: { type: "session.idle", properties: { probe: "otlp" } } })
+    recordDispatch(directory, "session.idle")
     await flushGatewayEventAuditExportsForTest()
 
     assert.ok(requests.length >= 1)
@@ -887,8 +682,7 @@ test("gateway event audit skips config reads when export is explicitly disabled"
   }
 
   try {
-    const plugin = createAuditOnlyPlugin(directory)
-    await plugin.event({ event: { type: "session.idle", properties: { probe: "disabled" } } })
+    recordDispatch(directory, "session.idle")
     assert.equal(requests.length, 0)
   } finally {
     if (previousEnabled === undefined) {
@@ -938,8 +732,7 @@ test("gateway event audit returns early when fetch is unavailable", async () => 
   )
 
   try {
-    const plugin = createAuditOnlyPlugin(directory)
-    await plugin.event({ event: { type: "session.idle", properties: { probe: "no-fetch" } } })
+    recordDispatch(directory, "session.idle")
     const auditPath = join(directory, ".opencode", "gateway-events.jsonl")
     const lines = readFileSync(auditPath, "utf-8").split(/\r?\n/).filter(Boolean)
     assert.ok(lines.length >= 1)
@@ -965,42 +758,6 @@ test("gateway event audit returns early when fetch is unavailable", async () => 
       process.env.OPENCODE_CONFIG_PATH = previousConfigPath
     }
     globalThis.fetch = originalFetch
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-test("gateway child mode records minimal hook activation", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-event-audit-"))
-  const previousEnabled = process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
-  const previousChildMode = process.env.MY_OPENCODE_LLM_DECISION_CHILD
-  process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT = "1"
-  process.env.MY_OPENCODE_LLM_DECISION_CHILD = "1"
-  try {
-    const plugin = GatewayCorePlugin({ directory, config: {} })
-    await plugin.event({ event: { type: "session.idle", properties: {} } })
-
-    const auditPath = join(directory, ".opencode", "gateway-events.jsonl")
-    const lines = readFileSync(auditPath, "utf-8")
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-    const childMode = lines.find(
-      (item) => item.reason_code === "child_mode_minimal_hooks_enabled",
-    )
-    const dispatch = lines.find((item) => item.reason_code === "event_dispatch")
-    assert.equal(childMode?.child_mode, "llm_decision")
-     assert.equal(dispatch?.hook_count, 1)
-  } finally {
-    if (previousEnabled === undefined) {
-      delete process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT
-    } else {
-      process.env.MY_OPENCODE_GATEWAY_EVENT_AUDIT = previousEnabled
-    }
-    if (previousChildMode === undefined) {
-      delete process.env.MY_OPENCODE_LLM_DECISION_CHILD
-    } else {
-      process.env.MY_OPENCODE_LLM_DECISION_CHILD = previousChildMode
-    }
     rmSync(directory, { recursive: true, force: true })
   }
 })

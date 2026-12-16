@@ -27,7 +27,7 @@ work directly. The MVP serializes coordinators with a local file lock; direct
 
 ## Task Graph Projection
 
-`/task project --scope <scope> --check|--apply --json` materializes one
+`python3 scripts/task_graph_command.py project --scope <scope> --check|--apply --json` materializes one
 Codememory scope into the existing task graph without writing to Codememory.
 `--codememory-config <path>` selects an explicit Codememory config when normal
 config discovery is unavailable.
@@ -133,7 +133,7 @@ compare-and-swap or end-to-end idempotency before parallel dispatch is safe.
 
 ## Lease-Backed Background Execution
 
-`scripts/background_task_manager.py` adapts opt-in `/bg` jobs to the fenced
+`scripts/background_task_manager.py` adapts opt-in background jobs to the fenced
 lease API without changing unleased job admission. Lease-backed jobs carry an
 explicit Codememory task/session identity and use a separate capacity pool,
 defaulting to two active attempts. Reservation under `jobs.lock` creates a
@@ -176,7 +176,7 @@ start time with one-second resolution, so rapid PID reuse can also collide. Use
 OS-level isolation when that guarantee matters, and retain `reconciling` cases
 for investigation.
 
-`/bg reconcile` recovers known pre-effect interruptions and adopts a durable
+The background manager's `reconcile` operation recovers known pre-effect interruptions and adopts a durable
 terminal receipt only under the still-current exact lease. Missing or ambiguous
 post-gate evidence remains `reconciling` for operator disposition. Codememory
 continues to own task lifecycle; `/bg/jobs.json` owns only process attempts and
@@ -300,7 +300,7 @@ result without another write.
 Operator-only overrides use `MY_OPENCODE_CODEMEMORY_BIN`,
 `MY_OPENCODE_CODEMEMORY_CONFIG`, `MY_OPENCODE_INTENT_COORDINATOR_STATE_DIR`,
 and `MY_OPENCODE_INTENT_COORDINATOR_ACTOR`. They are intentionally not exposed
-as `/intent` arguments.
+as coordinator arguments.
 
 ## Privacy
 
@@ -315,15 +315,9 @@ as `/intent` arguments.
 
 ## Intent Ingress Outbox
 
-The gateway can persist user-message intent before proposal planning. The hook
-is disabled by default and performs only bounded local filesystem work; it does
-not call an LLM, the network, a subprocess, or `oc`.
-
-`chat.message` identity is the project root, session ID, and message ID. The
-message ID uses `input.messageID` when present and otherwise
-`output.message.id`. Missing or malformed identity, an empty prompt, a known
-non-user role, and input beyond `maxInputChars` are skipped before content is
-hashed or the spool is created.
+The V2 profile does not capture prompts. The planner can read a pre-existing
+envelope supplied with `--ingress-file`. The original writer is documented in
+the [v1.0.0 outbox specification](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/specs/intent-control-plane.md#intent-ingress-outbox).
 
 Pending envelopes use this shape:
 
@@ -346,30 +340,8 @@ Pending envelopes use this shape:
 }
 ```
 
-Metadata mode persists no raw prompt. `captureContent=true` adds a
-whitespace-normalized preview only after configured secret redaction and caps
-it at `maxContentChars`; redaction failure falls back to metadata with an
-omission reason. The raw prompt SHA-256 supports integrity and conflict
-detection but is not a substitute for secret handling.
-
-The default spool is
-`~/.config/opencode/my_opencode/runtime/intent-coordinator/ingress/pending`.
-Directories are owner-only (`0700`), envelopes are owner-only (`0600`), and
-symlink, ownership, or unsafe writable-ancestor mismatches fail open without
-writing through the unsafe path. Each envelope is file-synced before publication
-and the pending directory is synced when supported. A published staging hard
-link left by interruption is recovered on retry. These ownership and no-follow
-guarantees require a POSIX runtime; unsupported platforms fail open without
-capturing an envelope.
-
-The spool is unordered storage. Consumers must sort by `observed_at`, then
-`envelope_id`. Repeating one identity with the same content SHA-256 is a no-op;
-reusing it with changed content is a conflict. `softMaxPendingEntries` applies
-globally to the configured pending directory and drops new identities when the
-soft limit is reached. Concurrent distinct writers may exceed that approximate
-limit briefly. The hook awaits persistence because returning before local sync
-would weaken the durability contract; latency is emitted only as bounded local
-audit metadata and is never exported by this hook.
+Keep envelopes private. Older captures may contain a preview. The content
+digest supports integrity checks and does not replace secret handling.
 
 ## Proposal-Only Intake Planner
 
@@ -380,7 +352,7 @@ writer. There is no autonomous outbox drain or automatic apply.
 
 ### Research
 
-`/intent research --file <request.json> --root <repository> [--ingress-file <envelope.json>]`
+`python3 scripts/intent_coordinator_command.py research --file <request.json> --root <repository> [--ingress-file <envelope.json>]`
 returns JSON with `result`, `command`, and `artifact`. The request is exactly:
 
 ```json
@@ -454,7 +426,7 @@ A wrapper has exactly:
 }
 ```
 
-`/intent plan --file <wrapper.json> --root <same-repository> [--ingress-file <same-envelope.json>]`
+`python3 scripts/intent_coordinator_command.py plan --file <wrapper.json> --root <same-repository> [--ingress-file <same-envelope.json>]`
 emits `artifact.type: "intent_plan"`, `authority: "proposal-only"`, the exact
 normalized `proposal`, its coordinator fingerprint, the research fingerprint,
 source/ingress identity, evidence metadata without excerpts, sorted assessments,
@@ -477,9 +449,9 @@ The caller attests to rationale, acceptance, completeness and absence of unresol
 questions. Omitted requirements and target-graph collisions cannot be discovered
 by this offline checker. Source hashes and packet fingerprints are not signatures.
 
-Extract only `report.artifact.proposal` for `/intent preview --file <proposal.json>`.
+Extract only `report.artifact.proposal` for `python3 scripts/intent_coordinator_command.py preview --file <proposal.json>`.
 Preview checks current target-scope collisions through the existing read-only
-coordinator path. `/intent apply` remains a separate sole-writer operation with
+coordinator path. The coordinator's `apply` remains a separate sole-writer operation with
 its own schema, receipts and idempotency checks; it never accepts a planner wrapper
 as write authorization. Failed stages emit one JSON `FAIL` report, no partial
 artifact, and exit 1; successful stages emit one JSON `PASS` report and exit 0.
@@ -562,7 +534,7 @@ advice over the complete locally validated graph. Allowed limits are 1–32; cur
 additional candidates. Failed, blocked, canceled, missing or cyclic prerequisites
 cannot make a task ready. It neither reserves work nor changes lifecycle. Advice
 is a sampled projection, not current execution authority; current task/session,
-exact lease and `/bg` capacity checks remain mandatory before effects.
+exact lease and background job capacity checks remain mandatory before effects.
 
 The large rolling model completes every fixture task exactly once in frontiers
 of at most two, detects deadlock, and reloads a persisted authoritative-fixture

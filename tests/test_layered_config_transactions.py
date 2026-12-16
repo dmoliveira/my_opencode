@@ -195,13 +195,11 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                 "lsp_command",
             ):
                 sys.modules.pop(name, None)
-            import command_completion_command as completion
             import context_resilience_command as resilience
             import learn_command as learn
             import lsp_command as lsp
 
             def assert_current(path: Path, mode: str) -> None:
-                self.assertEqual(mode, completion._commands()["fixture"]["description"])
                 _, policy, _, source = resilience.load_state()
                 self.assertEqual(mode, policy["truncation_mode"])
                 self.assertEqual(path, source)
@@ -217,8 +215,6 @@ class LayeredConfigTransactionTest(unittest.TestCase):
 
     def test_settings_reports_use_the_layer_read_without_loading_a_writer(self) -> None:
         reports = (
-            ("auto_slash_command", "status"),
-            ("browser_command", "status"),
             ("hooks_command", "status"),
             ("keyword_mode_command", "status"),
             ("quality_command", "status"),

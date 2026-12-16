@@ -1,18 +1,14 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
-import textwrap
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
 MAKEFILE = ROOT / "Makefile"
-INSTALLER = ROOT / "install.sh"
 
 
 class MakefilePythonRuntimeTests(unittest.TestCase):
@@ -80,48 +76,6 @@ class MakefilePythonRuntimeTests(unittest.TestCase):
         self.assertTrue(command_lines)
         self.assertTrue(all(not line.lstrip().startswith("python3 ") for line in command_lines))
         self.assertGreater(sum(str(sys.executable) in line for line in command_lines), 5)
-
-    def test_installer_rejects_unsupported_runtime_before_mutation(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="python-runtime-contract-") as raw_tmp:
-            tmp = Path(raw_tmp)
-            bin_dir = tmp / "bin"
-            home = tmp / "home"
-            bin_dir.mkdir()
-            home.mkdir()
-            (bin_dir / "git").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-            (bin_dir / "python3").write_text(
-                textwrap.dedent(
-                    """\
-                    #!/bin/sh
-                    if [ "${1:-}" = "--version" ]; then
-                        printf "Python 3.9.0\n"
-                        exit 0
-                    fi
-                    exit 2
-                    """
-                ),
-                encoding="utf-8",
-            )
-            os.chmod(bin_dir / "git", 0o700)
-            os.chmod(bin_dir / "python3", 0o700)
-            env = {
-                "HOME": str(home),
-                "PATH": f"{bin_dir}:/bin:/usr/bin",
-                "CI": "true",
-            }
-            result = subprocess.run(
-                ["/bin/bash", str(INSTALLER), "--non-interactive", "--skip-self-check"],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 2)
-            self.assertIn("Python 3.11+ is required", result.stderr)
-            self.assertIn("Python 3.9.0", result.stderr)
-            self.assertFalse((home / ".config").exists())
-
 
 if __name__ == "__main__":
     unittest.main()

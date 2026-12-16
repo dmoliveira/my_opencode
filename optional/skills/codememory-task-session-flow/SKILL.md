@@ -19,7 +19,7 @@ Keep meaningful work attached to the right Codememory task and session so anothe
 
 ## First Steps
 Choose one read for this repository:
-- Known task: `oc pickup --task <task_id>` (add `--scope dmoliveira/my_opencode` for the V1 Tasker guard).
+- Known task: `oc pickup --task <task_id>` (add `--scope dmoliveira/my_opencode` to specify this repository).
 - Find work: `oc next --limit 3` includes a queue preview.
 - Unsure about the worktree binding: `oc current`.
 - Expand only missing detail with `oc resume --scope dmoliveira/my_opencode --task <task_id> --limit 5`.

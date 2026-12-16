@@ -31,13 +31,8 @@ STORE_ORDER = (
 SEVERITY_RANK = {"PASS": 0, "WARN": 1, "FAIL": 2}
 RUNTIME_MESSAGE_MARKERS = (
     "database",
-    "generic stale",
-    "json1",
-    "query-only",
     "runtime",
-    "scan",
     "sqlite",
-    "stale",
     "wal",
 )
 SIDECAR_MESSAGE_MARKERS = (
@@ -334,34 +329,8 @@ def _runtime_store(session: dict[str, Any] | None) -> dict[str, Any]:
         problems = _string_list(session.get("problems"), "session problems")
         runtime_warnings = _message_subset(warnings, RUNTIME_MESSAGE_MARKERS)
         runtime_problems = _message_subset(problems, RUNTIME_MESSAGE_MARKERS)
-        missing_tables = session.get("runtime_db_missing_tables") or []
-        if not isinstance(missing_tables, list) or not all(
-            isinstance(item, str) for item in missing_tables
-        ):
-            raise ValueError("runtime_db_missing_tables must be a list of strings")
-        if missing_tables:
-            runtime_problems.append(
-                "runtime database is missing required table(s): "
-                + ", ".join(missing_tables)
-            )
-        scan_mode = str(session.get("runtime_db_scan_mode") or "")
-        if scan_mode not in {
-            "",
-            "unavailable",
-            "incompatible",
-            "legacy_fallback",
-            "indexed_snapshot",
-            "timeout",
-            "query_failed",
-            "cursor_invalid",
-        }:
-            runtime_problems.append("runtime database scan mode is invalid")
-        if scan_mode in {"query_failed", "timeout", "cursor_invalid"}:
-            runtime_problems.append(f"runtime database scan failed: {scan_mode}")
-        elif scan_mode in {"unavailable", ""}:
-            runtime_warnings.append("runtime database scan is unavailable")
         permission_status = str(session.get("runtime_permission_status") or "")
-        if permission_status not in {"", "private", "missing", "repair_required", "blocked"}:
+        if permission_status not in {"private", "missing", "repair_required", "blocked"}:
             runtime_problems.append("runtime database permission status is invalid")
         if permission_status == "blocked":
             runtime_problems.append("runtime database permission safety check failed")
@@ -371,21 +340,6 @@ def _runtime_store(session: dict[str, Any] | None) -> dict[str, Any]:
                 if permission_status == "repair_required"
                 else "runtime database does not exist yet"
             )
-        if session.get("stuck_findings"):
-            runtime_problems.append("runtime diagnostics found stuck session health findings")
-        try:
-            generic_count = int(session.get("generic_stale_count") or 0)
-            generic_threshold = int(
-                session.get("generic_stale_problem_threshold") or 0
-            )
-        except (TypeError, ValueError) as exc:
-            raise ValueError("generic stale counts must be integers") from exc
-        if generic_count:
-            message = f"runtime diagnostics found {generic_count} generic stale session(s)"
-            if generic_threshold and generic_count >= generic_threshold:
-                runtime_problems.append(message)
-            else:
-                runtime_warnings.append(message)
         quick_fixes = [
             value
             for value in _string_list(session.get("quick_fixes"), "session quick_fixes")
@@ -396,36 +350,16 @@ def _runtime_store(session: dict[str, Any] | None) -> dict[str, Any]:
             for key in (
                 "runtime_db_path",
                 "runtime_db_candidates",
-                "exists",
                 "runtime_db_size_bytes",
                 "runtime_db_wal_bytes",
-                "runtime_db_size_warn_bytes",
-                "runtime_db_scan_duration_ms",
-                "runtime_db_scan_timeout_ms",
-                "runtime_db_scan_mode",
-                "runtime_db_scan_complete",
-                "runtime_db_query_only",
-                "runtime_db_snapshot_started",
-                "runtime_db_journal_mode",
-                "runtime_db_sqlite_version",
-                "runtime_db_missing_tables",
-                "runtime_db_v2_detected",
-                "runtime_db_json1_available",
                 "runtime_permission_status",
                 "runtime_permission_reason_code",
                 "runtime_permission_findings",
-                "stuck_findings",
-                "generic_stale_count",
-                "generic_stale_problem_threshold",
-                "stale_findings_page_count",
-                "stale_findings_page_counts",
-                "stale_findings_has_more",
-                "stale_findings_next_cursor",
             )
         }
         runtime_result = _severity(runtime_warnings, runtime_problems)
-        if runtime_result != "PASS" and "/session doctor --json" not in quick_fixes:
-            quick_fixes.append("/session doctor --json")
+        if runtime_result != "PASS":
+            quick_fixes.append("python3 scripts/session_command.py doctor --json")
         return {
             "result": runtime_result,
             "path": session.get("runtime_db_path"),
@@ -488,8 +422,8 @@ def _sidecar_store(session: dict[str, Any] | None) -> dict[str, Any]:
         ]
         if any(
             str(finding.get("state") or "") == "repairable" for finding in findings
-        ) and "/session repair-sidecars --json" not in quick_fixes:
-            quick_fixes.append("/session repair-sidecars --json")
+        ):
+            quick_fixes.append("python3 scripts/session_command.py repair-sidecars --json")
         details = {
             key: session.get(key)
             for key in (
@@ -504,8 +438,8 @@ def _sidecar_store(session: dict[str, Any] | None) -> dict[str, Any]:
             )
         }
         sidecar_result = _severity(sidecar_warnings, sidecar_problems)
-        if sidecar_result != "PASS" and "/session doctor --json" not in quick_fixes:
-            quick_fixes.append("/session doctor --json")
+        if sidecar_result != "PASS":
+            quick_fixes.append("python3 scripts/session_command.py doctor --json")
         return {
             "result": sidecar_result,
             "path": session.get("index_path"),

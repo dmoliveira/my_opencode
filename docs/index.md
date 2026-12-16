@@ -17,7 +17,7 @@
 ## 🧩 What comes from where?
 
 **OpenCode** supplies the `build` agent and the [terminal](https://opencode.ai/docs/cli/tui/).
-A **profile** is a configuration file: [lean V2](../profiles/lean-v2.json) adds four
+A **profile** is a configuration file: [lean V2](../opencode.json) adds four
 shortcuts. A **plugin** adds behavior, such as a task browser. A **skill** supplies
 instructions on demand. Project rules and shared skills come from the
 [sibling checkout](https://github.com/dmoliveira/agents.md), via `AGENTS.md` and `.agents`.
@@ -36,16 +36,7 @@ instructions on demand. Project rules and shared skills come from the
 - **Testing:** [Validation policy](validation-policy.md) · [Live and sandbox checks](iterative-testing-workflow.md) · [Browser workflow](agent-browser.md) · [Playwright scenarios](playwright-ux-scenarios.md)
 - **Efficiency:** [Concise communication](concise-communication-workflow.md) · [Quiet commands](silent-first-command-defaults.md) · [Benchmarks](lean-harness.md) · [Historical review pilot](lean-tools.md#historical-review-pilot)
 - **Dependencies and data:** [Locked Python setup](dependency-security-workflow.md) · [SQLite locations](sqlite-status-dashboard.md) · [Runtime schema](runtime-db-schema.md) · [Local data inventory](local-data-lifecycle.md)
-
-## 🗃️ OpenCode V1
-
-Maintaining an older install? Read the [V1 installation guide](quickstart.md#v1-installation)
-and [current safety holds](quickstart.md#safety-holds-for-optional-tools) first.
-The [migration inventory](plan/doing/opencode-v2-migration.md) explains the differences.
-
-- **Commands:** [V1 handbook](command-handbook.md) · [OX prompts](ox-command-pack.md) · [Image and design](image-design-workflow.md) · [KVForge](kvforge-local-openai-runtime.md)
-- **Agents:** [Specialist pack](agents-playbook.md) · [Architecture](agent-architecture.md) · [Tool restrictions](agent-tool-restrictions.md) · [Orchestration](orchestration-advanced.md)
-- **Operations:** [Operator playbook](operator-playbook.md) · [Gateway](plugin-gateway-plan.md) · [Execution sidebar](execution-status-sidebar.md) · [Memory incidents](memory-incident-playbook.md)
+- **V2 reference:** [Command handbook](command-handbook.md) · [Experimental execution sidebar](execution-status-sidebar.md) · [Upgrading from OpenCode 1.x](upgrade.md#from-v04x-to-v100)
 
 ## 📚 Design and history
 

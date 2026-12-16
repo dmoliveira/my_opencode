@@ -140,7 +140,7 @@ def passed(task: str, project: Path, original: str, answer: str) -> bool:
     if task in LOOKUPS:
         return all(token in answer for token in LOOKUPS[task][1])
     return bool(re.search(r"\bmain\b", answer)) and all(
-        name in answer for name in ("command_doc_check.py", "optional/commands.json", "docs/command-handbook.md")
+        name in answer for name in ("command_doc_check.py", "opencode.json", "docs/command-handbook.md")
     )
 
 

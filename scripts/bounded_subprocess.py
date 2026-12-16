@@ -42,9 +42,6 @@ COMMAND_CLASS_POLICIES: dict[str, CommandClassPolicy] = {
     "codememory_lease_probe": CommandClassPolicy(
         "MY_OPENCODE_CODEMEMORY_LEASE_PROBE_TIMEOUT_SECONDS", 2.0, 2.0
     ),
-    "opencode_version_probe": CommandClassPolicy(
-        "MY_OPENCODE_VERSION_PROBE_TIMEOUT_SECONDS", 5.0, 5.0
-    ),
     "codememory_mutation": CommandClassPolicy(
         "MY_OPENCODE_CODEMEMORY_MUTATION_TIMEOUT_SECONDS", 30.0, 120.0
     ),
@@ -83,7 +80,6 @@ OPERATION_CLASSES: dict[str, str] = {
     "pages_github_repo_lookup": "github_metadata",
     "pages_github_metadata": "github_metadata",
     "wave_github_pr_metadata": "github_metadata",
-    "hygiene_github_merged_pr_metadata": "github_metadata",
     "rolling_qualification_probe": "codememory_probe",
     "rolling_qualification_mutation": "codememory_mutation",
     "intent_codememory_doctor": "codememory_probe",
@@ -94,7 +90,6 @@ OPERATION_CLASSES: dict[str, str] = {
     "task_lease_codememory_doctor": "codememory_lease_probe",
     "task_lease_codememory_current": "codememory_lease_probe",
     "task_lease_codememory_get": "codememory_lease_probe",
-    "opencode_version_probe": "opencode_version_probe",
 }
 
 

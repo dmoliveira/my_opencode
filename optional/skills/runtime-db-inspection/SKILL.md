@@ -18,17 +18,11 @@ Inspect the OpenCode runtime SQLite store safely and extract only the evidence n
 - broad data forensics is unnecessary
 
 ## First Steps
-- Use `/session doctor --json` or `/gateway doctor --json` first when you need the exact resolved `runtime_db_path`, then run `sqlite3 -readonly <runtime_db_path_from_doctor> ".tables"` or the equivalent direct path.
-- Use `.schema` or `PRAGMA table_info(...)` before guessing columns.
-- Query `session.directory`, not a nonexistent `session.cwd`.
-- Use `json_extract(...)` for `message.data` and `part.data` fields.
-
-## Working Rules
-- Keep queries read-only and narrow.
-- Start from `session`, `message`, and `part` tables.
-- Use `json_extract(part.data, '$.tool')` and related JSON paths for tool evidence.
-- Avoid `REGEXP` in stock sqlite3 here.
-- Prefer one focused query per question instead of a giant ad hoc dump.
+- Resolve the path with `python3 scripts/session_command.py doctor --json`.
+- Prefer `make context` for current-session V2 usage.
+- Inspect an isolated copy read-only. Check `.tables` and `.schema` before
+  choosing columns in `session_v2`, `session_message` or `session_part`.
+- Keep each query bounded and avoid including private contents in reports.
 
 ## Evidence / Done
 - Queried table and JSON paths are explicit.

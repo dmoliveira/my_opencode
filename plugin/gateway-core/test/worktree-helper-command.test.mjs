@@ -108,14 +108,14 @@ test("worktree helper tells operators to run allowed oc add commands directly", 
 
 test("worktree helper treats direct session doctor and repair commands as protected-main safe guidance", () => {
   const doctorReport = runHelper("python3 scripts/session_command.py doctor --json")
-  const repairReport = runHelper("python3 scripts/session_command.py repair-stale --stale-seconds 300 --apply --json")
+  const repairReport = runHelper("python3 scripts/session_command.py repair-runtime-permissions --json")
 
   assert.equal(doctorReport.result, "NOT_EXECUTED")
   assert.equal(doctorReport.mode, "direct_guidance")
   assert.deepEqual(doctorReport.commands, ["python3 scripts/session_command.py doctor --json"])
   assert.equal(repairReport.result, "NOT_EXECUTED")
   assert.equal(repairReport.mode, "direct_guidance")
-  assert.deepEqual(repairReport.commands, ["python3 scripts/session_command.py repair-stale --stale-seconds 300 --apply --json"])
+  assert.deepEqual(repairReport.commands, ["python3 scripts/session_command.py repair-runtime-permissions --json"])
 })
 
 test("worktree helper reports allowed oc end-session as unexecuted direct guidance", () => {

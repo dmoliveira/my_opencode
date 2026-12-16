@@ -166,7 +166,7 @@ class BoundedSubprocessTest(unittest.TestCase):
         self.assertTrue(fake_process.killed)
 
     def test_registry_uses_known_command_classes(self) -> None:
-        self.assertEqual(43, len(OPERATION_CLASSES))
+        self.assertEqual(41, len(OPERATION_CLASSES))
         self.assertEqual("codememory_probe", OPERATION_CLASSES["rolling_qualification_probe"])
         self.assertEqual("codememory_mutation", OPERATION_CLASSES["rolling_qualification_mutation"])
         self.assertEqual(

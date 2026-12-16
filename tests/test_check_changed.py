@@ -87,7 +87,7 @@ class ChangedChecksTest(unittest.TestCase):
 
     def test_compact_summary_keeps_package_and_full_validation_checks_distinct(self):
         plan = check_changed.checks({"plugin/gateway-core/package.json", "plugin/persistent-v2/src/foo.ts",
-                                     "profiles/lean-v2.json"})
+                                     "opencode.json"})
         text = check_changed.summary(plan)
         self.assertIn("gateway-core lint; gateway-core test", text)
         self.assertIn("persistent-v2 typecheck; persistent-v2 test", text)
@@ -417,7 +417,7 @@ class ChangedChecksTest(unittest.TestCase):
                 self.assertIn("expected diagnostic", output.getvalue())
 
     def test_local_plan_ignores_inherited_base_and_explains_without_running_checks(self):
-        changes = check_changed.Changes("a" * 40, {"profiles/lean-v2.json", "private.env"}, [])
+        changes = check_changed.Changes("a" * 40, {"opencode.json", "private.env"}, [])
         output = io.StringIO()
         with (patch.object(sys, "argv", ["check_changed.py", "--base", "HEAD", "--plan"]),
               patch.dict(check_changed.os.environ, {"CHECK_BASE": "main"}),
@@ -433,6 +433,6 @@ class ChangedChecksTest(unittest.TestCase):
         self.assertNotIn("private.env", output.getvalue())
 
     def test_unmapped_and_plugin_edits_keep_both_validation_lanes(self) -> None:
-        plan = check_changed.checks({"scripts/deleted.py", "plugin/gateway-core/src/index.ts"})
+        plan = check_changed.checks({"scripts/deleted.py", "plugin/gateway-core/src/v2/execution-status.ts"})
         self.assertTrue(any(cmd[:2] == ["make", "validate"] for cmd in plan))
         self.assertIn(["npm", "--prefix", "plugin/gateway-core", "test"], plan)

@@ -2,6 +2,8 @@
 
 Looking for commands? Start with the [quick reference](tooling-quick-ref.md).
 This notebook records how the workflows were tested and what the results mean.
+Measurements for the V1 installer, gateway and command templates refer to the
+[historical integration](https://github.com/dmoliveira/my_opencode/tree/v1.0.0).
 
 | Question | Evidence |
 | --- | --- |
@@ -3878,7 +3880,7 @@ configuration. With the updated shared checkout, compare the live global
 file against the native profile without executing a command or digest:
 
 ```sh
-python3 "$shared/scripts/slash_command_audit.py" --profile profiles/lean-v2.json --json
+python3 "$shared/scripts/slash_command_audit.py" --profile opencode.json --json
 make benchmark
 make benchmark OC_BASELINE=/path/to/previous/bin/oc
 python3 tests/benchmark_codememory.py --model 'openai/gpt-6.3-astra#low' > pickup-runs.json
@@ -3989,10 +3991,7 @@ startup and shutdown, not per-turn service latency or production ingestion.
   message instead of a wildcard shell permission.
 - `opencode debug agents --standalone` and the reloaded service showed the
   built-ins plus the hidden reviewer. The native profile has no gateway entry.
-  Inside this repository V2 may log a warning about the V1 `index.js` plugin
-  path in the project configuration. It cannot load that file as a V2 plugin.
-- In a linked V1 fixture, instrumented `tool.execute.before` made zero Git
+- In a historical V1 fixture, instrumented `tool.execute.before` made zero Git
   probes for a read and one each for a shell command, an edit and a
   two-file patch in one directory. The write guards read reservation state
-  once per dispatch. `npm --prefix plugin/gateway-core test` covers the
-  guards and redaction before output previews.
+  once per dispatch. That plugin was retired after `v1.0.0`.

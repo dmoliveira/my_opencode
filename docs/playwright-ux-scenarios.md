@@ -2,7 +2,7 @@
 
 Use this guide when the agent should turn a broad “test the UX” request into concrete browser scenarios.
 
-**Safety hold:** Do not run live `/devtools install playwright-cli` or retry it.
+**Safety hold:** Do not run live `python3 scripts/devtools_command.py install playwright-cli` or retry it.
 Preserve its existing cache, npm config, and attestation files until cache-write
 authority and no-clobber publication are qualified. See `docs/command-handbook.md`.
 Check any alternative backend independently; this hold does not qualify MCP or

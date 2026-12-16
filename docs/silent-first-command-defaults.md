@@ -148,22 +148,10 @@ docker inspect <id>
 
 Avoid defaulting to streaming logs unless runtime behavior is the thing being investigated.
 
-## Slash-command and wrapper guidance
+## Workflow shortcuts
 
-When building or refining runtime slash commands:
-
-- prefer `--json` when a wrapper or hook will parse the result
-- prefer concise status payloads over mixed prose + status text
-- keep human summaries short on success
-- print richer diagnostics only on failure paths
-
-Good examples already used in this repo:
-
-- `/gateway concise status --json`
-- `/image access --json`
-- `/delivery status --json`
-- `/workflow status --json`
-- `/agent-doctor --json`
+Use `/check plan` to preview validation and `/check` to run it.
+For long logs see [filtering command results](lean-tools.md#filter-large-command-results).
 
 ## When not to be silent-first
 

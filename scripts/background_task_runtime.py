@@ -3694,7 +3694,6 @@ def command_doctor(args: argparse.Namespace) -> int:
             "/bg reconcile",
             "/bg list --status running",
             "/bg status <job-id>",
-            "run /notify profile focus to keep bg alerts high-signal",
         ],
     }
 

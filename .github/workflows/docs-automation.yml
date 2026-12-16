@@ -47,7 +47,7 @@ jobs:
                   "",
                   f"- [Set up OpenCode V2]({docs}/quickstart.md) or [update a profile]({docs}/quickstart.md#preview-a-workflow-refresh).",
                   f"- [Find a command]({guide}#commands) or [look up its shell equivalent]({docs}/tooling-quick-ref.md).",
-                  f"- [Explore all guides]({docs}/index.md), including the [V1 command handbook]({docs}/command-handbook.md).",
+                  f"- [Explore all guides]({docs}/index.md), including the [V2 command handbook]({docs}/command-handbook.md).",
                   "",
                   "## Project notes",
                   "",

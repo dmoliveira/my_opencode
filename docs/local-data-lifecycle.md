@@ -112,7 +112,7 @@ python3 scripts/data_lifecycle_command.py inventory-shared-memory \
   --scope repo --namespace example --cutoff 2026-01-01T00:00:00Z
 ```
 
-It uses the same candidate predicate as `/memory-lifecycle cleanup`: active,
+It uses the same candidate predicate as `python3 scripts/memory_lifecycle_command.py cleanup`: active,
 unpinned records older than the cutoff, including the owner's date fallback and
 scope/namespace filters. The cutoff must be an explicit UTC whole-second instant;
 the command does not silently recalculate a moving `--older-days` predicate.
@@ -181,7 +181,7 @@ The inspected V2 CLI exposes `opencode session export <sessionID>` and
 representation; it does not redact the database and is not a verified recovery
 artifact. The installed CLI also exposes cascading session deletion, but no
 revision-bound descendant preview was found. Therefore this planner does not
-generate a delete command. V1 compatibility is not inferred from V2 help.
+generate a delete command.
 
 In a disposable OpenCode 2.2.5 instance, the installed API described paginated
 `parentID` filtering for session listing, but deletion accepted only a session

@@ -61,8 +61,8 @@ class SessionSidecarCommandsTest(unittest.TestCase):
                 self.assertEqual(0, code)
                 self.assertEqual(name, handoff["session_id"])
                 self.assertEqual(name, handoff["git_branch"])
-                code, preview = self._run_json(command.main, ["repair-stale", "--json"])
-                self.assertEqual(1, code)
+                code, preview = self._run_json(command.main, ["doctor", "--json"])
+                self.assertEqual(0, code)
                 self.assertEqual(str(db), preview["runtime_db_path"])
                 self.assertFalse(db.exists())
 

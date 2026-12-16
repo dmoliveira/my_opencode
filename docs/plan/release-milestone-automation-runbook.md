@@ -23,7 +23,7 @@ This runbook targets release-documentation milestones where code is already merg
 
 2) Generate release-notes draft from milestone sources
 
-- Use `/release-train rollup` via script:
+- Run the release rollup from the checkout:
 
 ```bash
 python3 scripts/release_train_command.py rollup \
@@ -57,9 +57,14 @@ For archived/legacy plan files that should not block current-wave readiness, use
 python3 scripts/plan_hygiene_check.py --json --ignore-plan "*v0.9-claude-flow-upgrades-plan.md"
 ```
 
-Add closure evidence links (for example `#123` or full PR URLs) to stale done worklog rows before re-running `/release-train doctor --json` and `/release-train prepare --version X.Y.Z --json`.
+Add closure evidence links (for example `#123` or full PR URLs) to stale done worklog rows before re-running:
 
-When `/release-train doctor` warns that a wave completion artifact is recommended, generate the completion doc scaffold from merged PR metadata:
+```bash
+python3 scripts/release_train_command.py doctor --json
+python3 scripts/release_train_command.py prepare --version X.Y.Z --json
+```
+
+When the doctor recommends a wave completion artifact, generate the completion doc scaffold from merged PR metadata:
 
 ```bash
 python3 scripts/update_wave_completion_doc.py --wave v2.2 --pr 373 --pr 374 --json

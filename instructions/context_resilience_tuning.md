@@ -36,8 +36,8 @@ Keep `notification_level` at `verbose` while tuning so pruning reasons are easy 
 
 ## Operational workflow
 
-1. Run `/resilience status --json` to verify effective policy.
-2. Run `/resilience doctor --json` to validate stress behavior and recovery readiness.
+1. Run `python3 scripts/context_resilience_command.py status --json` to verify effective policy.
+2. Run `python3 scripts/context_resilience_command.py doctor --json` to validate stress behavior and recovery readiness.
 3. If diagnostics show low drop counts but high context pressure, tighten to `aggressive`.
 4. If diagnostics show fallback-heavy behavior, loosen protections only after preserving command outcomes.
 

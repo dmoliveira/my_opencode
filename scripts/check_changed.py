@@ -16,8 +16,8 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
-PLUGINS = {"assets-v2", "gateway-core", "gateway-sidebar", "gateway-sidebar-v2", "codememory-dashboard-v2", "persistent-v2"}
-RUNTIME_INPUTS = {"opencode.json", "profiles/lean-v2.json", "optional/commands.json", "install.sh", "scripts/selftest.py"}
+PLUGINS = {"assets-v2", "gateway-core", "gateway-sidebar-v2", "codememory-dashboard-v2", "persistent-v2"}
+RUNTIME_INPUTS = {"opencode.json", "scripts/selftest.py"}
 
 
 class Changes(NamedTuple):
@@ -258,11 +258,10 @@ def checks(paths: set[str], *, explain: bool = False) -> list[list[str]]:
 
     plan: list[list[str]] = []
     # Fail fast on package errors and rebuild the gateway before Python smoke
-    # tests load its distribution. The V1 sidebar test already runs tsc.
+    # tests load its distribution.
     for package in sorted(packages):
         npm = ["npm", "--prefix", f"plugin/{package}"]
-        if package != "gateway-sidebar":
-            plan.append([*npm, "run", "lint" if package == "gateway-core" else "typecheck"])
+        plan.append([*npm, "run", "lint" if package == "gateway-core" else "typecheck"])
         plan.append([*npm, "test"])
     if full:
         if explain:

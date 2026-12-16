@@ -18,9 +18,9 @@ Produce one strong UX or design direction with minimal tokens and clear next act
 - the task is final code risk review
 
 ## First Steps
-- For concepting, use `/ox-design ...`.
-- If the task turns into implemented web UI validation, switch to `playwright-web-ux` or run `/browser ensure --json`, `/mcp profile playwright`, then `/ox-ux ...`.
-- If image generation matters, check `/image access --json` and `/image location show --json`, then use `codex-image-generation` for the prompt-to-PNG flow.
+- For concepting, describe the goal, constraints and visual hierarchy.
+- If the task turns into implemented web UI validation, switch to `playwright-web-ux`.
+- For image generation use the V2 assets plugin or the standalone `codex-image-generation` workflow.
 
 ## Working Rules
 - Optimize for clarity, hierarchy, trust, feedback, and calm UI.
@@ -40,8 +40,6 @@ Produce one strong UX or design direction with minimal tokens and clear next act
 - If generation is requested, the provider path (`openai_api` vs `codex-experimental`) is made explicit.
 
 ## References
-- `docs/image-design-workflow.md`
 - `codex-image-generation`
-- `docs/ox-command-pack.md`
 - `docs/command-handbook.md`
-- `agent/experience-designer.md`
+- `docs/asset-tools.md`

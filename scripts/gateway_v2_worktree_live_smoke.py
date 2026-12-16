@@ -10,7 +10,7 @@ import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from gateway_secret_redaction_live_smoke import (
+from gateway_v2_capture import (
     CaptureHandler,
     CaptureState,
     isolated_env,

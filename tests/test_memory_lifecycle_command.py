@@ -15,7 +15,6 @@ import tempfile
 import unittest
 from contextlib import ExitStack, closing, contextmanager, redirect_stdout
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -1466,19 +1465,6 @@ class MemoryLifecycleCommandTest(unittest.TestCase):
                         if writer.is_alive():
                             writer.terminate()
                             writer.join(timeout=5)
-
-    def test_gateway_compress_alias_remains_applying(self) -> None:
-        gateway = importlib.reload(importlib.import_module("gateway_runtime"))
-        completed = SimpleNamespace(returncode=0)
-        with patch.object(
-            gateway.subprocess, "run", return_value=completed
-        ) as run:
-            status = gateway.command_concise(True, ["compress"])
-        self.assertEqual(0, status)
-        command = run.call_args.args[0]
-        self.assertEqual("compress", command[-2])
-        self.assertEqual("--json", command[-1])
-        self.assertNotIn("--dry-run", command)
 
     @unittest.skipUnless(
         sys.platform.startswith("darwin") or sys.platform.startswith("linux"),
