@@ -217,6 +217,11 @@ and the [live guide](https://dmoliveira.github.io/my_opencode/#releases). The
 summary checks local configuration; the optional Wiki sync runs only when
 the wiki repository is available.
 
+`build-pages` checks the guide and uploads a separate artifact per build attempt.
+`deploy-pages` uses the name from that build. If deployment alone fails, retry
+the failed job while the artifact is available. Rerun the whole workflow for
+a new build if the artifact has expired.
+
 ## Close a release wave
 
 [Dry-run example](release-train-dry-run-verification-2026-03-01.md) · [Rollup template](release-wave-rollup-template.md) · [Closure checklist](wave-closure-checklist-template.md)

@@ -13,14 +13,18 @@ on:
       - ".github/workflows/docs-automation.yml"
   workflow_dispatch:
 
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 jobs:
   sync-wiki:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -78,14 +82,13 @@ jobs:
             echo "Wiki repository is not initialized or is unavailable; skipping wiki sync"
           fi
 
-  deploy-pages:
+  build-pages:
     runs-on: ubuntu-latest
     env:
       # Reruns share the original run's artifact listing.
       PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      artifact_name: ${{ env.PAGES_ARTIFACT }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -110,7 +113,17 @@ jobs:
           name: ${{ env.PAGES_ARTIFACT }}
           path: docs/pages
 
-      # Give the upload time to appear in the listing while Pages is configured.
+  # A deploy-only retry must use the successful build's artifact name.
+  deploy-pages:
+    needs: build-pages
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6
         with:
@@ -120,4 +133,4 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v5
         with:
-          artifact_name: ${{ env.PAGES_ARTIFACT }}
+          artifact_name: ${{ needs.build-pages.outputs.artifact_name }}
