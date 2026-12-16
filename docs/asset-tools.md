@@ -66,7 +66,7 @@ executable. Discovery checks for binaries at plugin setup; it doesn't call
 | `assets.image` | `prompt`, optional `size` such as `1536x1024` | One new PNG via `codex-image generate --provider codex`, when both CLIs are present. Size is a hint. |
 | `assets.sound` | `notes`, optional `bpm` and `tone` | Local WAV synthesis for musical phrases, loops and chimes. |
 | `assets.sfx` | `effect`, optional `seconds` and `seed` | Local WAV synthesis for UI feedback, movement and ambient noise. |
-| `assets.speech` | `text` | Local default voice to WAV, on macOS with `/usr/bin/say`. Up to 4,000 characters of plain text. |
+| `assets.speech` | `text`, optional `voice` and `wpm` | Local macOS speech to WAV with `/usr/bin/say`. Up to 4,000 characters of plain text. |
 | `assets.json` | `data` | JSON file under an `assets/` or `data/` directory. Useful for manifests and procedurally generated datasets. |
 | `assets.model` | `scene` (Sculta-Pipe or `@path.sculta`), optional `engine` | Local 3D model, preview or source. Discovery lists the formats available on this machine. |
 
@@ -126,6 +126,32 @@ Override `seconds` from 0.02 to 30. Reuse the same integer `seed` (default
 0, range 0–4294967295) for a repeatable take or change it for a variation.
 These are synthesized effects, with no external samples or network requests.
 Each file starts and ends at zero and uses the same PCM format as music.
+
+## Spoken cues
+
+Ask for the language and pace you need, for example “Record the checkpoint
+message in Brazilian Portuguese at 150 words per minute.” After
+`search("assets.speech")`:
+
+```js
+return tools.assets.speech({
+  path: "assets/checkpoint-pt.wav", text: "Nível concluído. Vamos continuar?",
+  voice: "pt-BR", wpm: 150
+})
+```
+
+Supply the text in the intended language. `voice` accepts an installed
+macOS name such as `Luciana` or a locale such as `pt-BR`, `en-GB` or
+`ja-JP`. Locale matching includes the region; `pt_BR` works too. Use a
+specific name to choose between voices for the same locale. The optional
+`wpm` is an integer from 80 to 350. Omit either setting to keep the system
+default for it.
+
+Only explicit voice requests need the local voice list. The plugin shares
+one lookup for up to a minute per instance and keeps the list out of the
+conversation. Unknown voices fail before synthesis. If the voice produces
+only silence, choose a locale matching the text. Run `say -v '?'` to
+inspect the installed choices yourself. No voice download is performed.
 
 ## 3D scenes
 
@@ -277,6 +303,13 @@ was 0.028 s slower with `@`. Image, idle and inline model replay token counts
 and turns matched the previous version. The savings above apply when a
 separate read would otherwise be necessary.
 
+For two Brazilian Portuguese cues at 130 and 220 wpm, the default
+`search("assets.speech")` then `Promise.all` used 15,151 tokens in three
+turns. Pinning `["image","speech"]` used 10,076 in two turns (−33.5%),
+but added 69 tokens to an unrelated request. Both pairs of WAVs were
+byte-identical. The default idle and image counts stayed the same after
+adding voice controls; a full namespace search went from 538 to 534 tokens.
+
 Scripted calls do not measure model tool-selection accuracy, live image
 quality, provider latency, subscription usage or billing.
 
@@ -288,7 +321,8 @@ npm --prefix plugin/assets-v2 run typecheck
 npm --prefix plugin/assets-v2 test
 npm --prefix plugin/assets-v2 run test:live
 python3 -B plugin/assets-v2/test/live_smoke.py --cli "$(command -v codex-image)" \
-  --sculta "$(command -v sculta)" --blender /Applications/Blender.app/Contents/MacOS/Blender
+  --sculta "$(command -v sculta)" --blender /Applications/Blender.app/Contents/MacOS/Blender \
+  --voice en-US
 uv run --no-project --python 3.12 --with tiktoken python -B plugin/assets-v2/test/live_smoke.py \
   --cli "$(command -v codex-image)" --sculta "$(command -v sculta)" \
   --blender /Applications/Blender.app/Contents/MacOS/Blender --benchmark "${TMPDIR:-/tmp}/asset-replay"
