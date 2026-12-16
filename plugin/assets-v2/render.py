@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from runtime import AssetError, artifact, run
 
 RATE = 22050
-SUFFIX = {"image": ".png", "sound": ".wav", "speech": ".wav", "json": ".json",
+SUFFIX = {"image": ".png", "sound": ".wav", "sfx": ".wav", "speech": ".wav", "json": ".json",
           "model": (".glb", ".blend", ".obj", ".stl", ".step", ".3mf", ".png", ".sculta")}
 
 
@@ -134,7 +134,7 @@ def frequency(note):
     return 440 * 2 ** ((int(octave) - 4) + (step - 9) / 12)
 
 
-def sound(request):
+def music(request):
     bpm, tone = request.get("bpm", 120), request.get("tone", "bell")
     notes = request["notes"].split()
     if not 30 <= bpm <= 300 or not 1 <= len(notes) <= 512:
@@ -163,6 +163,15 @@ def sound(request):
             elif tone == "chip":
                 value = math.tanh(5 * value)
             samples.append(round(24000 * envelope * value))
+    return samples
+
+
+def sound(kind, request):
+    if kind == "sfx":
+        from sfx import synthesize
+        samples = synthesize(request, RATE)
+    else:
+        samples = music(request)
     if sys.byteorder != "little":
         samples.byteswap()
     buffer = io.BytesIO()
@@ -184,7 +193,7 @@ def render(kind, request):
             data = (json.dumps(request["data"], separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n").encode()
             metadata = {}
         else:
-            data = speech(request, work) if kind == "speech" else sound(request)
+            data = speech(request, work) if kind == "speech" else sound(kind, request)
             with wave.open(io.BytesIO(data), "rb") as wav:
                 if not wav.getnframes() or wav.getframerate() != RATE or wav.getsampwidth() != 2:
                     raise AssetError("Invalid WAV.")

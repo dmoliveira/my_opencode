@@ -64,7 +64,8 @@ executable. Discovery checks for binaries at plugin setup; it doesn't call
 | Tool | Input in addition to `path` | Source |
 | --- | --- | --- |
 | `assets.image` | `prompt`, optional `size` such as `1536x1024` | One new PNG via `codex-image generate --provider codex`, when both CLIs are present. Size is a hint. |
-| `assets.sound` | `notes`, optional `bpm` and `tone` | Local WAV synthesis for musical phrases, loops and sound effects. |
+| `assets.sound` | `notes`, optional `bpm` and `tone` | Local WAV synthesis for musical phrases, loops and chimes. |
+| `assets.sfx` | `effect`, optional `seconds` and `seed` | Local WAV synthesis for UI feedback, movement and ambient noise. |
 | `assets.speech` | `text` | Local default voice to WAV, on macOS with `/usr/bin/say`. Up to 4,000 characters of plain text. |
 | `assets.json` | `data` | JSON file under an `assets/` or `data/` directory. Useful for manifests and procedurally generated datasets. |
 | `assets.model` | `scene`, optional `engine` | Local 3D model, preview or source. Discovery lists the formats available on this machine. |
@@ -75,7 +76,7 @@ route here for speech, recorded instruments or vocals. Image editing with
 references and video belong to OpenCode's native generation tools when available.
 
 By default only the image signature is pinned. For a sound project use an
-entry like `{"package":"/absolute/path/to/my_opencode/plugin/assets-v2","options":{"pin":["sound","speech"]}}`.
+entry like `{"package":"/absolute/path/to/my_opencode/plugin/assets-v2","options":{"pin":["sound","sfx","speech"]}}`.
 Set `pin` to `[]` for the smallest idle catalog. Other signatures are available
 via `search("assets.sound")` or `search({namespace:"assets"})` in Code Mode.
 If `execute` is disabled, OpenCode exposes the tools directly and the catalog
@@ -96,6 +97,35 @@ Use space-separated notes (`C1`–`B7`, `#` or `b`), `+` for a chord, `-`
 for a rest and `:beats` for duration (`D5:0.5`). Defaults: one beat, 120 bpm,
 `bell`. Also available: `sine`, `chip`, `pluck`. Limit: 30 seconds, 30–300 bpm,
 512 events and six notes per chord. WAV output is 22,050 Hz mono PCM.
+
+## Sound effects
+
+Ask for a click on a button, a whoosh during a transition, or rain behind
+a scene. After `search("assets.sfx")`, the model can generate several cues
+in one Code Mode call:
+
+```js
+return Promise.all([
+  tools.assets.sfx({path: "assets/click.wav", effect: "click"}),
+  tools.assets.sfx({path: "assets/slide.wav", effect: "whoosh", seconds: 0.4}),
+  tools.assets.sfx({path: "assets/rain.wav", effect: "rain", seconds: 8, seed: 7})
+])
+```
+
+| Effect | Default length |
+| --- | ---: |
+| `click` | 0.06 s |
+| `pop` | 0.14 s |
+| `coin` | 0.36 s |
+| `thud` | 0.32 s |
+| `footstep` | 0.38 s |
+| `whoosh` | 0.65 s |
+| `rain`, `wind` | 5 s |
+
+Override `seconds` from 0.02 to 30. Reuse the same integer `seed` (default
+0, range 0–4294967295) for a repeatable take or change it for a variation.
+These are synthesized effects, with no external samples or network requests.
+Each file starts and ends at zero and uses the same PCM format as music.
 
 ## 3D scenes
 
@@ -151,8 +181,9 @@ The model supplies scene data, never a Python script or an existing `.blend`.
   hidden paths, traversal and symlinks are refused. Calls reserve their name
   before provider work and publish the completed file without overwriting a
   competing writer. Input is bounded to 1 MiB.
-- Each call checks its `assets_image`, `assets_sound`, `assets_speech`,
+- Each call checks its `assets_image`, `assets_sound`, `assets_sfx`, `assets_speech`,
   `assets_model` or `assets_json` permission and `edit` against the relative path.
+  Sound effects also respect `assets_sound` restrictions.
   PNGs also check `generate_image` with resource `codex/subscription` for
   Codex or `sculta/preview` for local 3D previews.
 - The CLI gets a private prompt file and an explicit Codex provider. The
