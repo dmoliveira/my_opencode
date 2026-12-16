@@ -11,9 +11,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CHECK_TIMEOUT_SECONDS = 30
-GATEWAY_DOCTOR_TIMEOUT_SECONDS = 240
 DOCTOR_PROFILES = {
-    "core": ["mcp", "plugin", "notify", "digest", "telemetry", "bg"],
+    "core": ["digest", "bg", "session"],
     "ops": ["delivery", "ship", "release-train", "hotfix"],
     "full": [],
 }
@@ -24,39 +23,6 @@ def script_path(name: str) -> Path:
 
 
 CHECKS = [
-    {
-        "name": "mcp",
-        "parallel": True,
-        "kind": "doctor-json",
-        "command": [
-            sys.executable,
-            str(script_path("mcp_command.py")),
-            "doctor",
-            "--json",
-        ],
-    },
-    {
-        "name": "plugin",
-        "parallel": True,
-        "kind": "doctor-json",
-        "command": [
-            sys.executable,
-            str(script_path("plugin_command.py")),
-            "doctor",
-            "--json",
-        ],
-    },
-    {
-        "name": "notify",
-        "parallel": True,
-        "kind": "doctor-json",
-        "command": [
-            sys.executable,
-            str(script_path("notify_command.py")),
-            "doctor",
-            "--json",
-        ],
-    },
     {
         "name": "digest",
         "parallel": True,
@@ -69,33 +35,11 @@ CHECKS = [
         ],
     },
     {
-        "name": "telemetry",
-        "parallel": True,
-        "kind": "doctor-json",
-        "command": [
-            sys.executable,
-            str(script_path("telemetry_command.py")),
-            "doctor",
-            "--json",
-        ],
-    },
-    {
         "name": "bg",
         "kind": "doctor-json",
         "command": [
             sys.executable,
             str(script_path("background_task_manager.py")),
-            "doctor",
-            "--json",
-        ],
-    },
-    {
-        "name": "gateway",
-        "kind": "doctor-json",
-        "timeout_seconds": GATEWAY_DOCTOR_TIMEOUT_SECONDS,
-        "command": [
-            sys.executable,
-            str(script_path("gateway_command.py")),
             "doctor",
             "--json",
         ],
@@ -182,28 +126,14 @@ CHECKS = [
         ],
     },
     {
-        "name": "auto-slash-keyword",
+        "name": "keyword-mode",
         "parallel": True,
         "kind": "doctor-json",
         "optional": True,
         "required_path": str(script_path("keyword_mode_command.py")),
         "command": [
             sys.executable,
-            str(script_path("auto_slash_command.py")),
-            "keyword",
-            "doctor",
-            "--json",
-        ],
-    },
-    {
-        "name": "auto-slash",
-        "parallel": True,
-        "kind": "doctor-json",
-        "optional": True,
-        "required_path": str(script_path("auto_slash_command.py")),
-        "command": [
-            sys.executable,
-            str(script_path("auto_slash_command.py")),
+            str(script_path("keyword_mode_command.py")),
             "doctor",
             "--json",
         ],
@@ -230,19 +160,6 @@ CHECKS = [
         "command": [
             sys.executable,
             str(script_path("context_resilience_command.py")),
-            "doctor",
-            "--json",
-        ],
-    },
-    {
-        "name": "browser",
-        "parallel": True,
-        "kind": "doctor-json",
-        "optional": True,
-        "required_path": str(script_path("browser_command.py")),
-        "command": [
-            sys.executable,
-            str(script_path("browser_command.py")),
             "doctor",
             "--json",
         ],
@@ -593,10 +510,10 @@ def usage() -> int:
 
 def print_help() -> int:
     print(
-        "usage: /doctor status | /doctor help | /doctor run [--json [--brief]] [--profile <core|ops|full>] "
-        "[--gateway-contract-smoke] | "
-        "/doctor sqlite [status [--redact]] [--json] | "
-        "/doctor reason-codes [--diff <path>] [--write <path>] [--json]"
+        "usage: python3 scripts/doctor_command.py status | help | "
+        "run [--json [--brief]] [--profile <core|ops|full>] | "
+        "sqlite [status [--redact]] [--json] | "
+        "reason-codes [--diff <path>] [--write <path>] [--json]"
     )
     print("ops: delivery, ship, release-train and hotfix only; --json --brief omits raw reports and release entries")
     return 0
@@ -638,7 +555,7 @@ def command_reason_codes(argv: list[str]) -> int:
             continue
         return usage()
 
-    modules = ["flow_reason_codes", "gateway_reason_codes"]
+    modules = ["flow_reason_codes"]
     registry: dict[str, dict[str, str]] = {}
     problems: list[str] = []
     for module_name in modules:
@@ -814,15 +731,6 @@ def run_check(entry: dict) -> dict:
                 item["ok"] = True
                 item["skipped"] = True
                 item["skip_reason"] = "optional language servers missing"
-            if (
-                entry.get("name") == "gateway"
-                and isinstance(parsed.get("status"), dict)
-                and str(parsed.get("status", {}).get("runtime_reason_code") or "")
-                == "gateway_plugin_not_ready"
-            ):
-                item["ok"] = True
-                item["skipped"] = True
-                item["skip_reason"] = "gateway plugin not installed"
             if entry.get("name") == "nvim" and (
                 str(parsed.get("opencode_nvim") or "") == "missing"
                 or str(parsed.get("integration_file") or "") == "missing"
@@ -847,7 +755,7 @@ def run_checks(entries: list[dict], *, workers: int) -> list[dict]:
     """Overlap adjacent independent probes, returning results in profile order."""
     from concurrent.futures import ThreadPoolExecutor
 
-    # Opt in only. Background jobs and Gateway can create state, and the
+    # Opt in only. Background jobs can create state, and the
     # memory checks can initialize or migrate the same database. Drain each
     # group before starting any of these or a newly added check.
     items: list[dict] = []
@@ -962,9 +870,7 @@ def summarize(items: list[dict], *, brief: bool = False) -> dict:
     }
 
 
-def profile_entries(
-    profile: str, *, gateway_contract_smoke: bool = False
-) -> list[dict]:
+def profile_entries(profile: str) -> list[dict]:
     selected = str(profile or "full").strip().lower()
     if selected == "full":
         entries = CHECKS
@@ -977,17 +883,7 @@ def profile_entries(
             entry for entry in CHECKS if str(entry.get("name")) in selected_names
         ]
 
-    if not gateway_contract_smoke:
-        return entries
-    return [
-        {
-            **entry,
-            "command": [*entry["command"], "--deep"],
-        }
-        if entry.get("name") == "gateway"
-        else entry
-        for entry in entries
-    ]
+    return entries
 
 
 def print_human(summary: dict) -> int:
@@ -1018,7 +914,6 @@ def command_run(argv: list[str]) -> int:
     json_output = "--json" in argv
     brief = False
     profile = "full"
-    gateway_contract_smoke = False
     filtered: list[str] = []
     idx = 0
     while idx < len(argv):
@@ -1028,10 +923,6 @@ def command_run(argv: list[str]) -> int:
             continue
         if token == "--brief":
             brief = True
-            idx += 1
-            continue
-        if token == "--gateway-contract-smoke":
-            gateway_contract_smoke = True
             idx += 1
             continue
         if token == "--profile":
@@ -1046,9 +937,7 @@ def command_run(argv: list[str]) -> int:
         return usage()
 
     try:
-        entries = profile_entries(
-            profile, gateway_contract_smoke=gateway_contract_smoke
-        )
+        entries = profile_entries(profile)
     except ValueError:
         return usage()
 

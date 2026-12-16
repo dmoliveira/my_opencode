@@ -479,7 +479,7 @@ def access_payload() -> dict[str, Any]:
             "Preferred secret storage for the API-backed path is your local sk/Keychain flow.",
             "Use /image doctor --json to verify both API-backed and codex experimental access for this runtime.",
             "Use /image preference show|set|clear to manage a repo-local provider preference without changing the hardcoded stable default.",
-            "Use /ox-design when you want design guidance without calling an image provider.",
+            "Use python3 scripts/image_command.py prompt to draft a prompt without calling a provider.",
         ],
     }
 

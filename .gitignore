@@ -5,9 +5,7 @@ __pycache__/
 .codememory/config.yaml
 plugin/gateway-core/node_modules/
 plugin/gateway-core/*.tgz
-plugin/gateway-core@latest
-plugin/gateway-sidebar/node_modules/
-plugin/gateway-sidebar/*.tgz
+plugin/gateway-core/dist/
 plugin/gateway-sidebar-v2/node_modules/
 plugin/gateway-sidebar-v2/*.tgz
 plugin/codememory-dashboard-v2/node_modules/

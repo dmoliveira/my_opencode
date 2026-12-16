@@ -463,7 +463,6 @@ class SqliteStatusTests(unittest.TestCase):
             for path in self.root.rglob("*")
             if path.is_file()
         }
-        wrapper = str(ROOT / "scripts/slash_command_wrapper.py")
         commands = [
             [
                 sys.executable,
@@ -477,13 +476,9 @@ class SqliteStatusTests(unittest.TestCase):
             [
                 sys.executable,
                 "-B",
-                wrapper,
-                "--script",
-                wrapper,
-                "--fixed-before",
-                "doctor",
-                "--raw-args",
-                "sqlite status --json --redact",
+                str(ROOT / "scripts/sqlite_status_command.py"),
+                "--json",
+                "--redact",
             ],
         ]
         for command in commands:

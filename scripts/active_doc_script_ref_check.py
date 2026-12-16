@@ -13,7 +13,9 @@ ACTIVE_DOCS = [
     REPO_ROOT / "docs" / "quickstart.md",
     REPO_ROOT / "docs" / "lean-tools.md",
     REPO_ROOT / "docs" / "command-handbook.md",
-    REPO_ROOT / "docs" / "operator-playbook.md",
+    REPO_ROOT / "docs" / "upgrade.md",
+    REPO_ROOT / "docs" / "runtime-db-schema.md",
+    REPO_ROOT / "docs" / "execution-status-sidebar.md",
     REPO_ROOT / "docs" / "tooling-quick-ref.md",
 ]
 
@@ -23,8 +25,6 @@ def main() -> int:
     pattern = re.compile(r"scripts/([A-Za-z0-9_\-]+\.py)")
 
     for doc in ACTIVE_DOCS:
-        if not doc.exists():
-            continue
         text = doc.read_text(encoding="utf-8", errors="ignore")
         for script_name in sorted(set(pattern.findall(text))):
             script_path = REPO_ROOT / "scripts" / script_name
@@ -38,7 +38,7 @@ def main() -> int:
         return 1
 
     print("active-doc-script-ref-check: PASS")
-    print(f"docs_checked: {len([d for d in ACTIVE_DOCS if d.exists()])}")
+    print(f"docs_checked: {len(ACTIVE_DOCS)}")
     return 0
 
 

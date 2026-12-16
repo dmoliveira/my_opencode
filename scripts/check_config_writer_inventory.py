@@ -30,28 +30,16 @@ HELPER_SINK_APIS = {
 }
 
 TRANSACTIONAL_WRITERS = {
-    "auto_slash_command.py",
-    "browser_command.py",
     "budget_command.py",
     "codememory_tui_config.py",
     "config_command.py",
-    "gateway_runtime.py",
     "hooks_command.py",
     "keyword_mode_command.py",
-    "kvforge_discovery.py",
-    "mcp_command.py",
     "model_routing_command.py",
-    "notify_command.py",
     "plan_execution_runtime.py",
-    "plugin_command.py",
-    "policy_command.py",
-    "post_session_command.py",
     "quality_command.py",
     "rules_command.py",
-    "stack_profile_command.py",
-    "telemetry_command.py",
     "tmux_command.py",
-    "tui_config.py",
 }
 TRANSACTION_APIS = {"edit_layered_config", "edit_config_batch"}
 
@@ -59,37 +47,19 @@ TRANSACTION_APIS = {"edit_layered_config", "edit_config_batch"}
 # relying on line numbers. Both additions and stale entries fail validation.
 EXPECTED_TRANSACTION_CALLS = Counter(
     {
-        ("auto_slash_command.py", "edit_state", "edit_layered_config", "mutate"): 1,
-        ("browser_command.py", "edit_state", "edit_layered_config", "mutate"): 1,
         ("budget_command.py", "command_profile", "edit_layered_config", "mutate"): 1,
         ("budget_command.py", "command_override", "edit_layered_config", "mutate"): 1,
         ("codememory_tui_config.py", "add_dashboard_plugin", "edit_config_batch", "(ConfigFileParticipant(_absolute_lexical_path(cli_config_path), mutate),)"): 1,
         ("config_command.py", "command_sanitize", "edit_config_batch", "tuple(participants)"): 1,
         ("config_command.py", "command_restore", "edit_config_batch", "tuple(participants)"): 1,
-        ("gateway_runtime.py", "command_watchdog_update", "edit_layered_config", "lambda _config: None"): 1,
-        ("gateway_runtime.py", "command_enable", "edit_layered_config", "mutate"): 1,
-        ("gateway_runtime.py", "command_disable", "edit_layered_config", "mutate"): 1,
-        ("gateway_runtime.py", "command_tune_memory", "edit_layered_config", "mutate"): 1,
         ("hooks_command.py", "edit_hook_settings", "edit_layered_config", "mutate"): 1,
         ("keyword_mode_command.py", "edit_state", "edit_layered_config", "mutate"): 1,
-        ("kvforge_discovery.py", "write_gateway_connection", "edit_layered_config", "mutate_native"): 1,
-        ("mcp_command.py", "edit_config", "edit_layered_config", "mutator"): 1,
         ("model_routing_command.py", "_write_json_atomic", "edit_layered_config", "lambda _config: None"): 1,
         ("model_routing_command.py", "edit_state", "edit_layered_config", "inspect_layered"): 1,
-        ("notify_command.py", "edit_state", "edit_layered_config", "lambda _data: None"): 1,
-        ("notify_command.py", "edit_state", "edit_layered_config", "mutate_layered"): 1,
         ("plan_execution_runtime.py", "save_plan_execution_state", "edit_layered_config", "mutate_layered"): 1,
-        ("plugin_command.py", "edit_config", "edit_layered_config", "mutator"): 1,
-        ("policy_command.py", "apply_profile", "edit_layered_config", "mutate_layered"): 1,
-        ("post_session_command.py", "edit_config", "edit_layered_config", "lambda _data: None"): 1,
-        ("post_session_command.py", "edit_config", "edit_layered_config", "mutate_layered"): 1,
         ("quality_command.py", "command_profile", "edit_layered_config", "lambda config: config.update({'quality': PROFILES[profile]})"): 1,
         ("rules_command.py", "edit_state", "edit_layered_config", "mutate"): 1,
-        ("stack_profile_command.py", "apply_state", "edit_layered_config", "mutate_layered"): 1,
-        ("telemetry_command.py", "edit_state", "edit_layered_config", "lambda _config: None"): 1,
-        ("telemetry_command.py", "edit_state", "edit_layered_config", "mutate_layered"): 1,
         ("tmux_command.py", "edit_state", "edit_layered_config", "mutate"): 1,
-        ("tui_config.py", "ensure_execution_sidebar", "edit_config_batch", "(ConfigFileParticipant(config_path.expanduser(), mutate),)"): 1,
     }
 )
 
@@ -98,23 +68,9 @@ EXPECTED_PARTICIPANTS = Counter(
         ("config_command.py", "command_sanitize", "file_path"): 1,
         ("config_command.py", "command_restore", "dst"): 1,
         ("codememory_tui_config.py", "add_dashboard_plugin", "_absolute_lexical_path(cli_config_path)"): 1,
-        ("gateway_runtime.py", "command_watchdog_update", "sidecar_path"): 1,
-        ("kvforge_discovery.py", "write_gateway_connection", "gateway_write_path"): 1,
         ("model_routing_command.py", "_write_json_atomic", "path"): 1,
         ("model_routing_command.py", "edit_state", "CONFIG_PATH"): 1,
-        ("notify_command.py", "edit_state", "DEFAULT_CONFIG_PATH"): 1,
         ("plan_execution_runtime.py", "save_plan_execution_state", "runtime_path"): 1,
-        ("policy_command.py", "apply_profile", "POLICY_PATH"): 1,
-        ("policy_command.py", "apply_profile", "NOTIFY_PATH"): 1,
-        ("post_session_command.py", "edit_config", "CONFIG_PATH"): 1,
-        ("stack_profile_command.py", "apply_state", "MODEL_ROUTING_PATH"): 1,
-        ("stack_profile_command.py", "apply_state", "telemetry_path"): 1,
-        ("stack_profile_command.py", "apply_state", "post_path"): 1,
-        ("stack_profile_command.py", "apply_state", "policy_path"): 1,
-        ("stack_profile_command.py", "apply_state", "notify_path"): 1,
-        ("stack_profile_command.py", "apply_state", "STATE_PATH"): 1,
-        ("telemetry_command.py", "edit_state", "CONFIG_PATH"): 1,
-        ("tui_config.py", "ensure_execution_sidebar", "config_path.expanduser()"): 1,
     }
 )
 
@@ -122,52 +78,14 @@ EXPECTED_PARTICIPANTS = Counter(
 # A new primitive sink in a production config writer must be classified here.
 EXEMPT_PRIMITIVE_SINKS = Counter(
     {
-        ("auto_slash_command.py", "_append_audit", "helper.append_exempt_text_line", "AUDIT_DEFAULT"): 1,
         ("config_command.py", "ensure_manifest", "path.mkdir", "BACKUP_DIR"): 1,
         ("config_command.py", "ensure_manifest", "path.write_text", "MANIFEST_PATH"): 1,
         ("config_command.py", "save_manifest", "path.write_text", "MANIFEST_PATH"): 1,
         ("config_command.py", "command_backup", "path.mkdir", "target_dir"): 1,
         ("config_command.py", "command_backup", "shutil.copy2", "dst"): 1,
-        ("gateway_runtime.py", "_write_gateway_smoke_cache", "path.mkdir", "cache_dir"): 1,
-        ("gateway_runtime.py", "_write_gateway_smoke_cache", "path.chmod", "cache_dir"): 1,
-        ("gateway_runtime.py", "_write_gateway_smoke_cache", "tempfile.mkstemp", "cache_dir"): 1,
-        ("gateway_runtime.py", "_write_gateway_smoke_cache", "os.replace", "path"): 1,
-        ("gateway_runtime.py", "_write_gateway_smoke_cache", "path.chmod", "path"): 1,
-        ("gateway_runtime.py", "_write_gateway_smoke_cache", "path.unlink", "temporary_path"): 1,
-        ("gateway_runtime.py", "_invalidate_gateway_smoke_cache", "path.unlink", "path"): 1,
-        ("gateway_runtime.py", "gateway_mistake_ledger_summary", "os.open", "path"): 1,
-        ("gateway_runtime.py", "command_recover_memory/save_pane_session_cache", "path.mkdir", "pane_session_cache_path.parent"): 1,
-        ("gateway_runtime.py", "command_recover_memory/save_pane_session_cache", "path.write_text", "pane_session_cache_path"): 1,
-        ("gateway_runtime.py", "command_recover_memory_watch/save_state", "path.mkdir", "runtime_dir"): 1,
-        ("gateway_runtime.py", "command_recover_memory_watch/save_state", "path.write_text", "state_path"): 1,
-        ("gateway_runtime.py", "command_protection", "path.mkdir", "pane_cache_path.parent"): 1,
-        ("gateway_runtime.py", "command_protection", "path.write_text", "pane_cache_path"): 1,
-        ("gateway_runtime.py", "command_protection", "path.mkdir", "launch_dir"): 1,
-        ("gateway_runtime.py", "command_protection", "path.mkdir", "log_dir"): 1,
-        ("gateway_runtime.py", "command_protection", "path.write_text", "plist_path"): 1,
         ("hooks_command.py", "write_audit_log", "helper.append_exempt_text_line", "HOOK_LOG_PATH"): 1,
     }
 )
-
-EXPECTED_SHELL_SINKS = Counter(
-    {
-        ("setup_dual_opencode.sh", 'mkdir -p "$OPENCODE_CONFIG_DIR"'): 1,
-        ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-move --source "$OPENCODE_CONFIG_DIR/my_opencode/runtime/plan_execution.json" --target "$MY_OPENCODE_REPO/runtime/plan_execution.json"'): 1,
-        ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-link --link "$OPENCODE_CONFIG_DIR/my_opencode" --target "$MY_OPENCODE_REPO"'): 1,
-        ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-link --link "$OPENCODE_CONFIG_DIR/lean-shell.md" --target "$OPENCODE_CONFIG_DIR/my_opencode/instructions/shell_strategy.md"'): 1,
-        ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-link --link "$OPENCODE_CONFIG_DIR/opencode.json" --target "$OPENCODE_CONFIG_DIR/my_opencode/opencode.json"'): 1,
-        ("setup_dual_opencode.sh", 'mkdir -p "$OHMY_CONFIG_HOME/opencode"'): 1,
-        ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-json --path "$OHMY_CONFIG_HOME/opencode/opencode.json" --content \'{"$schema":"https://opencode.ai/config.json","plugin":["oh-my-opencode@latest"]}\''): 1,
-        ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-json --path "$OHMY_CONFIG_HOME/opencode/oh-my-opencode.json" --source "$OPENCODE_CONFIG_DIR/oh-my-opencode.json"'): 1,
-        ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-json --path "$OHMY_CONFIG_HOME/opencode/oh-my-opencode.json" --content \'{"$schema":"https://raw.githubusercontent.com/code-yeongyu/oh-my-opencode/dev/assets/oh-my-opencode.schema.json"}\''): 1,
-        ("setup_dual_opencode.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-line --path "$ZSHRC_FILE" --line "$ALIAS_LINE" --if-missing'): 1,
-        ("setup_local_dev_symlinks.sh", 'mkdir -p "$OPENCODE_CONFIG_DIR"'): 1,
-        ("setup_local_dev_symlinks.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-link --link "$OPENCODE_CONFIG_DIR/my_opencode" --target "$MY_OPENCODE_REPO"'): 1,
-        ("setup_local_dev_symlinks.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-link --link "$OPENCODE_CONFIG_DIR/lean-shell.md" --target "$OPENCODE_CONFIG_DIR/my_opencode/instructions/shell_strategy.md"'): 1,
-        ("setup_local_dev_symlinks.sh", 'python3 "$SCRIPT_DIR/config_layering.py" provision-link --link "$OPENCODE_CONFIG_DIR/opencode.json" --target "$OPENCODE_CONFIG_DIR/my_opencode/opencode.json"'): 1,
-    }
-)
-
 
 @dataclass(frozen=True)
 class Analysis:
@@ -445,13 +363,6 @@ def inventory(*, extra_python_paths: tuple[Path, ...] = ()) -> dict[str, object]
         _counter_diff("primitive sink", sinks, EXEMPT_PRIMITIVE_SINKS)
     )
 
-    shell_actual: Counter[tuple[str, str]] = Counter()
-    for name in {item[0] for item in EXPECTED_SHELL_SINKS}:
-        shell_actual.update(shell_sinks(SCRIPTS_DIR / name))
-    problems.extend(
-        _counter_diff("provisioner sink", shell_actual, EXPECTED_SHELL_SINKS)
-    )
-
     for path in sorted(SCRIPTS_DIR.glob("*.sh")):
         global_sinks.update(
             {
@@ -470,7 +381,6 @@ def inventory(*, extra_python_paths: tuple[Path, ...] = ()) -> dict[str, object]
         "transaction_calls": sum(transactions.values()),
         "direct_participants": sum(participants.values()),
         "primitive_exemptions": sum(sinks.values()),
-        "provisioner_sinks": sum(shell_actual.values()),
         "global_sinks": sum(global_sinks.values()),
         "problems": problems,
     }

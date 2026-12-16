@@ -56,10 +56,10 @@ or [read the saved log](lean-tools.md#replay-a-failure). Only the final
 - `make validate-static` — check syntax, configuration, docs and script references.
 - `make validate` — run static checks and the full Python suite.
 - `make selftest` — exercise deterministic command workflows.
-- `make install-test` — smoke-test the installer in a temporary home.
+- `make install-test` — load the profile and run the review helper in a temporary OpenCode 2.x home.
 - `make release-check VERSION=X.Y.Z` — [check release prerequisites](plan/release-milestone-automation-runbook.md). Replace `X.Y.Z` with the proposed version.
 
-For a V1 gateway change, also run:
+For changes to the V2 adapters and shared guards, also run:
 
 ```sh
 npm --prefix plugin/gateway-core ci --ignore-scripts --no-audit --no-fund
@@ -67,7 +67,7 @@ npm --prefix plugin/gateway-core run lint
 npm --prefix plugin/gateway-core test
 ```
 
-Tests rebuild `dist/`. Include matching output with TypeScript changes.
+Tests build the ignored `dist/` directory locally.
 To include GitHub metadata in validation, set `MY_OPENCODE_CHECK_PR_METADATA=1`.
 
 ## Git and GitHub fast path
@@ -80,4 +80,4 @@ gh pr view --json number,title,headRefName,mergeStateStatus
 gh issue list --state open --limit 20 --json number,title,state,url
 ```
 
-[GitHub CLI patterns](github-cli.md) · [Tracking work with `oc`](codememory-workflow.md#start-and-finish-tracked-work) · [V1 commands and restrictions](command-handbook.md) · [All guides](index.md)
+[GitHub CLI patterns](github-cli.md) · [Tracking work with `oc`](codememory-workflow.md#start-and-finish-tracked-work) · [Command handbook](command-handbook.md) · [All guides](index.md)

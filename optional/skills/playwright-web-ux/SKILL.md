@@ -30,7 +30,7 @@ alternatives.
 
 ## First Steps
 - Check the safety hold and preserve existing state.
-- `/ox-ux --repo <repo>` or use `--target` and `--scope` for a narrower audit.
+- Identify the target URL and scope of the audit before opening a browser.
 - Start a unique session only with a backend independently confirmed safe for the task.
 
 ## Tool Selection Rules
@@ -105,7 +105,7 @@ alternatives.
 - When no meaningful issue is found, say that directly instead of padding the report.
 
 ## References
-- `docs/ox-command-pack.md`
+- `docs/agent-browser.md`
 - `docs/command-handbook.md`
 - `docs/playwright-ux-scenarios.md`
 - https://playwright.dev/mcp/introduction

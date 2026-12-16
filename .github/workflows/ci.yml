@@ -33,7 +33,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate scripts and generated agent contracts
+      - name: Validate scripts and native profile contracts
         run: |
           make validate
 
@@ -53,47 +53,19 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Validate gateway-core plugin build and tests
+      - name: Validate V2 adapters and shared guards
         run: |
-          npm --prefix plugin/gateway-core ci --no-audit --no-fund
+          npm --prefix plugin/gateway-core ci --ignore-scripts --no-audit --no-fund
           npm --prefix plugin/gateway-core run lint
           npm --prefix plugin/gateway-core run test
-          test -z "$(git status --porcelain -- plugin/gateway-core/dist)"
 
-      - name: Validate V1 execution sidebar
-        run: |
-          npm --prefix plugin/gateway-sidebar ci --ignore-scripts --no-audit --no-fund
-          npm --prefix plugin/gateway-sidebar test
+      - name: Verify shared state transactions across Node and Python
+        run: python -m unittest tests.test_gateway_state_protocol
 
-      - name: Install pinned OpenCode resume-test runtime
+      - name: Load the native profile in an isolated OpenCode V2 home
         run: |
-          npm install --global opencode-ai@1.18.18 --no-audit --no-fund
-
-      - name: Gate provider-boundary session resume regressions
-        run: |
-          make gateway-resume-redaction-e2e-prebuilt OPENCODE_BIN="$(command -v opencode)"
-
-      - name: Gate deterministic gateway workflows
-        run: |
-          node scripts/gateway_workflow_scenario_report.mjs --fail-below 100
-
-      - name: Run deterministic self-tests
-        run: |
-          make selftest
-
-      - name: Installer smoke test
-        run: |
-          TMP_HOME="$(mktemp -d)"
-          HOME="$TMP_HOME" REPO_URL="$GITHUB_WORKSPACE" REPO_REF="$GITHUB_SHA" ./install.sh --self-check-profile core
-          HOME="$TMP_HOME" python "$TMP_HOME/.config/opencode/my_opencode/scripts/mcp_command.py" status
-          HOME="$TMP_HOME" python "$TMP_HOME/.config/opencode/my_opencode/scripts/plugin_command.py" profile lean
-          HOME="$TMP_HOME" python "$TMP_HOME/.config/opencode/my_opencode/scripts/plugin_command.py" doctor --json
-
-      - name: Installer full-profile smoke test
-        run: |
-          trap 'rm -f scripts/.install-test-ci-untracked.py' EXIT
-          printf '%s\n' '# disposable snapshot fixture' > scripts/.install-test-ci-untracked.py
-          make install-test-full PYTHON=python
+          npm install --global @opencode/cli@2.5.1 --no-audit --no-fund
+          make install-test OPENCODE_BIN="$(command -v opencode)"
 
   # Branch protection requires "validate". A skipped dependent job can pass
   # that check, so always report the result and require two explicit successes.

@@ -17,7 +17,6 @@ SCRIPTS = ROOT / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import auto_slash_schema
 import devtools_command as devtools
 from playwright_defaults import (
     PLAYWRIGHT_CLI_INTEGRITY,
@@ -587,18 +586,6 @@ class DevtoolsPlaywrightCliTest(unittest.TestCase):
         self.assertEqual("PASS", report["result"])
         self.assertEqual(set(devtools.TOOLS), set(report["tools"]))
         self.assertTrue(retired.isdisjoint(report["tools"]))
-
-    def test_auto_slash_schema_excludes_retired_install_targets(self) -> None:
-        retired = {"gh-dash", "ripgrep-all", "tree-sitter-cli", "lefthook"}
-        devtools_rules = auto_slash_schema.INTENT_RULES["devtools"]
-        self.assertTrue(retired.isdisjoint(devtools_rules["keywords"]))
-        for name in retired:
-            args = auto_slash_schema._resolve_args(
-                "devtools",
-                {"install", name},
-                f"install {name}",
-            )
-            self.assertEqual(["install", "all"], args)
 
     def test_hooks_install_uses_exact_pre_commit_with_timeout(self) -> None:
         calls: list[tuple[list[str], dict[str, object]]] = []

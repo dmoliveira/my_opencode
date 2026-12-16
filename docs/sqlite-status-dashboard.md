@@ -1,16 +1,12 @@
 # SQLite Location and Retention Status
 
-```text
-/doctor sqlite status
-/doctor sqlite status --json
-/doctor sqlite status --json --redact
+```sh
+python3 scripts/doctor_command.py sqlite status
+python3 scripts/doctor_command.py sqlite status --json --redact
 ```
 
-Outside the OpenCode command surface, run
-`python3 scripts/doctor_command.py sqlite status --json`. This is a concise
-operator view over the existing four-store `/doctor sqlite` diagnostic. Existing
-`/doctor sqlite` and `/doctor sqlite --json` behavior is unchanged; use them for
-full warnings, findings and owner-specific repair guidance.
+Run `make sqlite-doctor` or `make sqlite-doctor-json` for the full
+four-store report with warnings and owner-specific repair guidance.
 
 ## Fields
 

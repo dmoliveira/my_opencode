@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 from typing import Any
 
 import sqlite_doctor_command as doctor
@@ -353,3 +354,7 @@ def main(argv: list[str]) -> int:
             print(f"warning: {reason}")
         print(f"result: {report['result']}")
     return 1 if report["result"] == "FAIL" else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

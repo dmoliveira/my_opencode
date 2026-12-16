@@ -1,5 +1,9 @@
 # Image and design workflow
 
+> **Historical notes for [v1.0.0](https://github.com/dmoliveira/my_opencode/tree/v1.0.0).**
+> For OpenCode V2 use the [command handbook](command-handbook.md) and
+> [project assets](asset-tools.md).
+
 For **OpenCode V2**, see [Project assets](asset-tools.md) to ask for a Codex PNG and use the returned file in your project. The slash commands below belong to the V1 workflow.
 
 Use this workflow when you want structured UX/design help, repo-native visual artifacts, or image generation that feeds real delivery work through either the stable OpenAI API path or the experimental Codex path.

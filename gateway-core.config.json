@@ -1,8 +1,0 @@
-{
-  "delegationConcurrencyGuard": {
-    "maxTotalConcurrent": 2,
-    "maxExpensiveConcurrent": 2,
-    "maxDeepConcurrent": 2,
-    "maxCriticalConcurrent": 1
-  }
-}

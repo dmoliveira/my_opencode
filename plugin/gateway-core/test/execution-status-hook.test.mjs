@@ -4,7 +4,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 
-import GatewayCorePlugin from "../dist/index.js"
 import { createExecutionStatusHook } from "../dist/hooks/execution-status/index.js"
 import {
   loadGatewayState,
@@ -118,34 +117,6 @@ test("execution-status marks an OpenCode bash event complete when exit metadata 
       last: entry(directory, sessionID).last,
       next: entry(directory, sessionID).next,
     }, { last: "Validation completed", next: "Review changes" })
-  })
-})
-
-test("gateway plugin dispatch writes a status from OpenCode tool payloads", async () => {
-  await withTempDir(async (directory) => {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: {
-        hooks: { enabled: true, disabled: [], order: ["execution-status"] },
-        executionStatus: { enabled: true, maxSessions: 8, maxLabelChars: 80 },
-      },
-    })
-    const sessionID = "ses-plugin-dispatch"
-
-    await plugin.event({ event: { type: "session.created", properties: { info: { id: sessionID } } } })
-    await plugin["tool.execute.before"](
-      { tool: "bash", sessionID },
-      { args: { command: "make validate" } },
-    )
-    await plugin["tool.execute.after"](
-      { tool: "bash", sessionID, args: { command: "make validate" } },
-      { metadata: { exit: 0 } },
-    )
-
-    assert.deepEqual(entry(directory, sessionID) && {
-      last: entry(directory, sessionID).last,
-      next: entry(directory, sessionID).next,
-    }, { last: "Validation passed", next: "Review changes" })
   })
 })
 

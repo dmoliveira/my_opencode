@@ -1,4 +1,4 @@
-"""Check V1 examples and the complete handbook index against optional/commands.json."""
+"""Check the workflow handbook against the native OpenCode profile."""
 
 from __future__ import annotations
 
@@ -9,13 +9,12 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HANDBOOK = REPO_ROOT / "docs" / "command-handbook.md"
-CONFIG = REPO_ROOT / "optional" / "commands.json"
+CONFIG = REPO_ROOT / "opencode.json"
 
 
 def load_known_commands() -> set[str]:
     payload = json.loads(CONFIG.read_text(encoding="utf-8"))
-    command_map = payload.get("command", {})
-    return set(command_map) if isinstance(command_map, dict) else set()
+    return set(payload["commands"])
 
 
 def parse_referenced_heads(text: str) -> set[str]:
@@ -42,7 +41,7 @@ def main() -> int:
 
     known = load_known_commands()
     examples, _, index = HANDBOOK.read_text(encoding="utf-8").partition(
-        "\n## Complete slash-command index\n"
+        "\n## Profile shortcuts\n"
     )
     indexed = parse_referenced_heads(index)
     referenced = parse_referenced_heads(examples) | indexed

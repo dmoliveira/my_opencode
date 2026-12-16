@@ -1,5 +1,9 @@
 # OX command pack
 
+> **Historical notes for [v1.0.0](https://github.com/dmoliveira/my_opencode/tree/v1.0.0).**
+> For OpenCode V2 use the [command handbook](command-handbook.md) and
+> [project assets](asset-tools.md).
+
 The `ox` namespace is the custom prompt-pack layer for reusable OpenCode automation.
 
 Use it when you want a stable short prefix, a predictable expansion format, and room to keep growing your own command family without colliding with the built-in surfaces.

@@ -7,6 +7,10 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
+- **Breaking:** `main` requires OpenCode 2.x. The V1 installer, command templates,
+  specialist agents, gateway plugin, sidebar and legacy session repair tools have
+  been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
+  shortcuts and provider settings now live together in [opencode.json](opencode.json).
 - **Added:** [Preview a 3D model](docs/asset-tools.md#preview-a-model-from-several-angles)
   from six angles or ask `assets.model` for a four-view PNG with `view: "quad"`.
   Both Sculta and Blender support the same views.
@@ -32,10 +36,10 @@ brings review, checks and handoffs together. Add plugins for long jobs, tasks or
 ### Changed
 
 - **Breaking change for V1 installations:** the default config no longer loads
-  the command catalog. All 60 previous names are in [optional/commands.json](optional/commands.json).
+  the command catalog. All 60 previous names are in [optional/commands.json](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/optional/commands.json).
   Follow the [upgrade guide](docs/upgrade.md) before updating a linked checkout.
 - Session digests on exit and gateway event logging are opt-in. See the
-  [wrapper settings](docs/command-handbook.md#session-digest-inside-opencode-).
+  [wrapper settings](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/command-handbook.md#session-digest-inside-opencode-).
 
 ### Added
 
@@ -70,8 +74,8 @@ The Persistent plugin also adds [Ultra for eligible GPT models](docs/persistent-
   can propose tasks before saving them.
   [#713](https://github.com/dmoliveira/my_opencode/pull/713) · [#717](https://github.com/dmoliveira/my_opencode/pull/717) · [#755](https://github.com/dmoliveira/my_opencode/pull/755)
 - **V1 workflows.** [Plan images](docs/image-design-workflow.md),
-  [connect a local KVForge server](docs/command-handbook.md#kvforge-native-connect)
-  or [snapshot session history](docs/command-handbook.md#session-index-and-handoff-inside-opencode-).
+  [connect a local KVForge server](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/command-handbook.md#kvforge-native-connect)
+  or [snapshot session history](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/command-handbook.md#session-index-and-handoff-inside-opencode-).
   [#526](https://github.com/dmoliveira/my_opencode/pull/526) · [#557](https://github.com/dmoliveira/my_opencode/pull/557) · [#695](https://github.com/dmoliveira/my_opencode/pull/695)
 
 ### Removed

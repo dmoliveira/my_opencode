@@ -10,14 +10,14 @@
 [docs]: https://img.shields.io/badge/docs-guide-6ee7c4?style=flat-square&labelColor=152436
 [guide]: https://dmoliveira.github.io/my_opencode/
 
-**A lean OpenCode setup for working across Git branches and sessions.**
+**A lean OpenCode V2 setup for working across Git branches and sessions.**
 The project uses `build` as the default agent. Delegation, memory, plugins and MCP connections are opt-in.
 
 **[🚀 Set up V2](docs/quickstart.md)** · [Upgrade](docs/upgrade.md) · [Commands](https://dmoliveira.github.io/my_opencode/#commands) · [All guides](docs/index.md)
 
 ## 🆕 What’s new
 
-- **[On `main`](CHANGELOG.md#unreleased)** — [mix music, effects and narration](docs/asset-tools.md#mixing-a-soundtrack) into one WAV file.
+- **[On `main`](CHANGELOG.md#unreleased)** — [OpenCode V2 only](docs/upgrade.md), [soundtrack mixing](docs/asset-tools.md#mixing-a-soundtrack) and 3D previews.
 - **[v1.0.0](docs/plan/release-notes-2026-12-16-v1-0-0.md)** — review and hand off changes in OpenCode V2, [capture ideas](docs/ideas.md) or [generate project assets](docs/asset-tools.md).
 - **[v0.4.22](docs/plan/release-notes-2026-04-18-v0-4-22.md)** — resumes stalled sessions and reduces false Git warnings.
 
@@ -25,7 +25,7 @@ The project uses `build` as the default agent. Delegation, memory, plugins and M
 
 ## ⚡ Your first change
 
-With the [lean V2 profile](profiles/lean-v2.json), type these in OpenCode:
+With the [lean V2 profile](opencode.json), type these in OpenCode:
 
 | Command | What happens |
 | --- | --- |
@@ -50,19 +50,5 @@ Prefer the shell? Run `make check-changed` in this repo or [look up a shell equi
 Edit in a [task worktree](docs/parallel-wt-playbook.md#prepare-the-branch) and keep the primary checkout on `main`.
 
 [Local checks](docs/tooling-quick-ref.md#local-checks) · [Validation policy](docs/validation-policy.md) · [Performance measurements](docs/lean-harness.md)
-
-<details>
-<summary><strong>Maintaining an OpenCode V1 installation?</strong></summary>
-
-Start with [V1 setup](docs/quickstart.md#v1-installation) and the
-[safety holds](docs/quickstart.md#safety-holds-for-optional-tools).
-The V1 gateway does not protect V2 sessions.
-
-- `plugin/gateway-core/` — [gateway settings](docs/quickstart.md#v1-gateway-settings) and tracked build.
-- `scripts/mcp_command.py` — legacy MCP controls in the [V1 handbook](docs/command-handbook.md).
-- `scripts/tui_config.py` — optional [execution sidebar](docs/execution-status-sidebar.md).
-- The [specialist pack](docs/agents-playbook.md) includes `tasker`, `strategic-planner`, `ambiguity-analyst` and `plan-critic`.
-
-</details>
 
 [Shared instructions](https://github.com/dmoliveira/agents.md) · [Latest release][latest] · [Support the project](https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00)

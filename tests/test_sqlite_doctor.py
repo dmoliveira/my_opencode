@@ -31,13 +31,8 @@ class SqliteDoctorTest(unittest.TestCase):
             "result": "PASS",
             "index_path": "/tmp/sessions/index.json",
             "runtime_db_path": "/tmp/opencode.db",
-            "runtime_db_scan_mode": "indexed_snapshot",
-            "runtime_db_missing_tables": [],
             "runtime_permission_status": "private",
             "runtime_permission_findings": [],
-            "stuck_findings": [],
-            "generic_stale_count": 0,
-            "generic_stale_problem_threshold": 25,
             "sidecar_findings": [
                 {"target": "index", "state": "private"},
                 {"target": "digest", "state": "private"},

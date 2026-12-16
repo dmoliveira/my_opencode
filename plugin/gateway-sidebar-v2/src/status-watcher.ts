@@ -5,7 +5,7 @@ import {
   EXECUTION_STATUS_FILE,
   readExecutionStatus,
   type ExecutionStatusSnapshot,
-} from "../../gateway-sidebar/src/state-reader.ts"
+} from "./state-reader.ts"
 
 // One watcher belongs to one rendered session location and never writes state.
 export function watchExecutionStatus(
