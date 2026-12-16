@@ -17,6 +17,8 @@ Repository tags and OpenCode CLI versions are independent.
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
+- **Fixed:** The file browser in [editable Blender scenes](docs/asset-tools.md#3d-scenes)
+  now points to the project folder instead of saving a temporary export path.
 - **Improved:** The [WAV mixer](docs/asset-tools.md#mixing-a-soundtrack)
   now applies volume changes once per clip in a sequence, making long
   repeats faster while preserving the balance between tracks.

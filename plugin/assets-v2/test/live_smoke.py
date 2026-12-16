@@ -405,7 +405,10 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
             if options is not None:
                 assert outputs[-1].strip('"') == "assets/lamp.glb"
             if ".blend" in commands[-1]:
-                assert (project / "assets/lamp.blend").read_bytes().startswith(b"BLENDER")
+                blend = (project / "assets/lamp.blend").read_bytes()
+                assert blend.startswith(b"BLENDER")
+                # Catch stale bytes past a shorter NUL-terminated directory too.
+                assert root.name.encode() not in blend, "Blender saved its temporary directory"
     elif "sound" in commands[-1]:
         listing = project / "assets/list.json"
         assert listing.exists(), outputs[-1][:500]

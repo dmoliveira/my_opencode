@@ -91,6 +91,19 @@ def make_scene(parts, meters, suffix):
                 obj.matrix_world = Matrix.Identity(4)
 
 
+def reset_file_browsers():
+    """Use Blender's project-relative directory instead of the worker's HOME."""
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            for space in area.spaces:
+                if space.type == "FILE_BROWSER" and space.params:
+                    # Blender serializes the whole fixed-size buffer. A shorter
+                    # string alone leaves the old path after its NUL terminator.
+                    params = space.params
+                    params.directory = b"/" * len(params.directory)
+                    params.directory = b"//"
+
+
 DIRECTIONS = {
     "iso": (1, -1, 0.82), "front": (0, -1, 0), "back": (0, 1, 0),
     "right": (1, 0, 0), "left": (-1, 0, 0),
@@ -200,6 +213,7 @@ if not any(obj.type == "MESH" and obj.data.polygons for obj in bpy.context.scene
 
 options = {"filepath": str(target), "check_existing": False}
 if target.suffix == ".blend":
+    reset_file_browsers()
     bpy.ops.wm.save_as_mainfile(**options, compress=False)
 elif target.suffix == ".glb":
     bpy.ops.export_scene.gltf(**options, export_format="GLB")
