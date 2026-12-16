@@ -3,11 +3,22 @@
 Opt in only for durable tracking or recovery. Ordinary work uses the
 conversation and worktree Markdown. GitHub tracks delivery.
 
-To capture a request while the main session is busy, use the optional
-[`/idea` plugin](ideas.md). It uses this same store and scope. Its terminal
-[task browser](ideas.md#browse-tasks) shows `/tasks` for the repo,
+## OpenCode ideas and sidebar
+
+The optional [idea plugin](../plugin/persistent-v2/idea/README.md) uses this
+same store and scope. Click **▼ Codememory** to fold the [repo counters](ideas.md#codememory-sidebar).
+Use the [task browser](ideas.md#browse-tasks) to inspect `/tasks` for the repo,
 `/tasks session` for the current OpenCode session or `/tasks session_123 all`
 for a Codememory session, including closed work.
+
+Use `/idea <text>` to capture follow-up work. If an idea is idle, check
+[`/idea pending`](ideas.md#check-progress) for dependencies, claims, the
+next eligible checkpoint or a retry reference. **Idle** means `not-started`;
+it does not guarantee readiness.
+
+**Inspect or start?** `/pickup task_123` reads context. In an idle session,
+[`/idea pickup task_123`](ideas.md#when-the-main-agent-sees-a-task) asks the
+agent to work on a ready idea, including an explicit P3 backlog item.
 
 ## Choose one read
 
