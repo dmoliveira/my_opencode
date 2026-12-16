@@ -11,7 +11,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from config_layering import edit_layered_config, load_layered_config, resolve_write_path  # type: ignore
+from config_reader import load_layered_config  # type: ignore
 
 
 PROFILES: dict[str, dict[str, Any]] = {
@@ -89,6 +89,8 @@ def command_profile(args: list[str]) -> int:
     if profile not in PROFILES:
         return usage()
 
+    from config_layering import edit_layered_config  # type: ignore
+
     result = edit_layered_config(
         lambda config: config.update({"quality": PROFILES[profile]})
     )
@@ -112,13 +114,13 @@ def command_status(args: list[str]) -> int:
     args = [arg for arg in args if arg != "--json"]
     if args:
         return usage()
-    config, _ = load_layered_config()
+    config, write_path = load_layered_config()
     quality = normalized_quality(config)
     emit(
         {
             "result": "PASS",
             "quality": quality,
-            "config": str(resolve_write_path()),
+            "config": str(write_path),
         },
         as_json=as_json,
     )
@@ -131,7 +133,7 @@ def command_doctor(args: list[str]) -> int:
     args = [arg for arg in args if arg != "--json"]
     if args:
         return usage()
-    config, _ = load_layered_config()
+    config, write_path = load_layered_config()
     quality = normalized_quality(config)
     profile = quality.get("profile")
     ok = profile in PROFILES
@@ -140,7 +142,7 @@ def command_doctor(args: list[str]) -> int:
             "result": "PASS" if ok else "FAIL",
             "profile": profile,
             "quality": quality,
-            "config": str(resolve_write_path()),
+            "config": str(write_path),
             "quick_fixes": [
                 "/quality profile fast",
                 "/quality profile strict",

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -13,17 +12,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from config_layering import (  # type: ignore
-    append_exempt_text_line,
-    edit_layered_config,
-    load_layered_config,
-    resolve_write_path,
-)
-from hook_actions import (  # type: ignore
-    continuation_reminder,
-    error_recovery_hint,
-    output_truncation_safety,
-)
+from config_reader import load_layered_config  # type: ignore
 
 
 HOOK_IDS = ("continuation-reminder", "truncate-safety", "error-hints")
@@ -36,6 +25,8 @@ HOOK_LOG_PATH = Path(
 
 
 def now_iso() -> str:
+    from datetime import datetime, timezone
+
     return datetime.now(timezone.utc).isoformat()
 
 
@@ -59,8 +50,7 @@ def normalize_hook_settings(raw: Any) -> dict[str, Any]:
 
 
 def load_hook_settings() -> tuple[dict[str, Any], dict[str, Any], Path]:
-    data, _ = load_layered_config()
-    write_path = resolve_write_path()
+    data, write_path = load_layered_config()
     settings = normalize_hook_settings(data.get(HOOK_SECTION))
     return data, settings, write_path
 
@@ -73,6 +63,8 @@ def persisted_hook_settings(settings: dict[str, Any]) -> dict[str, Any]:
 
 
 def edit_hook_settings(mutator) -> tuple[dict[str, Any], Path]:
+    from config_layering import edit_layered_config  # type: ignore
+
     settings: dict[str, Any] = {}
 
     def mutate(data: dict[str, Any]) -> None:
@@ -105,6 +97,8 @@ def _safe_audit_payload(report: dict[str, Any]) -> dict[str, Any]:
 
 
 def write_audit_log(record: dict[str, Any]) -> None:
+    from config_layering import append_exempt_text_line  # type: ignore
+
     append_exempt_text_line(HOOK_LOG_PATH, json.dumps(record))
 
 
@@ -229,6 +223,12 @@ def command_run(argv: list[str]) -> int:
         )
         print(json.dumps(report, indent=2))
         return 0
+
+    from hook_actions import (  # type: ignore
+        continuation_reminder,
+        error_recovery_hint,
+        output_truncation_safety,
+    )
 
     if hook == "continuation-reminder":
         report = continuation_reminder(payload)

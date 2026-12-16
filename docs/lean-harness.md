@@ -2357,6 +2357,29 @@ sequence. All 22 version checks still ran. The same comparison with a V1
 stub on Python 3.14 also preserved the results. Timing depends on the
 host; these are local measurements, not CI estimates.
 
+### Settings command startup
+
+Auto-slash, browser, hooks, keyword mode, quality, rules and tmux now
+report the destination selected by the same read that supplied their
+settings. A project layer appearing after that read takes effect on the
+next command. In a fixture that introduced a new layer between reading
+and reporting, all seven commands previously named a file they had not
+read. Across 21 status calls, discovery passes fell from 42 to 21.
+
+Read-only reports skip the configuration writer. Edits still use the
+locked transaction, and auto-slash loads its audit writer before dispatch.
+On macOS against `cb0307d7`, 504 paired status runs with warm bytecode
+reduced median paired elapsed time by 35.8%, CPU time by 37.1% and peak
+RSS by 25.1%. Each command was faster at the median in both execution orders.
+Another 42 pairs with fresh bytecode caches saved 47.6% elapsed time.
+In 84 same-version controls the median paired elapsed change was +1.7%.
+
+Each pair ran fresh processes with identical paths and reset files on
+Python 3.11, 3.12 or 3.14. Warm runs covered default, user, layered JSONC
+and explicit override settings. Fresh-cache runs used layered JSONC.
+Status output and exits matched, and no settings files changed. These
+timings measure status, not edits or hook execution.
+
 ### Gateway writer handoff
 
 When a Gateway writer releases its lock during another writer's token

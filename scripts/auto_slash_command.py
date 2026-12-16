@@ -3,24 +3,16 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from auto_slash_schema import COMMANDS, detect_intent, evaluate_precision  # type: ignore
-from config_layering import (  # type: ignore
-    append_exempt_text_line,
-    edit_layered_config,
-    load_layered_config,
-    resolve_write_path,
-)
-from keyword_mode_command import main as keyword_mode_main  # type: ignore
+from config_reader import load_layered_config  # type: ignore
 
 
 SECTION = "auto_slash_detector"
@@ -106,11 +98,13 @@ def persisted_state(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_state() -> tuple[dict[str, Any], dict[str, Any], Path]:
-    config, _ = load_layered_config()
-    return config, state_from_config(config), resolve_write_path()
+    config, write_path = load_layered_config()
+    return config, state_from_config(config), write_path
 
 
 def edit_state(mutator) -> tuple[dict[str, Any], Path]:
+    from config_layering import edit_layered_config  # type: ignore
+
     state: dict[str, Any] = {}
 
     def mutate(config: dict[str, Any]) -> None:
@@ -124,6 +118,8 @@ def edit_state(mutator) -> tuple[dict[str, Any], Path]:
 
 
 def now_iso() -> str:
+    from datetime import UTC, datetime
+
     return datetime.now(UTC).isoformat()
 
 
@@ -162,7 +158,9 @@ def _render_action(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _append_audit(entry: dict[str, Any]) -> None:
+def _append_audit(
+    append_exempt_text_line: Callable[[Path, str], bool], entry: dict[str, Any]
+) -> None:
     append_exempt_text_line(
         AUDIT_DEFAULT,
         json.dumps(entry, ensure_ascii=True),
@@ -335,6 +333,11 @@ def command_execute(argv: list[str]) -> int:
             print(f"undo_guidance: {payload['undo_guidance']}")
         return 0
 
+    import subprocess
+
+    # Resolve the audit writer before dispatching a command with side effects.
+    from config_layering import append_exempt_text_line  # type: ignore
+
     backend = action.get("backend_command") or []
     completed = subprocess.run(backend, capture_output=True, text=True, check=False)
     payload["executed"] = True
@@ -343,6 +346,7 @@ def command_execute(argv: list[str]) -> int:
     payload["stderr"] = completed.stderr
 
     _append_audit(
+        append_exempt_text_line,
         {
             "timestamp": now_iso(),
             "prompt": prompt,
@@ -356,7 +360,7 @@ def command_execute(argv: list[str]) -> int:
         print(json.dumps(payload, indent=2))
     else:
         print(f"result: {payload['result']}")
-        print(f"executed: yes")
+        print("executed: yes")
         print(f"slash_command: {action['slash_command']}")
         print(f"returncode: {completed.returncode}")
         print(f"undo_guidance: {_undo_hint(selected.get('command', ''))}")
@@ -507,6 +511,8 @@ def main(argv: list[str]) -> int:
     if argv[0] == "disable-command":
         return command_toggle_per_command(argv[1:], False)
     if argv[0] == "keyword":
+        from keyword_mode_command import main as keyword_mode_main  # type: ignore
+
         return keyword_mode_main(argv[1:])
     if argv[0] == "doctor":
         return command_doctor(argv[1:])
