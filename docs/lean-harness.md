@@ -180,6 +180,27 @@ file/commit pairs. All eligible files had such a line in 17 → 49 commits;
 combined preview bytes fell from 380,702 to 312,031. The 40-path cap still
 matters. This measures breadth, not completeness or general defect recall.
 
+### Overlapping waits
+
+Use [background execution](parallel-wt-playbook.md#visible-jobs) when there
+is independent work to do. tmux adds a visible terminal. The extra model
+turns in the two-edit experiment above came from delegation and review.
+
+On macOS with tmux 3.8a, two Python processes each printed 100 progress
+lines, waited 250 ms and exited with 0 and 7 respectively. Six alternating
+trials returned both statuses: median **545 ms serial, 273 ms concurrent,
+308 ms in two detached panes**. The tmux arm included starting a private
+server, waiting on `pane-died` hooks and listing the exit codes.
+
+For a worker activity check, `scripts/lean_panes.sh "$group"` queried
+`/api/session/active` once instead of launching four concurrent
+`opencode api get /api/session/$id` commands. With four idle sessions on
+a private OpenCode 2.5.1 service and two windows of stand-in terminals,
+both identified all four as inactive. Six alternating trials after warm-up,
+including the tmux lookup, took 65.5 → 63.3 ms median. The benefit was
+fewer service calls. Neither local experiment called a model or measured
+billed tokens.
+
 ### Worker verification and review
 
 Two disposable writer worktrees at the parent's commit, nine alternating

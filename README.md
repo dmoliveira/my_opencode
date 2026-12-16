@@ -52,6 +52,8 @@ checkout on `main` for inspection and sync. See the [worktree guide](docs/parall
 - [Output views](docs/quickstart.md#filter-large-command-results) and
   [parallel writer checks](docs/parallel-wt-playbook.md#explicit-v2-parallel-work)
   use the shared checkout. `make integration-check` reports missing options.
+- [Visible jobs](docs/parallel-wt-playbook.md#visible-jobs) — `scripts/lean_panes.sh ai-oc-41-42-b19f358a`
+  shows CLI exits, task IDs and worker activity for one named tmux session.
 - `optional/commands.json` — legacy V1 template reference for the
   [command handbook](docs/command-handbook.md). Run the Python backends
   directly for deterministic output without a model turn.

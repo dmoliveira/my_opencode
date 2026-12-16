@@ -40,9 +40,9 @@ Examples:
 
 If terminal/session state is the blocker and `tmux` is available:
 
-- inspect the live pane instead of restarting blindly
-- use stable names such as `ai-oc-<task>`
-- send non-interactive commands into the running session when needed
+- inspect the [named group](parallel-wt-playbook.md#visible-jobs) before restarting anything
+- match the recorded `ai-oc-<task>-<run>`, `%pane` and process or session ID
+- use the program's documented controls or the OpenCode session API; never send blind keystrokes
 
 ## Sandbox guidance
 
