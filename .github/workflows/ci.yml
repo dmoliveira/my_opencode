@@ -180,6 +180,12 @@ jobs:
           npm --prefix plugin/persistent-v2 run test:live -- --ultra
           npm --prefix plugin/persistent-v2 run test:live -- --recovery
           npm --prefix plugin/persistent-v2 run test:live -- --accelerated
+      - name: Check project assets with a fixture Codex
+        run: |
+          npm ci --prefix plugin/assets-v2 --ignore-scripts --no-audit --no-fund
+          npm --prefix plugin/assets-v2 run typecheck
+          npm --prefix plugin/assets-v2 test
+          npm --prefix plugin/assets-v2 run test:live
 
   gateway-v2-permission:
     runs-on: ubuntu-latest

@@ -102,6 +102,7 @@ For just the Portkey Claude cache settings, merge
 
 ## 🧭 Next steps
 
+- [Generate images, audio and data files](asset-tools.md) from a natural-language request with the optional assets plugin.
 - [Capture ideas and browse tasks](ideas.md) or [run a goal and set permissions](persistent-mode.md) with optional plugins.
 - <a name="on-demand-code-navigation"></a>[Find definitions and callers](lean-tools.md#on-demand-code-navigation) without a model or server.
 - <a name="filter-large-command-results"></a>[Filter a long log](lean-tools.md#filter-large-command-results) and reopen just one failure.

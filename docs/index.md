@@ -23,6 +23,7 @@ instructions on demand. Project rules and shared skills come from the
 
 ### Optional V2 tools
 
+- 🎨 **[Project assets](asset-tools.md)** — generate Codex PNGs, local audio and JSON files. See [setup](asset-tools.md#enable) and [measured token costs](asset-tools.md#measured-cost).
 - 💡 **[Ideas and the Codememory sidebar](ideas.md#codememory-sidebar)** — [capture a request](ideas.md#capture-an-idea), [check pending ideas](ideas.md#check-progress) or [browse tasks](ideas.md#browse-tasks).
 - ⏱️ **[Persistent mode](persistent-mode.md)** — work toward a goal, improve continuously or monitor a condition. Also provides [permissions](persistent-mode.md#session-permissions) and [GPT Ultra](persistent-mode.md#gpt-ultra).
 - 🗂️ **[Codememory](codememory-workflow.md)** — keep tasks across sessions. See [scope and storage rules](codememory-conventions.md) or add the separate [epics dashboard](codememory-tui-dashboard.md).

@@ -1,0 +1,111 @@
+import { Plugin } from "@opencode/plugin"
+import { execFile } from "node:child_process"
+import { accessSync, constants, statSync } from "node:fs"
+import { homedir } from "node:os"
+import { delimiter, isAbsolute, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
+
+const exec = promisify(execFile)
+const renderer = fileURLToPath(new URL("./render.py", import.meta.url))
+const text = { type: "string" }
+
+function executable(name: string, dirs: string[]) {
+  if (!isAbsolute(name) && name.includes("/")) return
+  const paths = isAbsolute(name) ? [name] : dirs.map(dir => join(dir, name))
+  return paths.find(path => {
+    try {
+      accessSync(path, constants.X_OK)
+      return statSync(path).isFile()
+    } catch { return false }
+  })
+}
+
+// No provider probes, login requests or model calls during startup.
+function providers() {
+  const dirs = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute)
+  const python = executable("python3", dirs)
+  const image = executable(process.env.CODEX_IMAGE_PATH || "codex-image", [...dirs, join(homedir(), ".cargo/bin")])
+  const codex = executable(process.env.CODEX_CLI_PATH || "codex", dirs)
+  const speech = process.platform === "darwin" && executable("/usr/bin/say", dirs)
+  const env: NodeJS.ProcessEnv = { PATH: dirs.join(delimiter) }
+  for (const key of ["HOME", "TMPDIR", "LANG", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+                     "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"]) {
+    if (process.env[key]) env[key] = process.env[key]
+  }
+  if (image && codex) Object.assign(env, { CODEX_IMAGE_PATH: image, CODEX_CLI_PATH: codex })
+  return { python, env, speech, image: image && codex }
+}
+
+export default Plugin.define({
+  id: "my-opencode-assets",
+  async setup(ctx) {
+    const { python, env, image, speech } = providers()
+    if (!python || process.platform === "win32") return
+    const interpreter = python
+    const { directory } = ctx.location
+    const lifetime = new AbortController()
+    const pin = Array.isArray(ctx.options.pin) ? ctx.options.pin : ["image"]
+
+    await ctx.tool.transform(editor => {
+      const kinds = [image && "Codex images", "local music/SFX", speech && "speech", "JSON"].filter(Boolean)
+      editor.namespace({ name: "assets", description: `Generate ${kinds.join(", ")}` })
+
+      function add(name: string, description: string, required: string, properties: Record<string, object>) {
+        const action = "assets_" + name
+        editor.add({
+          name, description,
+          options: { namespace: "assets", codemode: { pinned: pin.includes(name) } },
+          input: {
+            type: "object", additionalProperties: false,
+            properties: { path: text, ...properties }, required: ["path", required],
+          },
+          output: text,
+          async execute(input, call) {
+            const signal = AbortSignal.any([call.signal, lifetime.signal])
+            const { sessionID, agent, messageID, id } = call
+            const { path } = input as { path: string }
+            if (!path || path.length > 512 || path.split("/").some(part => !/^[\w-][\w. -]*$/.test(part))) {
+              throw new Error("Use a new project-relative file path.")
+            }
+            const session = await ctx.session.get({ sessionID }, { signal })
+            if (session.location.directory !== directory) throw new Error("Session directory changed.")
+            const source = { type: "tool" as const, messageID, id }
+            const check = (action: string, resource: string) =>
+              ctx.permission.assert({ sessionID, agent, source, action, resources: [resource] })
+            await check(action, path)
+            await check("edit", path)
+            if (name === "image") await check("generate_image", "codex/subscription")
+            signal.throwIfAborted()
+
+            // Don't echo the request in argv, errors or the tool receipt.
+            const request = JSON.stringify(input)
+            if (Buffer.byteLength(request) > 1024 * 1024) throw new Error("Asset input exceeds 1 MiB.")
+            const run = exec(interpreter, ["-I", "-B", renderer, name], {
+              cwd: directory, env, signal, timeout: 315_000, maxBuffer: 16_384,
+            })
+            run.child.stdin?.on("error", () => {}).end(request)
+            let result
+            try {
+              result = JSON.parse((await run).stdout)
+            } catch {
+              const caution = name === "image" ? " Codex usage unknown; do not retry automatically." : ""
+              throw new Error(`Asset renderer interrupted; check ${path}.${caution}`)
+            }
+            if (result.error) throw new Error(result.error)
+            return { output: path, content: path, metadata: result }
+          },
+        })
+      }
+
+      if (image) add("image", "Requested Codex PNG → new relative path. WxH hint.", "prompt",
+        { prompt: text, size: text })
+      add("sound", "Local music/SFX audio → new relative .wav. Space-separated notes, + chords, - rest, :beats. Example: C4+G4:2 - D#5:0.5 G5. Default 120 bpm; max 30s.", "notes", {
+        notes: text, bpm: { type: "number" }, tone: { type: "string", enum: ["bell", "sine", "chip", "pluck"] },
+      })
+      if (speech) add("speech", "Speak plain text to a new relative .wav using the local macOS voice.", "text", { text })
+      add("json", "Save JSON data in a new assets/ or data/ file (e.g. public/assets/levels.json).", "data", { data: {} })
+    })
+    return () => lifetime.abort()
+  },
+})

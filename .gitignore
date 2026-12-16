@@ -13,6 +13,7 @@ plugin/gateway-sidebar-v2/*.tgz
 plugin/codememory-dashboard-v2/node_modules/
 plugin/codememory-dashboard-v2/*.tgz
 plugin/persistent-v2/node_modules/
+plugin/assets-v2/node_modules/
 runtime/
 bg/
 .codememory/*.sqlite3

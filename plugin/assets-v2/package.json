@@ -1,0 +1,19 @@
+{
+  "name": "@my_opencode/assets-v2",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./server.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "python3 -B -m unittest discover -s test",
+    "test:live": "python3 -B test/live_smoke.py"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.5.1",
+    "@types/node": "24.12.2",
+    "typescript": "5.9.3"
+  }
+}

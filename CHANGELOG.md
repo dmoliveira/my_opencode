@@ -7,6 +7,7 @@
 ### OpenCode V2 on `main`
 
 - [Install the lean profile](docs/quickstart.md#native-v2-profile) for `/review`, `/check`, `/handoff` and `/pickup`.
+- [Generate project assets](docs/asset-tools.md) with the optional V2 plugin. Use a Codex subscription for images and local tools for WAV audio and JSON data.
 - [Capture an idea or browse tasks](docs/ideas.md) with the optional idea plugin. Fold the Codememory sidebar to hide counts.
 - [Run a bounded goal](docs/persistent-mode.md) or [check on a tmux job](docs/parallel-wt-playbook.md#visible-jobs).
 - [Find a command](https://dmoliveira.github.io/my_opencode/#commands) by task or source. The [V2 tool reference](docs/lean-tools.md) covers advanced examples.
