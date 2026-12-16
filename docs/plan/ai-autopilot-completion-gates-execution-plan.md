@@ -162,7 +162,7 @@ Add targeted scenarios before implementation is considered complete.
 Primary file targets:
 
 - `scripts/selftest.py`
-- workflow scenario docs under `docs/plan/status/in_progress/`
+- [original workflow scenarios](https://github.com/dmoliveira/my_opencode/tree/v1.0.0/docs/plan/status/in_progress)
 
 Required scenarios:
 

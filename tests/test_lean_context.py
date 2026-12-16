@@ -10,12 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from lean_context import (
     cache_breakdown,
     cache_diagnostics,
+    load_profile,
     main,
     recent_growth,
     report,
     usage_report,
 )
-from render_lean_v2 import render
 
 
 class ContextTests(unittest.TestCase):
@@ -162,7 +162,7 @@ class ContextTests(unittest.TestCase):
         output = io.StringIO()
         with (patch.dict(os.environ, OPENCODE_SESSION_ID="ses_fixture"),
               patch("lean_context.get", return_value=usage) as get,
-              patch("lean_context.render", side_effect=AssertionError("unexpected config read")),
+              patch("lean_context.load_profile", side_effect=AssertionError("unexpected config read")),
               redirect_stdout(output)):
             self.assertEqual(main(["--cache"]), 0)
         get.assert_called_once_with("experimental/session/ses_fixture/context/usage?topItems=1&includeText=false")
@@ -300,7 +300,7 @@ class ContextTests(unittest.TestCase):
         output = io.StringIO()
         with (patch.dict(os.environ, OPENCODE_SESSION_ID="ses_fixture", CONTEXT_BUDGET="invalid"),
               patch("lean_context.get", return_value=usage) as get,
-              patch("lean_context.render", side_effect=AssertionError("unexpected config read")),
+              patch("lean_context.load_profile", side_effect=AssertionError("unexpected config read")),
               redirect_stdout(output)):
             self.assertEqual(main(["--brief"]), 0)
         get.assert_called_once_with("experimental/session/ses_fixture/context/usage?topItems=1&includeText=false")
@@ -368,7 +368,7 @@ class ContextTests(unittest.TestCase):
 
     def test_project_can_restore_adk_without_exposing_skill_contents(self):
         skills = [{"id": "google-agents-cli-eval", "description": "PRIVATE"}]
-        rules = render()["permissions"]
+        rules = load_profile()["permissions"]
         agents = [{"id": "build", "mode": "primary", "permissions": rules}]
         self.assertNotIn("ADK descriptions", str(report([], skills, [], [], {}, 500, agents)))
         rules.append({"action": "skill", "resource": "google-agents-cli-*", "effect": "allow"})
@@ -383,7 +383,7 @@ class ContextTests(unittest.TestCase):
         self.assertNotIn("ADK descriptions", unavailable)
 
     def test_profile_drift_is_field_specific_and_ignores_personal_commands(self):
-        base = render()
+        base = load_profile()
         personal = {"commands": {"PRIVATE": {"template": "secret text"}},
                     "agents": {"reviewer": {"steps": base["agents"]["reviewer"]["steps"]}}}
         layers = [{"info": base}, {"info": personal}]
@@ -465,7 +465,7 @@ class ContextTests(unittest.TestCase):
     def test_long_skill_warnings_follow_default_agent_and_project_opt_in(self):
         skills = [{"id": name, "description": "x" * 801}
                   for name in ("orca-cli", "orca-computer-use", "orchestration", "other")]
-        rules = render()["permissions"]
+        rules = load_profile()["permissions"]
         agents = [{"id": "build", "mode": "primary", "permissions": rules},
                   {"id": "custom", "mode": "primary", "permissions": [
                       *rules, {"action": "skill", "resource": "orca-*", "effect": "ask"}]}]

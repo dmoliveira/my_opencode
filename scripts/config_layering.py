@@ -11,7 +11,7 @@ import stat
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Literal, Sequence
 
@@ -21,15 +21,10 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from config_reader import (  # type: ignore
     MAX_CONFIG_BYTES,
-    MAX_SAFE_INTEGER,
-    _base_config_path,
     _candidate_paths,
     _deep_merge,
-    _load_json_or_jsonc,
     _parse_config_text,
     _validate_json_value,
-    load_layered_config,
-    resolve_write_path,
 )
 
 LOCK_TIMEOUT_MS = 2000
@@ -83,10 +78,6 @@ class ConfigTransactionError(RuntimeError):
             "secondary_reason_code": self.secondary_reason_code,
             "files": [result.as_dict() for result in self.file_results],
         }
-
-
-class _NoProvisionChange(Exception):
-    pass
 
 
 @dataclass(frozen=True)
@@ -1036,7 +1027,6 @@ def _validated_deadline(timeout_ms: int | float) -> float:
 class _LayeredDiscovery:
     env_override: bool
     candidates: tuple[tuple[Path, _PathSnapshot | None], ...]
-    base: _PathSnapshot | None
     layers: tuple[_PathSnapshot, ...]
     write: _PathSnapshot
 
@@ -1058,7 +1048,6 @@ def _same_layered_discovery(
         left.env_override != right.env_override
         or len(left.candidates) != len(right.candidates)
         or len(left.layers) != len(right.layers)
-        or not _same_optional_snapshot(left.base, right.base)
         or not _same_path_snapshot(left.write, right.write)
     ):
         return False
@@ -1111,19 +1100,10 @@ def _discover_layered_config(
         return _LayeredDiscovery(
             True,
             ((snapshot.logical_path, snapshot),),
-            None,
             (snapshot,),
             snapshot,
         )
 
-    base_path = _base_config_path()
-    if not _lexists(base_path):
-        raise _transaction_error(
-            "config_path_unavailable",
-            f"base config not found: {base_path}",
-            phase="resolve",
-        )
-    base = _snapshot_path(base_path, allow_missing_final=False)
     candidate_rows: list[tuple[Path, _PathSnapshot | None]] = []
     for candidate in _candidate_paths():
         logical = _absolute_lexical_path(candidate)
@@ -1139,17 +1119,16 @@ def _discover_layered_config(
         None,
     )
     if selected is None:
-        default_path = Path("~/.config/opencode/opencode.json").expanduser()
+        default_path = candidate_rows[-1][0]
         if ensure_write_parent:
             _ensure_write_parent(default_path)
         selected = _snapshot_path(default_path, allow_missing_final=True)
 
-    merge_order = [base]
-    merge_order.extend(
+    merge_order = [
         snapshot
         for _path, snapshot in reversed(candidate_rows)
         if snapshot is not None
-    )
+    ]
     last_by_identity: dict[tuple[int, int], int] = {}
     for index, snapshot in enumerate(merge_order):
         assert snapshot.target is not None
@@ -1163,7 +1142,6 @@ def _discover_layered_config(
     return _LayeredDiscovery(
         False,
         tuple(candidate_rows),
-        base,
         layers,
         selected,
     )
@@ -1235,10 +1213,24 @@ def _validate_participant_aliases(
     discovery: _LayeredDiscovery | None,
     direct_snapshots: Sequence[_PathSnapshot],
 ) -> None:
+    # An override or a settings symlink can still point at a native V2
+    # profile. Never publish tool settings or audit records over that file.
+    targets = list(direct_snapshots)
     if discovery is not None:
-        protected = [*discovery.layers, discovery.write]
-        if discovery.base is not None:
-            protected.append(discovery.base)
+        targets.append(discovery.write)
+    for target in targets:
+        paths = (target.logical_path, target.canonical_path, *(link.path for link in target.links))
+        if any(
+            path.name.casefold() in {"opencode.json", "opencode.jsonc", "lean-v2.json"}
+            for path in paths
+        ):
+            raise _transaction_error(
+                "config_alias_collision",
+                "standalone settings cannot replace an OpenCode profile",
+                phase="resolve",
+            )
+    if discovery is not None:
+        protected = [discovery.write]
         protected.extend(
             candidate
             for _path, candidate in discovery.candidates
@@ -1275,10 +1267,6 @@ def _validate_participant_aliases(
                     "direct participants have an ambiguous case-only target alias",
                     phase="resolve",
                 )
-
-
-def _target_lock_path(registry: Path, snapshot: _PathSnapshot) -> Path:
-    return registry / _lock_name(_target_authority_key(snapshot))
 
 
 def _remove_owned_stage(plan: _StagedConfig) -> None:
@@ -1578,89 +1566,6 @@ def _commit_staged_configs(
             if plan.parent_fd >= 0:
                 os.close(plan.parent_fd)
                 plan.parent_fd = -1
-
-
-def layer_candidates(env_var: str = "OPENCODE_CONFIG_PATH") -> list[dict[str, Any]]:
-    env_path = os.environ.get(env_var, "").strip()
-    rows: list[dict[str, Any]] = []
-    if env_path:
-        path = Path(env_path).expanduser()
-        rows.append(
-            {
-                "name": "env_override",
-                "priority": 1,
-                "path": str(path),
-                "exists": path.exists(),
-                "kind": "jsonc" if path.suffix == ".jsonc" else "json",
-            }
-        )
-        return rows
-
-    rows = [
-        {
-            "name": "project_jsonc",
-            "priority": 2,
-            "path": str(Path.cwd() / ".opencode" / "my_opencode.jsonc"),
-            "exists": (Path.cwd() / ".opencode" / "my_opencode.jsonc").exists(),
-            "kind": "jsonc",
-        },
-        {
-            "name": "project_json",
-            "priority": 3,
-            "path": str(Path.cwd() / ".opencode" / "my_opencode.json"),
-            "exists": (Path.cwd() / ".opencode" / "my_opencode.json").exists(),
-            "kind": "json",
-        },
-        {
-            "name": "user_jsonc",
-            "priority": 4,
-            "path": str(Path("~/.config/opencode/my_opencode.jsonc").expanduser()),
-            "exists": Path("~/.config/opencode/my_opencode.jsonc")
-            .expanduser()
-            .exists(),
-            "kind": "jsonc",
-        },
-        {
-            "name": "user_json",
-            "priority": 5,
-            "path": str(Path("~/.config/opencode/my_opencode.json").expanduser()),
-            "exists": Path("~/.config/opencode/my_opencode.json").expanduser().exists(),
-            "kind": "json",
-        },
-        {
-            "name": "legacy_jsonc",
-            "priority": 6,
-            "path": str(Path("~/.config/opencode/opencode.jsonc").expanduser()),
-            "exists": Path("~/.config/opencode/opencode.jsonc").expanduser().exists(),
-            "kind": "jsonc",
-        },
-        {
-            "name": "legacy_json",
-            "priority": 7,
-            "path": str(Path("~/.config/opencode/opencode.json").expanduser()),
-            "exists": Path("~/.config/opencode/opencode.json").expanduser().exists(),
-            "kind": "json",
-        },
-        {
-            "name": "bundled_base",
-            "priority": 8,
-            "path": str(_base_config_path()),
-            "exists": _base_config_path().exists(),
-            "kind": "json",
-        },
-    ]
-    return rows
-
-
-def layering_report(env_var: str = "OPENCODE_CONFIG_PATH") -> dict[str, Any]:
-    layers = layer_candidates(env_var=env_var)
-    active = [layer for layer in layers if layer["exists"]]
-    return {
-        "env_override": os.environ.get(env_var, "").strip() or None,
-        "layers": layers,
-        "active_layers": active,
-        "write_path": str(resolve_write_path(env_var=env_var)),
-    }
 
 
 def _snapshot_direct_participants(
@@ -1987,72 +1892,10 @@ def edit_config_batch(
     )
 
 
-def save_config(data: dict[str, Any], path: Path) -> None:
-    replacement = copy.deepcopy(data)
-
-    def replace(current: dict[str, Any]) -> None:
-        current.clear()
-        current.update(copy.deepcopy(replacement))
-
-    edit_config_batch((ConfigFileParticipant(path, replace),))
-
-
-def provision_config_json(path: Path, data: dict[str, Any]) -> bool:
-    replacement = copy.deepcopy(data)
-
-    def replace(current: dict[str, Any]) -> None:
-        current.clear()
-        current.update(copy.deepcopy(replacement))
-
-    result = edit_layered_config(
-        lambda _config: None,
-        direct_participants=(ConfigFileParticipant(path, replace),),
-    )
-    return result.changed
-
-
-def _reject_exempt_candidate_alias(
-    snapshot: _PathSnapshot,
-    discovery: _LayeredDiscovery,
-) -> None:
-    protected = [*discovery.layers]
-    protected.append(discovery.write)
-    if discovery.base is not None:
-        protected.append(discovery.base)
-    protected.extend(
-        candidate
-        for _path, candidate in discovery.candidates
-        if candidate is not None
-    )
-    if any(
-        _same_target_authority(snapshot, candidate)
-        or _ambiguous_missing_case_alias(snapshot, candidate)
-        for candidate in protected
-    ):
-        raise _transaction_error(
-            "config_alias_collision",
-            "a provision path aliases a shared config candidate",
-            phase="provision",
-        )
-    for candidate_path, candidate in discovery.candidates:
-        if candidate is not None:
-            continue
-        if _canonical_path_key(_absolute_lexical_path(candidate_path)) in {
-            _canonical_path_key(snapshot.logical_path),
-            _canonical_path_key(snapshot.canonical_path),
-        }:
-            raise _transaction_error(
-                "config_alias_collision",
-                "a provision path aliases a shared config candidate",
-                phase="provision",
-            )
-
-
 def append_exempt_text_line(
     path: Path,
     line: str,
     *,
-    if_missing: bool = False,
     timeout_ms: int | float = LOCK_TIMEOUT_MS,
     _failure_injector: Callable[[str], None] | None = None,
 ) -> bool:
@@ -2087,7 +1930,7 @@ def append_exempt_text_line(
             "OPENCODE_CONFIG_PATH",
             ensure_write_parent=True,
         )
-        _reject_exempt_candidate_alias(snapshot, discovery)
+        _validate_participant_aliases(discovery, (snapshot,))
         parent_fd = os.open(
             snapshot.canonical_path.parent,
             os.O_RDONLY
@@ -2109,10 +1952,10 @@ def append_exempt_text_line(
             raise _transaction_error(
                 "config_snapshot_changed",
                 "exempt text destination changed before append",
-                phase="provision",
+                phase="append",
             )
         flags = (
-            os.O_RDWR
+            os.O_WRONLY
             | os.O_APPEND
             | getattr(os, "O_NOFOLLOW", 0)
             | getattr(os, "O_CLOEXEC", 0)
@@ -2132,29 +1975,8 @@ def append_exempt_text_line(
             raise _transaction_error(
                 "config_snapshot_changed",
                 "exempt text destination changed while opening",
-                phase="provision",
+                phase="append",
             )
-        if if_missing:
-            if metadata.st_size > MAX_CONFIG_BYTES:
-                raise _transaction_error(
-                    "config_too_large",
-                    "exempt text file exceeds its byte limit",
-                    phase="provision",
-                )
-            os.lseek(descriptor, 0, os.SEEK_SET)
-            existing = b""
-            while len(existing) <= MAX_CONFIG_BYTES:
-                chunk = os.read(
-                    descriptor,
-                    min(64 * 1024, MAX_CONFIG_BYTES + 1 - len(existing)),
-                )
-                if not chunk:
-                    break
-                existing += chunk
-            if payload.rstrip(b"\n") in {
-                item.rstrip(b"\r") for item in existing.splitlines()
-            }:
-                raise _NoProvisionChange
         view = memoryview(payload)
         while view:
             written = os.write(descriptor, view)
@@ -2170,8 +1992,6 @@ def append_exempt_text_line(
         durability = "synced"
         if _failure_injector is not None:
             _failure_injector("after_append_sync")
-    except _NoProvisionChange:
-        pass
     except ConfigTransactionError as error:
         if committed:
             error.committed = True
@@ -2185,7 +2005,7 @@ def append_exempt_text_line(
             "exempt text append failed after writing bytes"
             if committed
             else "unable to append exempt text safely",
-            phase="provision",
+            phase="append",
             committed=committed,
             durability=durability,
             cause=cause,
@@ -2216,416 +2036,3 @@ def append_exempt_text_line(
     if primary_error is not None:
         raise primary_error
     return changed
-
-
-def provision_config_symlink(
-    link_path: Path,
-    target_path: Path,
-    *,
-    timeout_ms: int | float = LOCK_TIMEOUT_MS,
-    _failure_injector: Callable[[str], None] | None = None,
-) -> bool:
-    deadline = _validated_deadline(timeout_ms)
-    registry = _lock_registry()
-    lock = _acquire_lock(
-        registry / _lock_name("namespace:layered-config"),
-        deadline,
-    )
-    changed = False
-    committed = False
-    primary_error: ConfigTransactionError | None = None
-    try:
-        logical_link = _absolute_lexical_path(link_path)
-        _ensure_write_parent(logical_link)
-        parent = logical_link.parent.resolve(strict=True)
-        parent_metadata = parent.lstat()
-        _validate_write_parent(parent_metadata)
-        _validate_ancestor_namespace(parent)
-        try:
-            target_path.expanduser().resolve(strict=True)
-        except OSError as cause:
-            raise _transaction_error(
-                "config_path_unavailable",
-                "config symlink target is unavailable",
-                phase="provision",
-                cause=cause,
-            )
-        raw_target = os.fspath(target_path.expanduser())
-        try:
-            existing = logical_link.lstat()
-        except FileNotFoundError:
-            existing = None
-        if existing is not None:
-            if not stat.S_ISLNK(existing.st_mode):
-                raise _transaction_error(
-                    "config_provision_refused",
-                    "config provisioner refuses to replace a non-symlink",
-                    phase="provision",
-                )
-            if os.readlink(logical_link) == raw_target:
-                raise _NoProvisionChange
-
-        parent_fd = os.open(
-            parent,
-            os.O_RDONLY
-            | getattr(os, "O_DIRECTORY", 0)
-            | getattr(os, "O_NOFOLLOW", 0),
-        )
-        stage_name = f".my-opencode-link.stage-{os.urandom(16).hex()}"
-        try:
-            os.symlink(raw_target, stage_name, dir_fd=parent_fd)
-            changed = True
-            if _failure_injector is not None:
-                _failure_injector("before_symlink_replace")
-            os.replace(
-                stage_name,
-                logical_link.name,
-                src_dir_fd=parent_fd,
-                dst_dir_fd=parent_fd,
-            )
-            stage_name = ""
-            committed = True
-            if _failure_injector is not None:
-                _failure_injector("after_symlink_replace")
-            os.fsync(parent_fd)
-        except BaseException as cause:
-            if stage_name:
-                try:
-                    os.unlink(stage_name, dir_fd=parent_fd)
-                except OSError:
-                    pass
-            if committed:
-                raise ConfigTransactionError(
-                    "committed_durability_uncertain",
-                    "config symlink was replaced but parent durability is uncertain",
-                    phase="directory_sync",
-                    committed=True,
-                    durability="uncertain",
-                    cause=cause,
-                )
-            if isinstance(cause, ConfigTransactionError):
-                raise
-            raise _transaction_error(
-                "config_provision_failed",
-                "unable to provision config symlink",
-                phase="provision",
-                cause=cause,
-            )
-        finally:
-            os.close(parent_fd)
-    except _NoProvisionChange:
-        pass
-    except ConfigTransactionError as error:
-        primary_error = error
-    finally:
-        try:
-            _release_lock(lock, _failure_injector)
-        except ConfigTransactionError as release_error:
-            if primary_error is not None:
-                primary_error.secondary_reason_code = release_error.reason_code
-                primary_error.lock_released = release_error.lock_released
-            else:
-                primary_error = ConfigTransactionError(
-                    "committed_lock_release_failed"
-                    if committed
-                    else "config_lock_release_failed",
-                    "config namespace lock release failed after provisioning",
-                    phase="lock_release",
-                    committed=committed,
-                    durability="synced" if committed else "not_committed",
-                    lock_released=release_error.lock_released,
-                    cause=release_error,
-                )
-    if primary_error is not None:
-        raise primary_error
-    return changed
-
-
-def provision_config_move(
-    source_path: Path,
-    target_path: Path,
-    *,
-    timeout_ms: int | float = LOCK_TIMEOUT_MS,
-    _failure_injector: Callable[[str], None] | None = None,
-) -> bool:
-    deadline = _validated_deadline(timeout_ms)
-    registry = _lock_registry()
-    lock = _acquire_lock(
-        registry / _lock_name("namespace:layered-config"),
-        deadline,
-    )
-    committed = False
-    durability: Durability = "not_committed"
-    primary_error: ConfigTransactionError | None = None
-    changed = False
-    source_fd = -1
-    target_fd = -1
-    try:
-        source_logical = _absolute_lexical_path(source_path)
-        target_logical = _absolute_lexical_path(target_path)
-        if not _lexists(source_logical):
-            raise _NoProvisionChange
-        if source_logical.is_symlink():
-            raise _transaction_error(
-                "config_provision_refused",
-                "config migration refuses a final source symlink",
-                phase="provision",
-            )
-        _ensure_write_parent(target_logical)
-        source = _snapshot_path(source_logical, allow_missing_final=False)
-        target = _snapshot_path(
-            target_logical,
-            allow_missing_final=not _lexists(target_logical),
-        )
-        if _same_target_authority(source, target):
-            raise _NoProvisionChange
-        discovery = _discover_layered_config(
-            "OPENCODE_CONFIG_PATH",
-            ensure_write_parent=True,
-        )
-        _reject_exempt_candidate_alias(source, discovery)
-        _reject_exempt_candidate_alias(target, discovery)
-
-        source_parent = source.canonical_path.parent
-        target_parent = target.canonical_path.parent
-        source_fd = os.open(
-            source_parent,
-            os.O_RDONLY
-            | getattr(os, "O_DIRECTORY", 0)
-            | getattr(os, "O_NOFOLLOW", 0),
-        )
-        target_fd = os.open(
-            target_parent,
-            os.O_RDONLY
-            | getattr(os, "O_DIRECTORY", 0)
-            | getattr(os, "O_NOFOLLOW", 0),
-        )
-        if _failure_injector is not None:
-            _failure_injector("before_provision_move")
-        current_source = _snapshot_path(source_logical, allow_missing_final=False)
-        current_target = _snapshot_path(
-            target_logical,
-            allow_missing_final=target.target is None,
-        )
-        current_discovery = _discover_layered_config(
-            "OPENCODE_CONFIG_PATH",
-            ensure_write_parent=False,
-        )
-        if (
-            not _same_path_snapshot(current_source, source)
-            or not _same_path_snapshot(current_target, target)
-            or not _same_layered_discovery(current_discovery, discovery)
-        ):
-            raise _transaction_error(
-                "config_snapshot_changed",
-                "config migration path changed before replacement",
-                phase="provision",
-            )
-        _reject_exempt_candidate_alias(current_source, current_discovery)
-        _reject_exempt_candidate_alias(current_target, current_discovery)
-        expected_source_parent = dict(source.directories).get(source_parent)
-        expected_target_parent = dict(target.directories).get(target_parent)
-        if (
-            expected_source_parent is None
-            or expected_target_parent is None
-            or not _same_directory_identity(
-                _identity(os.fstat(source_fd)), expected_source_parent
-            )
-            or not _same_directory_identity(
-                _identity(os.fstat(target_fd)), expected_target_parent
-            )
-        ):
-            raise _transaction_error(
-                "config_snapshot_changed",
-                "config migration parent changed before replacement",
-                phase="provision",
-            )
-        source_metadata = os.stat(
-            source.canonical_path.name,
-            dir_fd=source_fd,
-            follow_symlinks=False,
-        )
-        if source.target is None or _identity(source_metadata) != source.target:
-            raise _transaction_error(
-                "config_snapshot_changed",
-                "config migration source changed before replacement",
-                phase="provision",
-            )
-        try:
-            target_metadata = os.stat(
-                target.canonical_path.name,
-                dir_fd=target_fd,
-                follow_symlinks=False,
-            )
-        except FileNotFoundError:
-            if target.target is not None:
-                raise _transaction_error(
-                    "config_snapshot_changed",
-                    "config migration target disappeared before replacement",
-                    phase="provision",
-                )
-        else:
-            if target.target is None or _identity(target_metadata) != target.target:
-                raise _transaction_error(
-                    "config_snapshot_changed",
-                    "config migration target changed before replacement",
-                    phase="provision",
-                )
-        os.replace(
-            source.canonical_path.name,
-            target.canonical_path.name,
-            src_dir_fd=source_fd,
-            dst_dir_fd=target_fd,
-        )
-        committed = True
-        changed = True
-        durability = "uncertain"
-        if _failure_injector is not None:
-            _failure_injector("after_provision_move")
-        os.fsync(target_fd)
-        if source_parent != target_parent:
-            os.fsync(source_fd)
-        durability = "synced"
-    except _NoProvisionChange:
-        pass
-    except ConfigTransactionError as error:
-        primary_error = error
-    except BaseException as cause:
-        primary_error = ConfigTransactionError(
-            "committed_durability_uncertain"
-            if committed
-            else "config_provision_failed",
-            "config migration failed after replacement"
-            if committed
-            else "unable to migrate config state",
-            phase="directory_sync" if committed else "provision",
-            committed=committed,
-            durability=durability,
-            cause=cause,
-        )
-    finally:
-        if target_fd >= 0:
-            os.close(target_fd)
-        if source_fd >= 0:
-            os.close(source_fd)
-        try:
-            _release_lock(lock, _failure_injector)
-        except ConfigTransactionError as release_error:
-            if primary_error is not None:
-                primary_error.secondary_reason_code = release_error.reason_code
-                primary_error.lock_released = release_error.lock_released
-            else:
-                primary_error = ConfigTransactionError(
-                    "committed_lock_release_failed"
-                    if committed
-                    else "config_lock_release_failed",
-                    "config namespace lock release failed after migration",
-                    phase="lock_release",
-                    committed=committed,
-                    durability=durability,
-                    lock_released=release_error.lock_released,
-                    cause=release_error,
-                )
-    if primary_error is not None:
-        raise primary_error
-    return changed
-
-
-def _main(argv: Sequence[str]) -> int:
-    import argparse
-
-    parser = argparse.ArgumentParser(prog="config_layering.py")
-    subparsers = parser.add_subparsers(dest="command", required=True)
-    provision = subparsers.add_parser("provision-link")
-    provision.add_argument("--link", required=True)
-    provision.add_argument("--target", required=True)
-    provision.add_argument("--json", action="store_true")
-    migrate = subparsers.add_parser("provision-move")
-    migrate.add_argument("--source", required=True)
-    migrate.add_argument("--target", required=True)
-    migrate.add_argument("--json", action="store_true")
-    provision_json = subparsers.add_parser("provision-json")
-    provision_json.add_argument("--path", required=True)
-    json_source = provision_json.add_mutually_exclusive_group(required=True)
-    json_source.add_argument("--content")
-    json_source.add_argument("--source")
-    provision_json.add_argument("--json", action="store_true")
-    provision_line = subparsers.add_parser("provision-line")
-    provision_line.add_argument("--path", required=True)
-    provision_line.add_argument("--line", required=True)
-    provision_line.add_argument("--if-missing", action="store_true")
-    provision_line.add_argument("--json", action="store_true")
-    args = parser.parse_args(list(argv))
-    if args.command == "provision-link":
-        changed = provision_config_symlink(Path(args.link), Path(args.target))
-        payload = {
-            "result": "PASS",
-            "changed": changed,
-            "link": str(_absolute_lexical_path(Path(args.link))),
-            "target": str(Path(args.target).expanduser()),
-        }
-        if args.json:
-            print(json.dumps(payload, indent=2))
-        else:
-            print(f"link: {payload['link']}")
-            print(f"target: {payload['target']}")
-            print(f"changed: {'yes' if changed else 'no'}")
-        return 0
-    if args.command == "provision-move":
-        changed = provision_config_move(Path(args.source), Path(args.target))
-        payload = {
-            "result": "PASS",
-            "changed": changed,
-            "source": str(_absolute_lexical_path(Path(args.source))),
-            "target": str(_absolute_lexical_path(Path(args.target))),
-        }
-        if args.json:
-            print(json.dumps(payload, indent=2))
-        else:
-            print(f"source: {payload['source']}")
-            print(f"target: {payload['target']}")
-            print(f"changed: {'yes' if changed else 'no'}")
-        return 0
-    if args.command == "provision-json":
-        if args.source:
-            data = _load_json_or_jsonc(Path(args.source).expanduser())
-        else:
-            data = _parse_config_text(str(args.content), Path("<content>"))
-        changed = provision_config_json(Path(args.path), data)
-        payload = {
-            "result": "PASS",
-            "changed": changed,
-            "path": str(_absolute_lexical_path(Path(args.path))),
-        }
-        if args.json:
-            print(json.dumps(payload, indent=2))
-        else:
-            print(f"path: {payload['path']}")
-            print(f"changed: {'yes' if changed else 'no'}")
-        return 0
-    if args.command == "provision-line":
-        changed = append_exempt_text_line(
-            Path(args.path),
-            args.line,
-            if_missing=args.if_missing,
-        )
-        payload = {
-            "result": "PASS",
-            "changed": changed,
-            "path": str(_absolute_lexical_path(Path(args.path))),
-        }
-        if args.json:
-            print(json.dumps(payload, indent=2))
-        else:
-            print(f"path: {payload['path']}")
-            print(f"changed: {'yes' if changed else 'no'}")
-        return 0
-    return 2
-
-
-if __name__ == "__main__":
-    try:
-        raise SystemExit(_main(sys.argv[1:]))
-    except ConfigTransactionError as error:
-        print(json.dumps(error.as_dict(), indent=2), file=sys.stderr)
-        raise SystemExit(1)
