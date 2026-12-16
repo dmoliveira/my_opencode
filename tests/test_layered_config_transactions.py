@@ -11,7 +11,7 @@ import threading
 import time
 import unittest
 import uuid
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -297,6 +297,9 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                 "empty_object_comma": "{,}",
                 "empty_array_comma": "[, ]",
                 "missing_value_comma": '{"value":,}',
+                "missing_after_comment": '{"value": /* no value */ , // end\n}',
+                "missing_item": '{"value": [1, /* gap */ ,]}',
+                "open_string": '{"value": "text /* not a comment */ ,}',
                 "fusion": '{"value": 1/* comment */2}',
                 "unterminated": '{"value": 1 /* comment}',
                 "duplicate": '{"value": 1, "value": 2}',
@@ -315,6 +318,73 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                     path.chmod(PRIVATE_FILE_MODE)
                     with self.assertRaises((ValueError, json.JSONDecodeError)):
                         _load_json_or_jsonc(path)
+
+    def test_jsonc_escapes_and_comments_around_trailing_commas(self) -> None:
+        with self.isolated() as (root, _home, _project):
+            path = root / "settings.jsonc"
+            items = ['"// literal,]', "/* literal,} */", "\\", '\\"' * 4096]
+            text = '{"items": [' + ", ".join(map(json.dumps, items))
+            text += ' /* " */ ,// ]\r\n], /* \n } */ }'
+            path.write_bytes(text.encode())
+            self.assertEqual({"items": items}, _load_json_or_jsonc(path))
+
+    def test_jsonc_error_position_after_multiline_comment(self) -> None:
+        with self.isolated() as (root, _home, _project):
+            path = root / "settings.jsonc"
+            text = '{// header\r\n"mode": /* é\r\n☃ */ ?}'
+            path.write_bytes(text.encode())
+            with self.assertRaises(json.JSONDecodeError) as error:
+                _load_json_or_jsonc(path)
+            self.assertEqual(text.index("?"), error.exception.pos)
+            self.assertEqual((3, 6), (error.exception.lineno, error.exception.colno))
+
+    def test_config_read_limit_counts_bytes_before_decoding(self) -> None:
+        with self.isolated() as (root, _home, _project):
+            path = root / "settings.json"
+            payload = '{"name":"café"}'.encode()
+            path.write_bytes(payload.ljust(layering.MAX_CONFIG_BYTES))
+            self.assertEqual({"name": "café"}, _load_json_or_jsonc(path))
+            with path.open("ab") as stream:
+                stream.write(b"\xff")
+            with (
+                path.open("rb", buffering=0) as stream,
+                mock.patch.object(Path, "open", return_value=stream),
+                mock.patch.object(stream, "read", side_effect=AssertionError),
+                self.assertRaisesRegex(ValueError, "Config exceeds"),
+            ):
+                _load_json_or_jsonc(path)
+
+    def test_config_read_limit_still_applies_when_a_file_grows(self) -> None:
+        with self.isolated() as (root, _home, _project):
+            path = root / "settings.json"
+            path.touch()
+            initial = path.stat()
+            path.write_bytes(b'{"enabled":true}')
+            with mock.patch.object(os, "fstat", return_value=initial):
+                self.assertEqual({"enabled": True}, _load_json_or_jsonc(path))
+            with path.open("ab") as stream:
+                stream.truncate(2 * layering.MAX_CONFIG_BYTES)
+            with path.open("rb", buffering=0) as stream:
+                with (
+                    mock.patch.object(Path, "open", return_value=nullcontext(stream)),
+                    mock.patch.object(os, "fstat", return_value=initial),
+                    self.assertRaisesRegex(ValueError, "Config exceeds"),
+                ):
+                    _load_json_or_jsonc(path)
+                self.assertEqual(layering.MAX_CONFIG_BYTES + 1, stream.tell())
+
+    def test_short_config_read_does_not_accept_a_valid_prefix(self) -> None:
+        with self.isolated() as (root, _home, _project):
+            path = root / "settings.json"
+            path.write_bytes(b"{}  {}")
+            with path.open("rb", buffering=0) as stream:
+                read = stream.read
+                with (
+                    mock.patch.object(Path, "open", return_value=stream),
+                    mock.patch.object(stream, "read", lambda n=2: read(min(2, n))),
+                    self.assertRaises(json.JSONDecodeError),
+                ):
+                    _load_json_or_jsonc(path)
 
     def test_noop_preserves_exact_file_metadata(self) -> None:
         with self.isolated() as (root, _home, _project):

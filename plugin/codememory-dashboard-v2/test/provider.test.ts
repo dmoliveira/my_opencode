@@ -12,7 +12,7 @@ type FakeResponses = {
   current?: Record<string, unknown>
   epics?: Record<string, Record<string, unknown>>
   next?: Record<string, unknown>
-  behavior?: "normal" | "hang-next" | "large-next" | "large-stderr-next" | "fail-next"
+  behavior?: "normal" | "hang-next" | "hang-epic" | "large-next" | "large-stderr-next" | "fail-next"
 }
 
 const roots: string[] = []
@@ -31,7 +31,8 @@ const fixture = JSON.parse(${JSON.stringify(JSON.stringify(responses))})
 const args = process.argv.slice(2)
 fs.appendFileSync(callsFile, JSON.stringify(args) + "\\n")
 const command = args[0] === "--config" ? args.slice(2) : args
-if (fixture.behavior === "hang-next" && command[0] === "next") {
+if ((fixture.behavior === "hang-next" && command[0] === "next") ||
+    (fixture.behavior === "hang-epic" && command.includes("blocked"))) {
   setInterval(() => {}, 1000)
 } else if (fixture.behavior === "large-next" && command[0] === "next") {
   process.stdout.write("x".repeat(65537))
@@ -264,6 +265,32 @@ test("uses the blocked top task when no preview task is ready", async () => {
 test("fails closed on a response from a different scope", async () => {
   const root = createRoot()
   const fake = fakeOc(root, standardResponses("other/repo"))
+
+  await expectProviderError(
+    readDashboardSnapshot({ cwd: root, ocPath: fake.executable, scope: "org/repo" }),
+    "invalid-response",
+  )
+})
+
+test("rejects a wrong-scope epic before a stalled next query times out", async () => {
+  const root = createRoot()
+  const responses = standardResponses("org/repo")
+  responses.behavior = "hang-next"
+  responses.epics!.doing = listResponse("other/repo", [])
+  const fake = fakeOc(root, responses)
+
+  await expectProviderError(
+    readDashboardSnapshot({ cwd: root, ocPath: fake.executable, scope: "org/repo" }),
+    "invalid-response",
+  )
+})
+
+test("rejects a malformed task before a stalled epic query times out", async () => {
+  const root = createRoot()
+  const responses = standardResponses("org/repo")
+  responses.behavior = "hang-epic"
+  responses.next = nextResponse("org/repo", { ready: true })
+  const fake = fakeOc(root, responses)
 
   await expectProviderError(
     readDashboardSnapshot({ cwd: root, ocPath: fake.executable, scope: "org/repo" }),

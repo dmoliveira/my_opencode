@@ -14,12 +14,13 @@ import socket
 import subprocess
 import tempfile
 import time
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 PLUGIN = Path(__file__).resolve().parents[1]
-SUPPORTED_VERSIONS = {"opencode v2.2.6", "opencode v2.3.2", "opencode v2.4.3"}
+SUPPORTED_VERSIONS = {"opencode v2.2.6", "opencode v2.3.2", "opencode v2.4.3", "opencode v2.5.1"}
 
 
 def main() -> int:
@@ -34,6 +35,7 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="gateway-sidebar-v2-live-") as raw:
         root = Path(raw)
+        tmux = ["tmux", "-f", os.devnull, "-S", str(root / "t.sock")]
         home, project = root / "home", root / "project"
         config = home / ".config" / "opencode"
         config.mkdir(parents=True)
@@ -128,7 +130,6 @@ def main() -> int:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
-            tmux_target: str | None = None
             try:
                 for _ in range(100):
                     try:
@@ -182,7 +183,7 @@ def main() -> int:
                 update("Initial milestone")
                 created_tui = subprocess.run(
                     [
-                        "tmux",
+                        *tmux,
                         "new-session",
                         "-d",
                         "-P",
@@ -196,9 +197,6 @@ def main() -> int:
                         "45",
                         "-c",
                         str(project),
-                        "env",
-                        "-i",
-                        *(f"{key}={value}" for key, value in env.items()),
                         binary,
                         "--server",
                         base,
@@ -206,6 +204,8 @@ def main() -> int:
                         session,
                         str(project),
                     ],
+                    env=env,
+                    timeout=10,
                     check=True,
                     capture_output=True,
                     text=True,
@@ -218,7 +218,9 @@ def main() -> int:
                     for _ in range(100):
                         time.sleep(0.15)
                         result = subprocess.run(
-                            ["tmux", "capture-pane", "-t", tmux_target, "-p"],
+                            [*tmux, "capture-pane", "-t", tmux_target, "-p"],
+                            env=env,
+                            timeout=5,
                             capture_output=True,
                             text=True,
                             check=False,
@@ -243,13 +245,12 @@ def main() -> int:
                 )
                 return 0
             finally:
-                if (
-                    tmux_target
-                    and tmux_target.startswith("$")
-                    and tmux_target[1:].isdigit()
-                ):
+                # The socket belongs exclusively to this fixture, even on partial startup.
+                with suppress(OSError, subprocess.TimeoutExpired):
                     subprocess.run(
-                        ["tmux", "kill-session", "-t", tmux_target],
+                        [*tmux, "kill-server"],
+                        env=env,
+                        timeout=5,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                         check=False,

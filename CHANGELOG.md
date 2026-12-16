@@ -7,6 +7,9 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
+- **Documentation:** The [V2 field guide](https://dmoliveira.github.io/my_opencode/)
+  and [docs index](docs/index.md) now separate profile shortcuts, optional plugins
+  and standalone tools. The publishing summary includes releases after v0.4.x.
 - **Standalone tools:** Python settings now default to `my_opencode.json`,
   separate from the native profile. The old config provisioner and digest
   hooks are gone. See [how to update existing scripts](docs/upgrade.md#if-you-use-the-python-tools).
@@ -100,7 +103,7 @@ The Persistent plugin also adds [Ultra for eligible GPT models](docs/persistent-
   keep two workers from claiming the same task. The [planner](docs/specs/intent-control-plane.md#proposal-only-intake-planner)
   can propose tasks before saving them.
   [#713](https://github.com/dmoliveira/my_opencode/pull/713) · [#717](https://github.com/dmoliveira/my_opencode/pull/717) · [#755](https://github.com/dmoliveira/my_opencode/pull/755)
-- **V1 workflows.** [Plan images](docs/image-design-workflow.md),
+- **V1 workflows.** [Plan images](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/image-design-workflow.md),
   [connect a local KVForge server](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/command-handbook.md#kvforge-native-connect)
   or [snapshot session history](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/command-handbook.md#session-index-and-handoff-inside-opencode-).
   [#526](https://github.com/dmoliveira/my_opencode/pull/526) · [#557](https://github.com/dmoliveira/my_opencode/pull/557) · [#695](https://github.com/dmoliveira/my_opencode/pull/695)
@@ -108,7 +111,7 @@ The Persistent plugin also adds [Ultra for eligible GPT models](docs/persistent-
 ### Removed
 
 - Removed Firecrawl from the bundled MCP configuration. The V1 plugin helper
-  now accepts `notifier`, `morph` and `worktree` only for [disabling existing entries](docs/command-handbook.md#plugin-control-inside-opencode-).
+  now accepts `notifier`, `morph` and `worktree` only for [disabling existing entries](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/command-handbook.md#plugin-control-inside-opencode-).
 
 ### Fixed
 

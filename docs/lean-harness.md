@@ -826,7 +826,7 @@ shrank. The ordinary excerpts stayed byte-identical to the old CLI.
 | Scope and literal | Matching lines | Owners | Pages | Output bytes |
 | --- | ---: | ---: | ---: | ---: |
 | `scripts/lean_context.py` · `cache` | 55 | 11 | 3 → 1 | 4,135 → 343 |
-| `scripts/gateway_command.py` · `usage()` | 51 | 4 | 3 → 1 | 1,939 → 166 |
+| [V1 `gateway_command.py`](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/scripts/gateway_command.py) · `usage()` | 51 | 4 | 3 → 1 | 1,939 → 166 |
 | `tests/test_lean_context.py` · `cacheRead` | 71 | 16 | 3 → 1 | 7,045 → 1,639 |
 | All ten lookups | 310 | 88 | 18 → 10 | 28,419 → 7,590 |
 
@@ -1736,6 +1736,29 @@ order, Python 3.12 on macOS). The larger cost can be test execution:
 `scripts/bounded_subprocess.py` selected 28 test files instead of four.
 All 405 tests in that plan passed in 47.5 seconds with `isolated_unittest.py`.
 
+### Faster static validation
+
+The reachability check follows script filenames first. It defers import
+parsing until a reachable file could lead to an undiscovered module. It
+always considers non-ASCII sources for parsing because Python normalizes
+identifiers. Each invocation starts with fresh sources.
+
+Against `151ec1de` on macOS, the 143-script check took 1.01 s before and
+0.35 s after (30 pairs across Python 3.11, 3.12 and 3.14). Median paired
+elapsed time fell 65.9% and peak RSS fell 56.9%. With an unreachable
+two-script cycle, all 18 pairs reported the same two failures and elapsed
+time fell 26.8%. Twelve same-version controls measured a 1.3% decrease.
+
+Settings hygiene now reports unreadable or malformed project files and
+continues to the other layer. Across eight invalid inputs per interpreter,
+all 24 failures retained their exit status without a traceback.
+
+With both changes, `make validate-static PYTHON=python3.12` took 3.15 s
+before and 2.63 s after. All eight warm pairs improved, with a median
+paired reduction of 16.8% elapsed time and 18.7% CPU time. Two same-version
+controls measured +5.7% elapsed time. Reports matched after accounting
+for the changing plan cutoff timestamp.
+
 ### Faster Python check selection
 
 The selector and `code_context.py` share a bounded reader. Where
@@ -1976,10 +1999,8 @@ was excluded; its replacement used three concurrent processes.
 
 ### Reusing the version stub
 
-```sh
-python3 -B scripts/isolated_unittest.py -v --durations 0 \
-  tests/test_install_v2_safety.py tests/test_setup_v2_safety.py tests/test_tui_config.py
-```
+This historical run used the [installer, setup and TUI tests at v1.0.0](https://github.com/dmoliveira/my_opencode/tree/v1.0.0/tests).
+For the current V2 profile use `make install-test`.
 
 Each temporary `opencode` links to [one shell launcher](../tests/fixtures/fake_opencode.sh).
 The launcher reads the test's private `opencode.fixture` next to the
@@ -2101,12 +2122,9 @@ gateway checks, with inconsistent end-to-end timing.
 
 ### Gateway command startup
 
-Install `scripts/gateway_command.py` and `scripts/gateway_runtime.py` together.
-The launcher keeps the installer and Autopilot imports and the public path
-used by recovery watchers. Python can reuse the compiled runtime between
-commands. Gateway still reads current settings and state. The version probe
-loads its subprocess runner only after selecting an executable. Doctor
-fingerprints both Python sources before reusing a successful loader check.
+The [V1 launcher](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/scripts/gateway_command.py)
+and its runtime were installed together. Python could reuse the compiled runtime
+between commands. Doctor checked both sources before reusing a loader result.
 
 On macOS against `f7722436`, 600 paired CLI calls used fresh Python 3.11,
 3.12 and 3.14 interpreters, both execution orders, matching paths and reset
@@ -2182,21 +2200,10 @@ to the alias-reported version or same-size, same-mtime replacements.
 
 ### Gateway loader scratch
 
-`/gateway doctor` runs its direct loader probe in a disposable private
-home. A cache miss or `--fresh` still checks the normal hook configuration.
-Only the sanitized success summary can enter the smoke cache. `--deep`
-uses the separate uncached direct-and-tuple contract.
-
-To keep the private logs for debugging, run:
-
-```sh
-python3 scripts/gateway_local_plugin_runtime_smoke.py --mode direct --output json
-```
-
-Add `--ephemeral` to discard the files as Doctor does. Direct and tuple
-probes do not need `.opencode/runtime-plugin-smoke` in the checkout. The
-attached server probes (`path` and `tarball`) still share a workspace
-there. `--mode all` checks that workspace before starting any probe.
+The [V1 loader probe](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/scripts/gateway_local_plugin_runtime_smoke.py)
+used a disposable private home for direct and tuple checks. Only the sanitized
+success summary entered the smoke cache. Attached server probes still shared
+`.opencode/runtime-plugin-smoke` in the checkout.
 
 On macOS, 66 matched pairs against `15211f91` used OpenCode 1.18.18,
 Python 3.11, 3.12 and 3.14, both execution orders and fresh private homes.
@@ -2408,6 +2415,46 @@ Across 108 other handoffs timed during token lookup, open or verification,
 redundant polls fell from 108 to zero and median elapsed time fell from
 34.4 to 9.3 ms. This measures owner turnover, not ordinary write latency.
 
+### Bounded settings reads
+
+The layered reader checks the size of the open file before reading it.
+It accepts up to 4 MiB of UTF-8 input. If the file grows, reports zero
+size or returns a short read, the reader checks for more data and stops
+after at most one byte over the limit. Each command opens its inputs anew.
+
+On macOS against `1145272d`, 36 paired `quality status --json` runs with
+a 32 MiB override reduced median peak RSS from 50.4 to 18.4 MiB. Median
+paired elapsed time and CPU time both fell 12.2%. Both execution orders
+improved on Python 3.11, 3.12 and 3.14. The standalone reader rejected
+this input 98.0% faster and a file one byte over the limit 90.9% faster.
+The exit status and size error matched.
+
+With warm bytecode and fresh processes, 144 pairs using small JSON,
+commented JSONC, a 22 KB profile and a 128 KiB file measured a 0.3%
+increase in elapsed time. Another 18 pairs accepted exactly 4 MiB.
+Across all sizes, 84 same-version controls measured a 1.1% decrease.
+
+### JSONC fallback
+
+The reader still tries plain JSON first. On failure, it copies unchanged
+spans, masks comments without joining tokens or losing line breaks, and
+removes trailing commas outside strings. It no longer builds two lists
+with one entry per character.
+
+On macOS against `94d067ce`, every one of 36 paired `quality status --json`
+runs with 4 MiB inputs finished faster. With one large block comment,
+median peak RSS fell from 100.5 to 38.6 MiB and paired elapsed time fell
+86.4%. With a trailing comma and space padding, RSS fell from 100.6 to
+34.6 MiB and elapsed time fell 85.0%. Both orders improved on Python
+3.11, 3.12 and 3.14.
+
+For a 22 KB profile with comments, the reader took 4.08 ms before and
+0.95 ms after (48 pairs), but fresh CLI processes measured +0.1% elapsed
+time. Across 108 small or plain JSON pairs, elapsed time measured +0.03%.
+Same-version controls across all sizes measured +7.4% (54 pairs). These
+warm-bytecode results show a gain for large JSONC inputs; small command
+timings were noisy.
+
 ### Gateway writer handoff
 
 When a Gateway writer releases its lock during another writer's token
@@ -2538,7 +2585,7 @@ interpreter. These fixtures used private directories under the
 
 Linux can confirm a live process group from its leader's `/proc` record.
 An absent, unreadable, unrelated or zombie leader still requires the
-group scan. [Cancellation](command-handbook.md#claims-and-workflow-coordination-)
+group scan. [Cancellation](command-handbook.md#background-restrictions)
 checks again for a concurrent exit when identity verification fails,
 before either signal.
 
@@ -2887,7 +2934,7 @@ dashboard still reports four stores in a fixed order.
 
 On macOS, `f6d29afb` failed before opening shared memory because the
 kernel rejected its address-space limit. To isolate scheduling time,
-the serial control used the same [worker limits](runtime-db-schema.md#operator-dashboard-fields)
+the serial control used the same [worker limits](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/runtime-db-schema.md#operator-dashboard-fields)
 as the concurrent version. Fresh processes ran all six orders of the
 released, fixed serial and concurrent commands on Python 3.11, 3.12
 and 3.14. Fixtures covered absent stores and private 400- and 75,000-row

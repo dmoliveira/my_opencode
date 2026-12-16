@@ -11537,6 +11537,15 @@ index 3333333..4444444 100644
         )
         tracked_release_index_before = tracked_release_index_path.read_bytes()
         tracked_docs_summary_before = tracked_docs_summary_path.read_bytes()
+        published_note = REPO_ROOT / "docs" / "plan" / "release-notes-2026-12-16-v1-0-0.md"
+        shutil.copy2(published_note, fixture_plan_dir)
+        (fixture_plan_dir / "release-notes-2026-12-17-v1-0-1.md").write_text(
+            "# v1.0.1 · Candidate\n\n"
+            "[GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v1.0.0)\n"
+            "\n## Draft\n"
+            "[GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v1.0.1)\n",
+            encoding="utf-8",
+        )
         for pattern in (
             "v0.4.*-flow-milestones-changelog.md",
             "release-notes-*-v0-4-*.md",
@@ -11582,7 +11591,6 @@ index 3333333..4444444 100644
             if line.startswith("| v0.4.")
         ]
         release_tokens = [line.split("|")[1].strip() for line in release_index_lines]
-        latest_release_token = release_tokens[0] if release_tokens else ""
         expect(
             bool(release_tokens)
             and release_tokens == sorted(
@@ -11605,7 +11613,7 @@ index 3333333..4444444 100644
             "release index fixture generation should not mutate the tracked repository index",
         )
 
-        fixed_docs_generated_at = "2026-07-27T00:00:00Z"
+        fixed_docs_generated_at = "2026-12-17T00:00:00Z"
         docs_automation_summary_command = [
             sys.executable,
             str(DOCS_AUTOMATION_SUMMARY_UPDATE_SCRIPT),
@@ -11630,10 +11638,10 @@ index 3333333..4444444 100644
             fixture_plan_dir / "docs-automation-summary.md"
         ).read_text(encoding="utf-8")
         expect(
-            bool(latest_release_token)
-            and f"latest_indexed_release: {latest_release_token}"
-            in docs_automation_summary_text,
-            "docs automation summary should include latest indexed release marker",
+            "latest_indexed_release: v1.0.0\n" in docs_automation_summary_text
+            and f"indexed_release_count: {len(release_tokens) + 1}\n" in docs_automation_summary_text
+            and "v1.0.1" not in docs_automation_summary_text,
+            "include later stable notes but exclude drafts and links outside the intro",
         )
         expect(
             f"generated_at_utc: {fixed_docs_generated_at}"
@@ -11719,17 +11727,7 @@ jobs:
             + "\n",
             encoding="utf-8",
         )
-        (
-            docs_automation_fixture / "docs" / "plan" / "v0.4-release-index.md"
-        ).write_text(
-            "| Release | Notes |"
-            + "\n"
-            + "|---|---|"
-            + "\n"
-            + "| v0.4.19 | fixture |"
-            + "\n",
-            encoding="utf-8",
-        )
+        shutil.copy2(published_note, docs_automation_fixture / "docs" / "plan")
         (
             docs_automation_fixture / "docs" / "plan" / "docs-automation-summary.md"
         ).write_text(
@@ -11839,17 +11837,7 @@ jobs:
             (REPO_ROOT / "docs" / "pages" / "index.html").read_text(encoding="utf-8"),
             encoding="utf-8",
         )
-        (
-            docs_automation_summary_only_fixture
-            / "docs"
-            / "plan"
-            / "v0.4-release-index.md"
-        ).write_text(
-            (REPO_ROOT / "docs" / "plan" / "v0.4-release-index.md").read_text(
-                encoding="utf-8"
-            ),
-            encoding="utf-8",
-        )
+        shutil.copy2(published_note, docs_automation_summary_only_fixture / "docs" / "plan")
         (
             docs_automation_summary_only_fixture
             / "docs"

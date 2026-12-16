@@ -5,8 +5,8 @@ Looking for the foldable **Tasks / Ideas** counts? Use the
 This page covers the separate epics and next-task panel.
 
 The optional Codememory dashboard is a standalone OpenCode V2 TUI plugin. It
-does not require or activate `gateway-core` or the execution sidebar. The first
-qualified host is OpenCode **2.4.3**.
+does not require or activate `gateway-core` or the execution sidebar. The
+qualified hosts are OpenCode **2.4.3** and **2.5.1**.
 
 The plugin is loaded only from the user's global `cli.json`. It is not
 registered in `opencode.json`, a project plugin list, or an installer. Setup
@@ -96,16 +96,19 @@ The display bounds are fixed: four epic statuses, at most eight epics queried
 per status, at most 12 displayed epics, and at most five queue-preview tasks.
 These are safety bounds, not user settings.
 
-After applying the entry, restart OpenCode. Open a session and use `/codememory`
+After applying the entry, open a session and use `/codememory`
 or `/cm`; the command is also available in the command palette. Press `r` to
 refresh, or choose **Close Codememory dashboard** from the palette while the
 panel is open. The panel shows active epics, the recommended next task, and
 whether a task is ready. An empty list or no-ready-task result is valid data,
 not a setup failure. Refresh errors retain the last successful data as stale.
+If a query returns malformed data or a different scope, the dashboard cancels
+the other reads immediately. Successful refreshes merge epics in status order
+even when queries finish out of order.
 
 To disable the panel, remove only the `codememory-dashboard-v2` object from the
-global `cli.json` `plugins` array and restart OpenCode. Do not remove or replace
-other plugin entries.
+global `cli.json` `plugins` array. OpenCode watches this file and unloads the
+panel when you save it. Keep the other plugin entries.
 
 ## Privacy and troubleshooting
 
@@ -135,7 +138,22 @@ npm --prefix plugin/codememory-dashboard-v2 test
 make PYTHON=python3.12 OPENCODE_BIN=opencode codememory-tui-live-smoke
 ```
 
-The live smoke requires OpenCode 2.4.3, `oc`, and `tmux`. It creates a disposable
+The live smoke requires OpenCode 2.4.3 or 2.5.1, `oc`, and `tmux`. Set
+`OPENCODE_BIN` to the exact host binary you want to test. It creates a disposable
 home, configuration, and SQLite graph; it submits no prompt and asserts that no
 model request occurs. Unsupported-host rejection is covered by
 `test/tui.test.ts`.
+
+### Refresh and preview measurements
+
+In a macOS fixture, one invalid response arrived while another query hung.
+Previously the two-second timeout masked the invalid response. Across 12
+pairs, the dashboard reported the actual error in 157 ms instead of 2,008 ms
+(medians). All child processes exited. The 16 valid pairs retained the same
+snapshots and status order, with a median paired wall-time change of +0.3%
+versus +0.7% for four same-version controls.
+
+The setup helper loads the configuration writer only for `--apply`. Across
+Python 3.11, 3.12 and 3.14, all 48 paired previews improved (35.4 to 26.0 ms,
+median paired change −24.4%). Apply times changed by −0.6% across 18 pairs;
+18 same-version controls measured +0.2%.

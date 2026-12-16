@@ -63,7 +63,7 @@ Ship a fourth evidence-backed harness iteration that removes unsafe or redundant
 
 ### task_5 — Audit, realistic E2E, and delivery
 
-1. Record internal and external evidence, selected/deferred decisions, baseline/candidate measurements, and exact validation in `docs/harness-optimization-wave-4-audit-2026-07-26.md`.
+1. Record internal and external evidence, selected/deferred decisions, baseline/candidate measurements, and exact validation in the [wave 4 audit](../audits/harness-optimization-wave-4-audit-2026-07-26.md).
 2. Run the existing isolated project harness for one Python and one Node project with `openai/gpt-5.4-mini`. Projects must start red, be repaired by the build agent without test edits, and finish green through the candidate plugin.
 3. Confirm one candidate gateway source/bootstrap, no retired plugin install/load attempt, no leaked sentinel/credential, and bounded process/session cleanup. Require zero exact occurrences of all three retired specs across retained stdout, stderr, audit, and report artifacts.
 4. Deliver no more than four focused commits: external plugin policy; selected-hook construction; package/deep doctor; audit/E2E closure.
@@ -76,7 +76,7 @@ Ship a fourth evidence-backed harness iteration that removes unsafe or redundant
 - `scripts/{plugin_command.py,install_wizard.py,gateway_command.py,gateway_local_plugin_runtime_smoke.py,selftest.py}` and focused tests, including `tests/test_gateway_plugin_runtime_smoke.py`.
 - `plugin/gateway-core/{package.json,config/default-gateway-core.config.json,src/index.ts,src/config/schema.ts,test/**,dist/**}`.
 - Delete only the unreferenced `plugin/gateway-core/{src,dist}/hooks/delegation-decision-audit/**` residue.
-- `docs/command-handbook.md`, this plan, and `docs/harness-optimization-wave-4-audit-2026-07-26.md`.
+- `docs/command-handbook.md`, this plan, and the [wave 4 audit](../audits/harness-optimization-wave-4-audit-2026-07-26.md).
 - Ignored evidence only under `runtime/harness-wave-4/`.
 
 ## Safety constraints

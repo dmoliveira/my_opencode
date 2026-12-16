@@ -13,7 +13,7 @@ help: ## Show available targets
 codememory-tui-config: ## Preview optional dashboard setup (TUI_CONFIG_ARGS may include --apply)
 	$(PYTHON) scripts/codememory_tui_config.py $(TUI_CONFIG_ARGS)
 
-codememory-tui-live-smoke: ## Qualify the Codememory dashboard on OpenCode 2.4.3 in isolated stores
+codememory-tui-live-smoke: ## Qualify the Codememory dashboard on OpenCode 2.4.3 or 2.5.1 in isolated stores
 	$(PYTHON) plugin/codememory-dashboard-v2/test/live_smoke.py --opencode-bin "$(OPENCODE_BIN)"
 
 PYTHON_TARGETS := data-lifecycle-help codememory-tui-config codememory-tui-live-smoke check-changed lean-refresh integration-check context code-context benchmark validate validate-static release-index-update docs-automation-summary-update docs-automation-check pages-readiness-check release-note-validation-check release-note-quality-check plan-hygiene-check wave-linkage-check wave-handoff-summary wave-completion-update quality-fast quality-strict quality-off quality-status gateway-v2-dependency-probe gateway-v2-dependency-profile-probe gateway-v2-auxiliary-redaction-probe gateway-v2-native-settlement-probe gateway-v2-claim-lifecycle-probe gateway-v2-execution-status-live-smoke gateway-v2-slice-smoke reservation-status task-lease-status rolling-decomposition-live selftest doctor doctor-json sqlite-doctor sqlite-doctor-json devtools-status hooks-install install-test release-check release

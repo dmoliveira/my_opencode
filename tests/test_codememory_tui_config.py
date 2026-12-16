@@ -216,6 +216,15 @@ class CodememoryTuiConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigTransactionError, "plugins must be an array"):
             add_dashboard_plugin(self.cli_config, self.plugin, {})
 
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            result = _main([
+                "--cli-config", str(self.cli_config),
+                "--plugin-path", str(self.plugin),
+                "--apply",
+            ])
+        self.assertEqual(result, 2)
+        self.assertIn("plugins must be an array", errors.getvalue())
+        self.assertNotIn("Traceback", errors.getvalue())
         self.assertEqual(self.cli_config.read_text(encoding="utf-8"), original)
 
 
