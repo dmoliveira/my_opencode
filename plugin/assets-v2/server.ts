@@ -238,12 +238,12 @@ export default Plugin.define({
       add("json", "assets/*.json or data/*.json: manifest playlist dataset", "data", { data: {} })
       const formats = [
         sculta || blender ? "mesh .sculta GLB OBJ STL" : ".sculta source",
-        sculta && "sculta: STEP 3MF",
-        blender && "blender: .blend, transparent sprites",
+        sculta && "sculta: CAD STEP 3MF",
+        blender && "blender: .blend transparent sprites",
       ].filter(Boolean)
-      const views = sculta || blender ? " PNG preview: iso quad front back left right top." : ""
-      add("model", `3D ${formats.join("; ")}.${views} @file.sculta or Sculta-Pipe m/Z-up lines: ` +
-        "ball=sphere(1)|color(.2,.6,1). box(w,d,h), cyl(r,h), cone(r,R,h), torus(R,r); at=(x,y,z).", "scene", {
+      const views = sculta || blender ? " PNG preview iso quad front back left right top." : ""
+      add("model", `3D ${formats.join("; ")}.${views} @file.sculta or Sculta-Pipe Z-up meters or units('mm'). ` +
+        "a=sphere(r)|color(r,g,b) box(w,d,h) cyl(r,h) cone(r,R,h) torus(R,r) at=(x,y,z)", "scene", {
         scene: text, engine: optionalText,
         ...(views && { view: optionalText }),
         transparent: { allOf: [blender ? { type: "boolean" } : { type: "boolean", enum: [false] }] },

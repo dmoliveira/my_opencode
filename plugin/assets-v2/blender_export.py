@@ -51,6 +51,27 @@ def make_part(name, shape, dims, at, rot, color, segs):
         obj.data.materials.append(material)
 
 
+def make_scene(parts, meters, suffix):
+    for name, part in parts.items():
+        make_part(name, **part)
+    # Like Sculta, leave OBJ/STL in model units and frame previews at source scale.
+    if suffix == ".blend" and meters != 1:
+        # Keep the part's local origin and rotation editable.
+        for obj in bpy.context.scene.objects:
+            obj.location *= meters
+            obj.scale *= meters
+    elif suffix == ".glb":
+        bpy.context.view_layer.update()
+        for obj in bpy.context.scene.objects:
+            # glTF export rounds translations within 2 µm of zero. Write vertex
+            # positions directly: Mesh.transform also skips near-identity moves.
+            if meters != 1 or any(0 < abs(x) <= 2e-6 for x in obj.location):
+                transform = Matrix.Scale(meters, 4) @ obj.matrix_world
+                for vertex in obj.data.vertices:
+                    vertex.co = transform @ vertex.co
+                obj.matrix_world = Matrix.Identity(4)
+
+
 DIRECTIONS = {
     "iso": (1, -1, 0.82), "front": (0, -1, 0), "back": (0, 1, 0),
     "right": (1, 0, 0), "left": (-1, 0, 0),
@@ -148,17 +169,16 @@ def preview(target, direction, mode):
     bpy.ops.render.render(write_still=True)
 
 
+mode, view, name = sys.argv[sys.argv.index("--") + 1:]
+target = Path.cwd() / name
 bpy.ops.wm.read_factory_settings(use_empty=True)
 if Path("parts.json").exists():
-    for name, part in json.loads(Path("parts.json").read_text()).items():
-        make_part(name, **part)
+    make_scene(**json.loads(Path("parts.json").read_text()), suffix=target.suffix)
 else:
     bpy.ops.import_scene.gltf(filepath=str(Path.cwd() / "source.glb"))
 if not any(obj.type == "MESH" and obj.data.polygons for obj in bpy.context.scene.objects):
     raise ValueError("Empty scene")
 
-mode, view, name = sys.argv[sys.argv.index("--") + 1:]
-target = Path.cwd() / name
 options = {"filepath": str(target), "check_existing": False}
 if target.suffix == ".blend":
     bpy.ops.wm.save_as_mainfile(**options, compress=False)
