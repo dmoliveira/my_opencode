@@ -92,6 +92,7 @@ LAMP = """base=cyl(.36,.1,at=(0,0,.05)) | color(.1,.28,.43)
 stem=cyl(.04,.8,at=(0,0,.5)) | color(.7,.4,.1)
 shade=cone(.4,.2,.4,at=(0,0,1.1)) | color(1,.63,.16)"""
 MODEL = 'return tools.assets.model({path:"assets/lamp.glb",scene:`' + LAMP + '`})'
+GLOBE_MODEL = MODEL.replace("cone(.4,.2,.4,", "sphere(.4,")
 MICRO_MODEL = MODEL.replace(LAMP, 'units("um")\n' + LAMP)
 TINY_OFFSET = MODEL.replace(".4,at=(0,0,1.1)", ".000004,at=(0,0,.000001)")
 MODEL_LOOKUP = 'return search("assets.model")'
@@ -616,6 +617,12 @@ if __name__ == "__main__":
         if blender:
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [TINY_OFFSET], options={}, blender=blender)
+            globes = []
+            for _ in range(2):
+                with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                    replay(Path(tmp), cli, [GLOBE_MODEL], options={}, blender=blender)
+                    globes.append((Path(tmp) / "project/assets/lamp.glb").read_bytes())
+            assert globes[0] == globes[1], "Blender sphere GLB changed between processes"
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 edit = REEXPORT.replace("return ", "await ").replace(".glb", ".blend")
                 replay(Path(tmp), cli, [MODEL_LOOKUP, edit + ";\n" + REEXPORT], options={}, blender=blender)
@@ -626,4 +633,4 @@ if __name__ == "__main__":
                     if command == SPRITE:
                         sprites.append((Path(tmp) / "project/assets/lamp.png").read_bytes())
             assert sprites[0] == sprites[1], "repeated Blender sprite changed bytes"
-            print("PASS: Blender-only quad preview, repeatable transparent sprites, .blend and GLB from saved source")
+            print("PASS: Blender-only quad preview, repeatable sphere GLB and sprites, .blend and GLB from saved source")
