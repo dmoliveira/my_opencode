@@ -14,6 +14,9 @@ Repository tags and OpenCode CLI versions are independent.
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
+- **Improved:** [Music generation](docs/asset-tools.md#what-the-model-can-use)
+  reuses repeated notes and chords within a clip and fills rests directly,
+  preserving timing and the original WAV samples.
 - **Fixed:** [Asset tools](docs/asset-tools.md#what-the-model-can-use) reject
   unsupported options instead of ignoring them. For example, passing an image
   reference or an invalid size stops the request before Codex runs.

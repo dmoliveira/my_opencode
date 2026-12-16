@@ -202,6 +202,26 @@ class AssetTest(unittest.TestCase):
         self.assertIn("tone", self.run_asset("sound", "bad.wav", notes="G4", tone="kazoo")["error"])
         self.assertFalse((self.root / "bad.wav").exists())
 
+    def test_repeated_chords_preserve_fractional_timing_and_release(self):
+        # Four half-beats at 120 bpm take one second. Their boundaries
+        # fall on alternating whole and half samples.
+        notes = "C4+G4:0.5 " * 4 + "-:2 C4+G4:0.5"
+        result = self.run_asset("sound", "pulse.wav", notes=notes, tone="chip")
+        self.assertEqual(result["seconds"], 2.25)
+        with wave.open(str(self.root / "pulse.wav")) as wav:
+            self.assertEqual(wav.getnframes(), 44100 + 5512)
+            first, second, third, fourth = [wav.readframes(n) for n in (5512, 5513, 5513, 5512)]
+            self.assertEqual(first, fourth)
+            self.assertEqual(second, third)
+            self.assertTrue(any(first))
+            # The attack is identical, but the longer chord's release starts
+            # a sample later. Copying and padding the shorter one won't do.
+            middle = len(first) // 2
+            self.assertEqual(first[:middle], second[:middle])
+            self.assertNotEqual(first[middle:], second[middle:len(first)])
+            self.assertEqual(wav.readframes(22050), bytes(44100))
+            self.assertEqual(wav.readframes(5512), first)
+
     def effect(self, name, **options):
         result = self.run_asset("sfx", name, **options)
         with wave.open(str(self.root / name), "rb") as wav:

@@ -130,6 +130,12 @@ for a rest and `:beats` for duration (`D5:0.5`). Defaults: one beat, 120 bpm,
 `bell`. Also available: `sine`, `chip`, `pluck`. Limit: 30 seconds, 30–300 bpm,
 512 events and six notes per chord. WAV output is 22,050 Hz mono PCM.
 
+To repeat a phrase inside a composition, include the trailing space:
+`notes: "C4+G4:2 E5 G5 ".repeat(4)`. The synthesizer reuses a note or chord
+when its exact sample length matches. It rounds cumulative beat positions,
+so even fractional beats stay on tempo. For a longer soundtrack made from
+a finished WAV, use [the mixer's `repeat`](#mixing-a-soundtrack).
+
 Pass audio settings as numbers, for example `bpm: 120`, not `bpm: "120"`.
 Omit a setting to use its default. Explicit `null`, `NaN` and `Infinity` are
 rejected so a calculation error can't silently change the tempo, duration,
@@ -514,6 +520,14 @@ Total estimates fell from 239,731 to 239,695 tokens with 47 turns and 29
 calls each. Elapsed tool time rose from 13.166 to 25.748 seconds, mostly
 in the Blender sprite and macOS speech cases. On a separate invalid-input
 panel, unintended image requests reaching the fixture fell from eight to zero.
+
+In eight matched music replays, reusing events in 0.11.4 cut tool time
+from 5.010 to 2.199 seconds compared with 0.11.3. All 4,378,501 samples
+matched, as did the estimated tokens (124,789), turns (24) and calls (16).
+Separately, using JavaScript `.repeat()` instead of spelling out repeated
+notes in five of those scores reduced estimates from 79,548 to 75,278
+tokens for identical WAVs. Both forms took 15 turns. Two cases ran up to
+0.2 seconds longer with the shorter notation.
 
 Scripted calls do not measure model tool-selection accuracy, live image
 quality, provider latency, subscription usage or billing.

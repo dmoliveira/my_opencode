@@ -185,6 +185,7 @@ def music(request):
     if not 30 <= bpm <= 300 or not 1 <= len(notes) <= 512:
         raise AssetError("Use 30–300 bpm and 1–512 notes.")
     samples = array.array("h")
+    offsets = {}
     elapsed_beats = 0.0
     for token in notes:
         chord, separator, beats = token.partition(":")
@@ -196,11 +197,22 @@ def music(request):
         length = round(elapsed_beats * 60 * RATE / bpm) - len(samples)
         if length < 100 or len(samples) + length > 30 * RATE or chord.count("+") > 5:
             raise AssetError("Use up to 30s, 6 notes per chord, and at least 5ms per event.")
-        steps = [] if chord == "-" else [math.tau * frequency(n) / RATE for n in chord.split("+")]
+        if chord == "-":
+            samples.extend(array.array("h", [0]) * length)
+            continue
+        # Each event resets phase and envelope. Reuse its position in this
+        # clip only when the rounded length (including release) matches.
+        previous = offsets.get((chord, length))
+        if previous is not None:
+            samples.extend(samples[previous:previous + length])
+            continue
+        offsets[chord, length] = len(samples)
+        steps = [math.tau * frequency(n) / RATE for n in chord.split("+")]
         for i in range(length):
             # Short attack/release keeps adjacent notes and loop boundaries click-free.
             envelope = min(1, i / 100, (length - 1 - i) / 300)
-            value = sum(math.sin(step * i) for step in steps) / max(1, len(steps))
+            value = (math.sin(steps[0] * i) if len(steps) == 1 else
+                     sum(math.sin(step * i) for step in steps) / len(steps))
             if tone == "bell":
                 value *= math.exp(-3 * i / RATE)
             elif tone == "pluck":
