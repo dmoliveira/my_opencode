@@ -12,7 +12,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from config_layering import load_layered_config, resolve_write_path  # type: ignore
+from config_reader import load_layered_config, resolve_write_path  # type: ignore
 from knowledge_capture_pipeline import (  # type: ignore
     ENTRY_TYPES,
     collect_pr_signals,
@@ -62,9 +62,9 @@ def emit(payload: dict[str, Any], *, as_json: bool) -> None:
         print(f"{key}: {value}")
 
 
-def runtime_entries_path() -> Path:
-    write_path = resolve_write_path()
-    return write_path.parent / "my_opencode" / "runtime" / "knowledge_entries.json"
+def runtime_entries_path(write_path: Path | None = None) -> Path:
+    config = write_path if write_path is not None else resolve_write_path()
+    return config.parent / "my_opencode" / "runtime" / "knowledge_entries.json"
 
 
 def _published_first_sort_key(entry: dict[str, Any]) -> tuple[int, int, str]:
@@ -145,8 +145,8 @@ def command_capture(args: list[str]) -> int:
         )
         return 1
 
-    _, _ = load_layered_config()
-    write_path = resolve_write_path()
+    _, write_path = load_layered_config()
+    entries_path = runtime_entries_path(write_path)
     digest_dir = (
         Path(digest_raw).expanduser().resolve()
         if digest_raw
@@ -158,7 +158,6 @@ def command_capture(args: list[str]) -> int:
     digest_signals = collect_task_digest_signals(digest_dir, limit=limit)
     drafts = generate_draft_entries(pr_signals + digest_signals)
 
-    entries_path = runtime_entries_path()
     existing = load_entries(entries_path)
     merged = _merge_drafts(existing, drafts)
     save_entries(entries_path, merged)

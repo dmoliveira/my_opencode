@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from config_layering import load_layered_config  # type: ignore
+from config_reader import load_layered_config  # type: ignore
 from lsp_rpc_client import LspClient, choose_server_for_path, uri_to_path  # type: ignore
 from safe_edit_adapters import validate_changed_references  # type: ignore
 from symbol_patterns import symbol_patterns as _symbol_patterns
