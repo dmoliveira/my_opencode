@@ -2476,6 +2476,32 @@ state (previously zero). Switching reservations between reads made lane
 roots disagree with ready tasks in 60/60 baseline reports and 0/60
 updated reports. The next report observed the new reservations each time.
 
+### Configuration reads for completion, resilience, learning and LSP
+
+`/complete`, `/resilience`, `/learn` and `/lsp` now use `config_reader`
+directly. Each command reads the current layers without loading the
+configuration writer. `/learn capture` uses the same selected directory
+for default digests and knowledge entries, even if a new project config
+appears while Git is running. The next command sees that new layer.
+
+Against `1118836f` on macOS, 540 paired launches used Python 3.11, 3.12
+and 3.14, both execution orders, identical paths and reset private homes.
+Output, exits and resulting files matched after normalizing timestamps
+and sandbox paths, including 180 expected nonzero exits.
+
+| Project bytecode | Faster pairs | Median paired wall change | Summed wall time, s |
+| --- | ---: | ---: | ---: |
+| Warm | 348/360 | −24.0% | 16.867 → 13.501 |
+| Initially empty | 88/90 | −30.7% | 5.047 → 3.559 |
+| Empty, writes disabled | 90/90 | −32.2% | 5.134 → 3.593 |
+
+The 240 successful warm pairs improved 20.8% at the median. Capture
+improved 7.0% with a fixture Git process. LSP checks measured inventory
+and diagnostics with no installed servers. Separate capture checks
+introduced a project layer during Git collection: the previous command
+wrote to the new layer, while the update kept the original destination
+on all three interpreters.
+
 ### Task, plan and session startup
 
 Task and session commands use `config_reader` for lookups. Commands that

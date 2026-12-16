@@ -11,7 +11,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from config_layering import load_layered_config, resolve_write_path  # type: ignore
+from config_reader import load_layered_config  # type: ignore
 from context_resilience import (  # type: ignore
     build_recovery_plan,
     prune_context,
@@ -28,8 +28,7 @@ def usage() -> int:
 
 
 def load_state() -> tuple[dict[str, Any], dict[str, Any], list[str], Path]:
-    config, _ = load_layered_config()
-    write_path = resolve_write_path()
+    config, write_path = load_layered_config()
     raw = config.get(SECTION)
     raw_dict = raw if isinstance(raw, dict) else {}
     policy, problems = resolve_policy(raw_dict)
