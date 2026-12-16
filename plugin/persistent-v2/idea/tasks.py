@@ -9,6 +9,24 @@ import sqlite3
 import sys
 
 
+IDEA = "exists (select 1 from json_each(t.labels) where value = 'idea')"
+STATES = ("doing", "blocked", "not-started", "done", "failed", "canceled")
+
+
+def counts(db, scope):
+    # One consistent snapshot, at most six groups, no task text or history.
+    tasks = dict.fromkeys(STATES, 0)
+    ideas = tasks.copy()
+    for status, total, tagged in db.execute(f"""
+        select status, count(*), sum({IDEA}) from task t
+        where scope_key = ? group by status limit 7
+    """, (scope,)):
+        if status not in tasks:
+            sys.exit(10)
+        tasks[status], ideas[status] = total, tagged
+    return {"tasks": tasks, "ideas": ideas}
+
+
 # A terminal transition can delete active-task before end-session. Use only
 # surviving evidence, including the explicit ID tokens recorded by the pane
 # workflow. Never infer ownership from overlapping times or a shared checkout.
@@ -45,6 +63,7 @@ where scope_key = :scope
        or (:status = 'closed' and status in ('done', 'failed', 'canceled')))
   and (:find is null or matches(t.id) or matches(title) or matches(summary) or matches(goal))
   {session}
+  {label}
 order by case status when 'doing' then 0 when 'blocked' then 1 when 'not-started' then 2 else 3 end,
          closed desc, priority, created_at desc, t.id desc
 limit :limit offset :offset
@@ -74,6 +93,8 @@ def read(db, request):
     db.execute("begin")
     if db.execute("select max(dirty) from __codememory_migrations").fetchone() != (0,):
         sys.exit(10)
+    if request.get("counts"):
+        return counts(db, request["scope"])
     session = request.get("session", "")
     needle = request.get("find", "").casefold()
     token = re.compile(r"(?<![\w-])" + re.escape(session) + r"(?![\w-])")
@@ -84,15 +105,20 @@ def read(db, request):
     ).fetchone():
         sys.exit(11)
     params = dict(request, priority=request.get("priority"), find=needle or None,
-                  opencode=session.startswith("ses_"), ideas=json.dumps(request["ideas"]))
+                  opencode=session.startswith("ses_"), ideas=json.dumps(request["links"]))
+    label = ""
+    if request.get("ideas") == "repo":
+        label = f"and {IDEA}"
+    elif request.get("ideas") == "pending":
+        label = f"and ({IDEA} or t.id in (select value from json_each(:ideas)))"
     rows = []
-    for record in db.execute(QUERY.format(session=SESSION if session else ""), params):
+    for record in db.execute(QUERY.format(session=SESSION if session else "", label=label), params):
         if len(rows) == request["limit"] - 1:
             return {"rows": rows, "more": True}
         task, title, description, priority, status, opened, started, closed = record
         if not re.fullmatch(r"task_[\w-]{1,100}", task) or not re.fullmatch("P[0-3]", priority):
             sys.exit(10)
-        if status not in ("doing", "blocked", "not-started", "done", "failed", "canceled"):
+        if status not in STATES:
             sys.exit(10)
         rows.append(dict(id=task, title=clip(title, 140), description=clip(description, 220),
                          priority=priority, status=status, opened=timestamp(opened),

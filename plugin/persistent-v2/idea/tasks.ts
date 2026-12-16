@@ -6,11 +6,12 @@ export const help = ` /tasks                    Open tasks in this repo
  /tasks closed              Done, failed or canceled
  /tasks all p1              Any status, priority P1
  /tasks session             This OpenCode session
+ /tasks ideas               Repo tasks labeled idea
  /tasks ses_… all           Another OpenCode session
  /tasks session_42 done     Codememory session
  /tasks --scope org/repo    Scope in the same store
  /tasks all --find export   Search across pages
- /tasks log                 Recent read failures
+ /tasks log                 Read and delivery failures
 
 Combine a session, P0–P3 and one status:
 ${statuses.join(", ")}.
@@ -22,7 +23,12 @@ export type Filter = {
   session?: string
   scope?: string
   find?: string
+  ideas?: "repo" | "pending"
 }
+
+export type Counts = Record<"doing" | "not-started" | "done" | "blocked" | "failed" | "canceled", number>
+export type Snapshot = { tasks: Counts; ideas: Counts } | { error: string } | { unconfigured: true }
+export type Overview = Snapshot & { processing: number; retry: number }
 
 export type Task = {
   id: string
@@ -33,9 +39,11 @@ export type Task = {
   opened: number | null
   started: number | null
   closed: number | null
+  handoff?: string
 }
 
-export type Page = { scope: string; rows: Task[]; more: boolean }
+export type Intake = { ref: string; processing: boolean }
+export type Page = { scope: string; rows: Task[]; more: boolean; intake?: Intake[] }
 export type Result = Page | { error: string } | { log: string }
 
 export function parseTasks(input: string, current: string): Filter | undefined {
@@ -49,6 +57,7 @@ export function parseTasks(input: string, current: string): Filter | undefined {
     const word = args.shift()!
     const lower = word.toLowerCase()
     if (!filter.status && statuses.includes(lower)) filter.status = lower
+    else if (!filter.ideas && lower === "ideas") filter.ideas = "repo"
     else if (!filter.status && lower === "running") filter.status = "doing"
     else if (!filter.priority && /^p[0-3]$/.test(lower)) filter.priority = word.toUpperCase()
     else if (!repo && !filter.session && lower === "session") filter.session = current
@@ -91,6 +100,7 @@ export function displayTask(task: Task, now: number) {
   let range = task.opened == null ? opened : opened.slice(5)
   if (terminal) range += ` → ${task.closed == null ? closed : closed.slice(sameDay ? 11 : 5)}`
   const details = [
+    ...(task.handoff ? [task.handoff, ""] : []),
     task.title, task.description || "No description recorded.", "",
     `Opened   ${opened}`,
     `Started  ${task.started == null && task.status === "not-started" ? "—" : stamp(task.started)}`,
@@ -100,7 +110,7 @@ export function displayTask(task: Task, now: number) {
   if (task.started != null || running) details.push(`${running ? "Running" : "Since start"}  ${elapsed}`)
   return {
     option: {
-      title: `${heading} · ${task.title}`, description: task.description, value: task.id,
+      title: `${heading} · ${task.title}`, description: task.handoff ?? task.description, value: task.id,
       footer: `${range} · ${running && task.started != null ? `run ${elapsed}` : age}`,
     },
     heading,

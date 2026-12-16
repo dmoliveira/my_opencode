@@ -9,14 +9,14 @@ export class IdeaError extends Error {}
 
 export type Idea = { text: string; priority: string }
 export type Candidate = { id: string; title: string }
-export type Row = Candidate & { priority: string; ready: boolean; status: string }
+export type Row = Candidate & { priority: string; ready: boolean; status: string; wait?: string }
 
 export function parseIdea(input: string): Idea {
   const text = input.trim().normalize("NFC")
   const prefix = /^p(\d+)(?:\s+|$)/i.exec(text)
-  const choice = prefix ? `P${prefix[1]}` : ""
+  const choice = prefix ? `P${prefix[1]}` : "P2"
   const body = text.slice(prefix?.[0].length ?? 0)
-  if ((choice && !priority(choice)) || !body || body.length > 2000 || unsafe.test(body.replace(/[\r\n\t]/g, ""))) {
+  if (!priority(choice) || !body || body.length > 2000 || unsafe.test(body.replace(/[\r\n\t]/g, ""))) {
     throw new IdeaError("Use /idea [p0–p3] <idea or question> · up to 2,000 characters.")
   }
   return { text: body, priority: choice }
@@ -39,8 +39,8 @@ Return ONLY JSON: {"priority":"P2","matches":[],"epic":"","tasks":[{"title":"Ver
 Match open tasks covering the same outcome by ID in matches. Omit covered work. For full overlap return tasks:[].
 Prefer one task; split only independent deliverables or prerequisites, maximum three. Make questions investigation tasks.
 Use an epic title only for multiple tasks. Titles <=8 words, goals <=16 words. after lists earlier 1-based task numbers required first.
-Honor the supplied priority. Otherwise P1 for urgent blockers, P2 normal, P3 someday. No other keys, prose or markdown.
-Data: ${JSON.stringify({ idea: idea.text, priority: idea.priority || "infer", existing })}`
+Copy the supplied priority. No other keys, prose or markdown.
+Data: ${JSON.stringify({ idea: idea.text, priority: idea.priority, existing })}`
 }
 
 function check(ok: unknown): asserts ok {
@@ -65,7 +65,9 @@ export function proposal(raw: string, idea: Idea, scope: string, fingerprint: st
   let plan: unknown
   try { plan = JSON.parse(raw) } catch { check(false) }
   fields(plan, ["priority", "matches", "epic", "tasks"])
-  check(priority(plan.priority) && (!idea.priority || priority(idea.priority)))
+  // Only an already prepared pre-P2 intake can have an empty priority.
+  // Its coordinator replay must be byte-for-byte identical.
+  check(priority(plan.priority) && (idea.priority === "" || priority(idea.priority)))
   const rank = idea.priority || (plan.priority === "P0" ? "P1" : plan.priority)
   check(Array.isArray(plan.matches) && plan.matches.length <= 5 &&
     plan.matches.every(id => taskID(id) && allowed.includes(id)) && new Set(plan.matches).size === plan.matches.length)

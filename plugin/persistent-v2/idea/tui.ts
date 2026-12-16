@@ -1,8 +1,9 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { Ideas } from "./rpc.ts"
+import { installSidebar } from "./sidebar.tsx"
 import { displayTask, help, pageSize, parseTasks, type Result } from "./tasks.ts"
 
-async function browse(ctx: Plugin.Context, input: string, signal: AbortSignal) {
+async function browse(ctx: Plugin.Context, input: string, signal: AbortSignal, refreshCounts: () => void, intake?: string) {
   const { dialog, router } = ctx.ui
   const route = router.current()
   if (route.type !== "session") return
@@ -15,6 +16,7 @@ async function browse(ctx: Plugin.Context, input: string, signal: AbortSignal) {
   }
   const filter = parseTasks(input, sessionID)
   if (!filter) return dialog.alert({ title: input.trim() === "help" ? "Codememory tasks" : "Check /tasks filters", message: help })
+  if (intake) filter.ideas = "pending"
   if (!directory) return ctx.ui.toast.show({ message: "Session directory unavailable. Reopen /tasks." })
 
   const api = ctx.client.rpc(Ideas)
@@ -25,24 +27,31 @@ async function browse(ctx: Plugin.Context, input: string, signal: AbortSignal) {
       location: { directory }, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
     }).catch(() => ({ error: "Could not reach the task plugin. Check the service and /reload." })) as Result
     if (!here()) return
-    if ("log" in result) return dialog.alert({ title: "Task read failures · this directory", message: result.log })
+    if ("log" in result) return dialog.alert({ title: "Codememory failures · this directory", message: result.log })
+    refreshCounts()
     if ("error" in result) {
       if (!await dialog.confirm({
-        title: "Tasks unavailable", message: `${result.error}\nRecent failures: /tasks log`,
+        title: "Tasks unavailable", message: `${intake ? intake + "\n" : ""}${result.error}\nRecent failures: /tasks log`,
         label: { confirm: "Retry", cancel: "Close" },
       })) return
       continue
     }
 
     const { rows, more, scope } = result
+    const saved = result.intake ?? []
+    const waiting = saved.filter(item => !item.processing).length
     const count = rows.length && (more || offset) ? `${offset + 1}–${offset + rows.length}${more ? "+" : ""}` : String(rows.length)
     const next = filter.status === "open" ? "closed" : filter.status === "closed" ? "all" : "open"
     const session = filter.session === sessionID ? "this session" : filter.session
-    const label = [filter.status, filter.priority, session, filter.find && "filtered", scope].filter(Boolean).join(" · ")
+    const label = [filter.status, filter.ideas && "ideas", filter.priority, session, filter.find && "filtered", scope].filter(Boolean).join(" · ")
     while (here()) {
       const now = Date.now()
       const tasks = rows.map(row => displayTask(row, now))
       const options = [
+        ...saved.map(({ ref, processing }) => ({
+          title: `Intake · ${ref} · ${processing ? "Processing" : "Retry needed"}`,
+          value: ref, description: processing ? "Triage in progress" : `/idea retry ${ref} · /idea discard ${ref}`,
+        })),
         ...tasks.map(task => task.option),
         ...(more ? [{ title: "Next page →", value: "next" }] : []),
         ...(offset ? [{ title: "← Previous page", value: "prev" }] : []),
@@ -53,9 +62,10 @@ async function browse(ctx: Plugin.Context, input: string, signal: AbortSignal) {
         dialog.clear()
       }
       const pending = dialog.select({
-        title: `Tasks (${count}) · ${label}`,
-        placeholder: rows.length ? `Search ${more || offset ? "page · type next or prev to jump" : "tasks"} · Enter for times and details`
-          : filter.session ? "No recorded matches · try /tasks all" : "No matching tasks",
+        title: intake ? `Ideas (${count}) · ${filter.status} · ${saved.length - waiting} processing · ${waiting} pending retry`
+          : `Tasks (${count}) · ${label}`,
+        placeholder: options.length ? `Search ${more || offset ? "page · type next or prev to jump" : "tasks"} · Enter for details`
+          : intake ? "No matching ideas" : filter.session ? "No recorded matches · try /tasks all" : "No matching tasks",
         current, options,
         search: (query, items) => {
           const words = query.toLowerCase().trim().split(/\s+/)
@@ -84,6 +94,15 @@ async function browse(ctx: Plugin.Context, input: string, signal: AbortSignal) {
         current = undefined
         break
       }
+      const item = saved.find(item => item.ref === selected)
+      if (item) {
+        await dialog.alert({
+          title: `Idea intake · ${item.ref}`,
+          message: item.processing ? "Triage in progress. Use Ctrl+R to refresh." :
+            `Retry: /idea retry ${item.ref}\nDiscard intake only: /idea discard ${item.ref}\nDiagnostics: /tasks log`,
+        })
+        continue
+      }
       const task = tasks.find(row => row.option.value === selected)
       if (!task) return
       current = selected
@@ -96,26 +115,34 @@ export default Plugin.define({
   id: "my-opencode-idea-tui",
   setup(ctx) {
     let active: AbortController | undefined
+    const sidebar = installSidebar(ctx)
+    async function open(input: string, intake?: string) {
+      active?.abort()
+      const controller = active = new AbortController()
+      try { await browse(ctx, input, controller.signal, sidebar.refresh, intake) }
+      catch {
+        if (!controller.signal.aborted) ctx.ui.toast.show({ variant: "error", message: "Cannot display tasks. Try /reload." })
+      }
+    }
     ctx.keymap.layer(() => ({
       mode: "global",
       commands: [{
         id: "my-opencode-idea.tasks", title: "Browse Codememory tasks", group: "Codememory",
-        description: "Open by default · closed | all | session | help | log",
+        description: "Open by default · closed | all | session | ideas | help | log",
         palette: true, bind: false, slash: { name: "tasks", arguments: true },
         enabled: () => ctx.ui.router.current().type === "session",
-        run: async input => {
-          active?.abort()
-          const controller = active = new AbortController()
-          try { await browse(ctx, input ?? "", controller.signal) }
-          catch {
-            if (!controller.signal.aborted) ctx.ui.toast.show({ variant: "error", message: "Cannot display tasks. Try /reload." })
-          }
-        },
+        run: input => open(input ?? ""),
       }],
     }))
-    const unsubscribe = ctx.client.rpc(Ideas).events.on("notice", ({ data }) => {
+    const unsubscribe = ctx.client.rpc(Ideas).events.on("notice", ({ data, location }) => {
       const { sessionID, message, error } = data
       if (typeof sessionID !== "string" || typeof message !== "string") return
+      const route = ctx.ui.router.current()
+      if (data.pending && route.type === "session" && route.sessionID === sessionID &&
+          ctx.data.session.get(sessionID)?.location.directory === location.directory) {
+        void open("", message)
+        return
+      }
       ctx.ui.toast.show({
         sessionID, title: "Ideas · Codememory", message,
         variant: error ? "error" : "info", duration: error ? 9000 : 5000,
@@ -123,6 +150,7 @@ export default Plugin.define({
     })
     return () => {
       active?.abort()
+      sidebar.dispose()
       unsubscribe()
     }
   },

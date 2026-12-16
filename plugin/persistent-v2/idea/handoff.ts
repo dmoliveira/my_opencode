@@ -1,0 +1,68 @@
+import type { Plugin } from "@opencode/plugin"
+import type { Status } from "../src/mode.ts"
+import { Persistent } from "../src/rpc.ts"
+import { taskID, type Row } from "./plan.ts"
+import type { openStore } from "./store.ts"
+
+export type Store = Awaited<ReturnType<typeof openStore>>
+export type Link = "waiting" | "manual" | "offered"
+
+// Older handled/ entries included P3 and closed tasks as well as actual
+// offers. Keep them discoverable without claiming the agent saw them.
+export async function links(ctx: Plugin.Context, key: string, identity: string, signal: AbortSignal, waitingOnly = false) {
+  const tasks = new Map<string, Link>()
+  for (const kind of waitingOnly ? ["offers"] : ["offers", "handled"]) {
+    const prefix = `${kind}/${key}/`
+    let after: string | undefined
+    do {
+      signal.throwIfAborted()
+      const page = await ctx.storage.scan({ prefix, after, limit: 100 })
+      for (const { key, value } of page.entries) {
+        const id = key.slice(prefix.length)
+        if (!taskID(id)) continue
+        if (value === identity && !tasks.has(id)) tasks.set(id, kind === "offers" ? "waiting" : "manual")
+        if (value && typeof value === "object" && "store" in value && value.store === identity &&
+            "offered" in value && value.offered === true) tasks.set(id, "offered")
+      }
+      after = page.next
+    } while (after)
+  }
+  return tasks
+}
+
+export async function goal(ctx: Plugin.Context, sessionID: string, signal: AbortSignal) {
+  // Persistent is optional. An absent or paused goal cannot promise delivery.
+  try { return await ctx.rpc(Persistent).status({ sessionID }, { signal }) as Status }
+  catch { return undefined }
+}
+
+export function continuous(status?: Status) {
+  return status?.state === "active" && status.mode === "continuous" && status.access !== "read-only"
+}
+
+export function opportunity(priority: string) {
+  return priority === "P0" ? "Next checkpoint" : priority === "P3" ? "Manual backlog" : "Next verified milestone"
+}
+
+export function feedback(task: { status: string; priority: string }, row: Row | undefined,
+                         link: Link | undefined, automatic: boolean) {
+  if (task.status === "doing") return "In progress"
+  if (task.status !== "not-started") return task.status
+  if (!row || row.status !== task.status || row.priority !== task.priority) return "Readiness unknown · check oc queue"
+  if (!row.ready) return row.wait ?? "Not ready · check oc queue"
+  if (link === "offered") return "Offered · not started"
+  if (row.priority === "P3") return "Manual backlog"
+  if (!link) return "Repo idea · manual here"
+  if (link === "manual") return "Manual pickup"
+  return automatic ? opportunity(row.priority) : "Waiting · no active Continuous"
+}
+
+// oc ranks by priority, readiness, unlock count and age. Never assume the
+// first row is ready. If unrelated work fills the window, also try the label.
+export async function ranked(store: Store) {
+  const { rows, more } = await store.queue()
+  if (!more) return { rows, more }
+  const ideas = await store.queue("idea")
+  const seen = new Set(rows.map(row => row.id))
+  return { rows: [...rows, ...ideas.rows.filter(row => !seen.has(row.id))], more }
+}

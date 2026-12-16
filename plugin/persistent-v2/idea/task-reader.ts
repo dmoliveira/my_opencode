@@ -2,9 +2,10 @@ import { execFile } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import type { Plugin } from "@opencode/plugin"
-import { digest, IdeaError, taskID } from "./plan.ts"
-import { openStore, type Settings } from "./store.ts"
-import { pageSize, validScope, validSession, type Filter, type Result } from "./tasks.ts"
+import { continuous, feedback, goal, links, ranked, type Store } from "./handoff.ts"
+import { digest, IdeaError } from "./plan.ts"
+import { openStore, Unconfigured, type Settings } from "./store.ts"
+import { pageSize, validScope, validSession, type Filter, type Result, type Snapshot, type Task } from "./tasks.ts"
 
 const exec = promisify(execFile)
 const reader = fileURLToPath(new URL("./tasks.py", import.meta.url))
@@ -13,15 +14,13 @@ type Request = Filter & { sessionID: string; offset: number }
 
 // oc list omits descriptions and timestamps. Keep SQLite and its lock waits
 // off the server event loop. Neither the query nor any task text goes in argv.
-async function query(settings: Settings, input: Request, database: string, ideas: string[], signal: AbortSignal) {
+async function query(settings: Settings, database: string, input: object, signal: AbortSignal) {
   try {
     const child = exec(settings.python, ["-I", "-B", reader], {
       cwd: settings.cwd, timeout: 3000, killSignal: "SIGKILL", signal, maxBuffer: 512 * 1024,
     })
-    child.child.stdin?.on("error", () => {}).end(JSON.stringify({ ...input, database, ideas, limit: pageSize + 1 }))
-    const data = JSON.parse((await child).stdout)
-    if (!Array.isArray(data?.rows) || data.rows.length > pageSize || typeof data.more !== "boolean") throw Error()
-    return { rows: data.rows, more: data.more }
+    child.child.stdin?.on("error", () => {}).end(JSON.stringify({ ...input, database, limit: pageSize + 1 }))
+    return JSON.parse((await child).stdout)
   } catch (error) {
     const failure = error as { code?: string | number; killed?: boolean }
     if (signal.aborted || failure.killed) throw new IdeaError("Task read timed out. Check store access and retry.")
@@ -35,23 +34,6 @@ async function query(settings: Settings, input: Request, database: string, ideas
   }
 }
 
-async function ideaIDs(ctx: Plugin.Context, key: string, identity: string, signal: AbortSignal) {
-  const ids = new Set<string>()
-  for (const prefix of [`offers/${key}/`, `handled/${key}/`]) {
-    let after: string | undefined
-    do {
-      signal.throwIfAborted()
-      const page = await ctx.storage.scan({ prefix, after, limit: 100 })
-      for (const entry of page.entries) {
-        const id = entry.key.slice(prefix.length)
-        if (entry.value === identity && taskID(id)) ids.add(id)
-      }
-      after = page.next
-    } while (after)
-  }
-  return [...ids]
-}
-
 export function taskReader(ctx: Plugin.Context, settings: Settings, sessionKey: (id: string) => string,
                            connect = openStore) {
   const { project, workspaceID, directory } = ctx.location
@@ -61,39 +43,89 @@ export function taskReader(ctx: Plugin.Context, settings: Settings, sessionKey: 
     return Array.isArray(saved) ? saved.filter((line): line is string => typeof line === "string").slice(0, 6) : []
   }
 
-  return async (input: Request, signal: AbortSignal): Promise<Result> => {
+  // Use only fixed diagnoses. Never keep paths, input, output or raw errors.
+  let tail = Promise.resolve()
+  function failure(source: string, error: unknown, fallback: string) {
+    const message = error instanceof IdeaError ? error.message : fallback
+    const text = `${source} · ${message}`
+    const entry = `${new Date().toISOString()} · ${text}`
+    let saved = true
+    tail = tail.then(async () => {
+      const previous = await history()
+      if (!previous[0]?.endsWith(text)) await ctx.storage.set(logKey, [entry, ...previous.slice(0, 5)])
+    }).catch(() => {
+      saved = false
+      console.warn("Codememory:", entry)
+    })
+    return tail.then(() => saved ? message : `${message} Could not save /tasks log.`)
+  }
+
+  async function session(sessionID: string, signal: AbortSignal) {
+    if (!sessionID.startsWith("ses_") || !validSession(sessionID)) throw new IdeaError("Invalid session. See /tasks help.")
+    const info = await ctx.session.get({ sessionID }, { signal })
+    if (info.location.directory !== directory) throw new IdeaError("Session moved. Run /tasks in its current directory.")
+  }
+
+  async function access(sessionID: string, store: Store, background = false) {
+    await ctx.permission.assert({
+      sessionID, action: "read", resources: [store.database], metadata: { codememoryPassive: background },
+    }).catch(() => {
+      throw new IdeaError("Store read denied. Check session read permissions for the Codememory database.")
+    })
+  }
+
+  async function overview(sessionID: string, signal: AbortSignal): Promise<Snapshot> {
     try {
-      const { sessionID, session } = input
-      // OpenCode 2.5.1 disables JSON Schema patterns for RPCs.
-      if (!sessionID.startsWith("ses_") || !validSession(sessionID) ||
-          (session !== undefined && !validSession(session)) || (input.scope !== undefined && !validScope(input.scope))) {
-        return { error: "Invalid session or scope. See /tasks help." }
-      }
-      const info = await ctx.session.get({ sessionID }, { signal })
-      if (info.location.directory !== directory) throw new IdeaError("Session moved. Run /tasks in its current directory.")
-      if (input.status === "log") return { log: (await history()).join("\n\n") || "No recorded read failures here." }
+      await session(sessionID, signal)
       const store = await connect(settings, signal, { browse: true })
-      await ctx.permission.assert({ sessionID, action: "read", resources: [store.database] }).catch(() => {
-        throw new IdeaError("Store read denied. Check session read permissions for the Codememory database.")
-      })
-      const scope = input.scope ?? store.scope
-      const ideas = session?.startsWith("ses_") && scope === store.scope
-        ? await ideaIDs(ctx, sessionKey(session), store.identity, signal) : []
+      await access(sessionID, store, true)
       signal.throwIfAborted()
-      const page = await query(settings, { ...input, scope }, store.database, ideas, signal)
-      return { scope, ...page }
+      const data = await query(settings, store.database, { counts: true, scope: store.scope }, signal)
+      if (!data?.tasks || !data.ideas) throw new IdeaError(invalid)
+      return { tasks: data.tasks, ideas: data.ideas }
     } catch (error) {
-      // Keep only fixed, operator-facing diagnoses. Never persist the query,
-      // paths, config, task data, process output or an exception's raw message.
-      const message = error instanceof IdeaError ? error.message : "Task read failed. Check the session and plugin storage."
-      const entry = `${new Date().toISOString()} · ${message}`
-      try {
-        await ctx.storage.set(logKey, [entry, ...(await history()).slice(0, 5)])
-      } catch {
-        console.warn("Codememory /tasks:", entry)
-        return { error: `${message} Could not save /tasks log.` }
-      }
-      return { error: message }
+      if (error instanceof Unconfigured) return { unconfigured: true }
+      if (signal.aborted) return { error: "Read canceled." }
+      return { error: await failure("Sidebar", error, "Could not load counts. Check the session and plugin storage.") }
     }
   }
+
+  async function read(input: Request, signal: AbortSignal): Promise<Result> {
+    try {
+      const { sessionID, session: target } = input
+      // OpenCode 2.5.1 disables JSON Schema patterns for RPCs.
+      const pending = input.ideas === "pending"
+      if ((target !== undefined && !validSession(target)) || (input.scope !== undefined && !validScope(input.scope)) ||
+          (pending && (target || input.scope))) {
+        return { error: "Invalid session or scope. See /tasks help." }
+      }
+      await session(sessionID, signal)
+      if (input.status === "log") return { log: (await history()).join("\n\n") || "No recorded failures here." }
+      const store = await connect(settings, signal, { browse: true })
+      await access(sessionID, store)
+      const scope = input.scope ?? store.scope
+      const linked = pending || (target?.startsWith("ses_") && scope === store.scope)
+        ? await links(ctx, sessionKey(target ?? sessionID), store.identity, signal) : new Map()
+      signal.throwIfAborted()
+      const page = await query(settings, store.database, { ...input, scope, links: [...linked.keys()] }, signal)
+      if (!Array.isArray(page?.rows) || page.rows.length > pageSize || typeof page.more !== "boolean") {
+        throw new IdeaError(invalid)
+      }
+      const rows: Task[] = page.rows
+      if (pending && rows.some(task => task.status === "not-started")) {
+        const [queue, status] = await Promise.all([ranked(store), goal(ctx, sessionID, signal)])
+        const byID = new Map(queue.rows.map(row => [row.id, row]))
+        for (const task of rows) {
+          const row = byID.get(task.id)
+          const why = feedback(task, row, linked.get(task.id), continuous(status))
+          task.handoff = row?.ready && task.status === row.status && task.priority === row.priority
+            ? `${why} · /idea pickup ${task.id}` : why
+        }
+      }
+      return { scope, rows, more: page.more }
+    } catch (error) {
+      return { error: await failure("/tasks", error, "Task read failed. Check the session and plugin storage.") }
+    }
+  }
+  return { read, overview, access, failure }
 }

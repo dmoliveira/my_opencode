@@ -63,14 +63,14 @@ def exercise(root):
         ).stdout
 
     side = []
-    state = Main("ideas", root, time.monotonic() + 50)
+    state = Main("ideas", root, time.monotonic() + 65)
 
     def respond(request):
         side.append(request)
         state.callback.arrived.set()
-        state.callback.released.wait(8)
+        state.callback.released.wait(15)
         return response(json.dumps({
-            "priority": "P2", "matches": [], "epic": "Support exports",
+            "priority": "P3", "matches": [], "epic": "Support exports",
             "tasks": [
                 {"title": "Build exporter", "goal": "Write CSV output", "after": []},
                 {"title": "Wire download button", "goal": "Download exported CSV", "after": [1]},
@@ -118,22 +118,35 @@ def exercise(root):
                 slash("continuous 4h MAIN_ONLY")
                 if not state.model.arrived.wait(6):
                     raise RuntimeError(state.failure or "main fixture did not run")
-                slash("p1 SIDE_ONLY export CSV", name="idea")
+                slash("SIDE_ONLY export CSV", name="idea")
                 screen("Captured")
                 if not state.callback.arrived.wait(5):
                     raise RuntimeError("missing side request")
-                slash("p1 SIDE_ONLY export CSV", name="idea")
+                screen("Here: 1 triage")
+                slash("pending", name="idea")
+                intake = screen("Triage in progress")
+                assert "SIDE_ONLY" not in intake and "1 processing" in intake
+                tmux("send-keys", "Escape")
+                screen("Triage in progress", present=False)
+                slash("SIDE_ONLY export CSV", name="idea")
                 screen("already processing")
                 state.callback.released.set()
-                screen("P1 created task_1, task_2")
-                slash("p1 SIDE_ONLY export CSV", name="idea")
+                screen("P2 created task_1, task_2")
+                screen("Idle           2      2")
+                slash("SIDE_ONLY export CSV", name="idea")
                 screen("Already tracked")
                 slash("status", name="idea")
-                screen("Project ready: P1 task_1")
+                screen("P2 task_1 · Next verified milestone")
+                slash("pending", name="idea")
+                screen("Ideas (2)")
+                screen("Waiting for dependency")
+                screen("/idea pickup task_1")
+                tmux("send-keys", "Escape")
+                screen("Ideas (2)", present=False)
                 assert store.is_dir() and not (root / "project/.codememory").exists()
                 assert not owner("git", "--no-pager", "status", "--porcelain", "--", ".codememory")
                 rows = json.loads(owner(binary, "queue", "--label", "idea", "--format", "json"))["items"]
-                assert [(r["priority"], r["ready"]) for r in rows] == [("P1", True), ("P1", False)]
+                assert [(r["priority"], r["ready"]) for r in rows] == [("P2", True), ("P2", False)]
                 assert rows[0]["epic_id"] == rows[1]["epic_id"] and rows[0]["unlock_count"] == 1
                 assert state.requests == 2 and len(side) == 1
                 assert side[0]["model"] == "gpt-6-luna" and side[0]["reasoning"]["effort"] == "low"
@@ -148,14 +161,16 @@ def exercise(root):
                 runtime.mutate("POST", f"/api/experimental/session/{session}/wait")
                 screen("Input needed")
                 assert not state.failure and state.requests == 3
-                assert "Ready /idea P1" in state.continuation and "task_1" in state.continuation
+                assert "Ready /idea P2" in state.continuation and "task_1" in state.continuation
                 assert "task_2" not in state.continuation and "SIDE_ONLY" not in state.continuation
                 history = runtime.request("GET", route + "/context")
                 assert "SIDE_ONLY" not in str(history) and "Build exporter" not in str(history)
+                slash("pending", name="idea")
+                screen("Offered · not started")
+                tmux("send-keys", "Escape")
+                screen("Ideas (2)", present=False)
                 slash("read-only", name="permissions")
                 screen("Permissions · Read-only")
-                slash("p0 Unrelated follow-up", name="idea")
-                screen("does not allow /idea writes")
 
                 # The delivered task must still be visible after its offer is
                 # consumed. A different task in the same repo does not belong.
@@ -172,9 +187,12 @@ def exercise(root):
                 screen("Tasks (2)")
                 tmux("send-keys", "Escape")
                 screen("Tasks (2)", present=False)
+                screen("Done           1      1")
+                screen("Idle           2      1")
                 (root / "bin/oc").unlink()
                 tasks()
                 screen("Cannot run oc")
+                screen("Unavailable · /tasks log")
                 (root / "bin/oc").symlink_to(binary)
                 tmux("send-keys", "Enter")
                 screen("Unrelated task")
@@ -184,10 +202,26 @@ def exercise(root):
                 tmux("send-keys", "Escape")
                 screen("Tasks (1)", present=False)
                 tasks("log")
-                screen("Task read failures")
+                screen("Codememory failures")
                 screen("Cannot run oc")
                 assert state.requests == 3 and len(side) == 1
                 assert "Build exporter" not in str(runtime.request("GET", route + "/context"))
+                tmux("send-keys", "Escape")
+                screen("Codememory failures", present=False)
+                slash("pickup task_2", name="idea")
+                screen("does not allow /idea writes")
+                slash("default", name="permissions")
+                screen("Session permissions · Default")
+                owner(binary, "add", "task", "Old backlog", "--priority", "P3", "--label", "idea")
+                slash("pending", name="idea")
+                screen("Manual backlog")
+                tmux("send-keys", "Escape")
+                screen("Ideas (2)", present=False)
+                slash("pickup task_4", name="idea")
+                screen("Offered task_4")
+                runtime.mutate("POST", f"/api/experimental/session/{session}/wait")
+                assert state.requests == 4 and len(side) == 1
+                assert "oc pickup --task task_4" in state.continuation and "Old backlog" not in state.continuation
         finally:
             state.stop()
             provider.shutdown()
@@ -201,4 +235,4 @@ if __name__ == "__main__":
     preflight(parent)
     with tempfile.TemporaryDirectory(prefix="idea-", dir=parent) as path:
         exercise(Path(path))
-    print("PASS: linked first use, isolated Luna, deduplication, checkpoint, /tasks filtering, details, retry and log")
+    print("PASS: P2 intake, sidebar, pending, checkpoint, /tasks, retry, log and explicit P3 pickup")

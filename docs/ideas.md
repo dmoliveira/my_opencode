@@ -7,6 +7,7 @@ Send a self-contained request from the session you're working in:
 /idea p1 Investigate why the build cache misses after a worktree move
 /idea p0 Fix the import regression blocking today's release
 /idea p3 Consider a compact layout for narrow terminals
+/idea pending
 /idea status
 /tasks session
 ```
@@ -16,6 +17,52 @@ can keep typing while GPT-6 Luna plans. Use `/btw` instead for an immediate
 answer about the chat. `/idea` turns questions into investigation tasks.
 The command accepts plain text up to 2,000 characters; include the relevant
 names and constraints because Luna doesn't see the conversation or files.
+New work defaults to **P2**. Use `p3` explicitly to keep it in the manual
+backlog. Matching a task preserves its existing priority and status.
+
+## Check progress
+
+| Command | What happens |
+| --- | --- |
+| `/idea pending` | Browse open repo ideas, this session's matches and any intake still processing or needing retry |
+| `/idea status` | Quick summary of intake and the next ranked idea linked to this session |
+| `/idea pickup` | Ask the agent to take one ready, unoffered idea linked to this idle session, including P3 |
+| `/idea pickup task_123` | Choose a ready idea by ID, including an older repo idea or a previous offer |
+| `/idea retry` or `/idea retry <ref>` | Retry one saved intake in its original store |
+| `/tasks log` | Inspect recent failures, even if `oc` is missing |
+
+In **pending**, each task shows its Codememory status. For idle work, look
+for a dependency, gate, claim, manual backlog, or the next eligible Continuous
+checkpoint. **Offered · not started** means the session received a prompt or
+checkpoint hint, but Codememory still says `not-started`. Use the ID to offer
+it again if needed. **Enter** shows details, **Ctrl+R** refreshes and **Ctrl+F**
+cycles open, closed and all. Viewing the list never calls a model.
+
+The right sidebar shows repo-wide totals:
+
+```text
+Repo       Tasks  Ideas
+Doing          2      1
+Idle           8      3
+Done          32      6
+Blocked        1      0
+Here: 1 triage · 1 retry
+/tasks · /idea pending
+```
+
+**Tasks** includes all tasks in the configured scope. **Ideas** counts the
+subset labeled `idea`, once per task, even if a single submission produced
+multiple tasks. Matches without that label still appear in `/idea pending`
+in their originating session. **Idle** means `not-started`, including tasks
+waiting on dependencies. Blocked, failed and canceled appear separately when
+nonzero. **Here** shows unfinished intake for the current session only.
+
+The sidebar uses one read-only aggregate, even for large repos. It refreshes
+on session changes, idea notices, task browsing, tracked `oc` shell calls,
+session idle and reconnect. After external changes, open `/tasks` or refresh
+the list. No polling or model calls. It stays hidden without a configured
+store and reports **Unavailable** on read errors instead of displaying zeros.
+All commands work with the sidebar hidden.
 
 ## Enable
 
@@ -63,12 +110,13 @@ submits a prompt or sends task text to a model.
 | --- | --- |
 | `/tasks` or `/tasks repo` | Open in the configured repo, running and blocked first |
 | `/tasks closed` | Done, failed and canceled, newest closures first |
+| `/tasks ideas done` | Completed tasks with the `idea` label |
 | `/tasks session all` | Open and closed work recorded for this OpenCode session |
 | `/tasks ses_… p1` | Open P1 work for a specific OpenCode session (use its full ID) |
 | `/tasks session_42 done` | Completed work linked to a Codememory session |
 | `/tasks --scope owner/repo blocked` | Blocked work in another scope **in the same store** |
 | `/tasks all --find export` | Literal text in task IDs, titles, summaries or goals across pages |
-| `/tasks help` · `/tasks log` | Quick reference · recent read failures |
+| `/tasks help` · `/tasks log` | Quick reference · recent read, intake and delivery failures |
 
 Combine one status (`open`, `closed`, `all`, `doing`/`running`, `blocked`,
 `not-started`, `done`, `failed`, `canceled`), a session and a priority
@@ -92,14 +140,20 @@ surviving evidence, including offers consumed before this update, can still
 be found with `/tasks all`. For hand-tracked work, record the relevant IDs
 in a task note when linking the work.
 
-### Read failures
+### Failures and recovery
 
 Use **Retry** after fixing the reported problem. `/tasks log` works even
-when `oc` is missing. It keeps the last six UTC timestamps and diagnoses for
+when `oc` is missing. It keeps up to six UTC timestamps and diagnoses for
 this directory in plugin storage, without search terms, task text, paths,
 config or raw process output. Verify the service's `ocPath` and `pythonPath`,
 session read access and file permissions. For config or schema failures,
 check `oc config --doctor` in the intended checkout.
+
+- **Not captured:** fix the reported problem and resend the idea.
+- **Saved for retry:** `/idea pending` shows the reference. Retry that entry
+  with `/idea retry <ref>`. No need to retype the request.
+- **Pickup not confirmed:** check the session before retrying by task ID.
+  An unavailable tracker at a checkpoint leaves the offer for a later pass.
 
 The browser uses `oc config --format json` to locate the existing store.
 `oc` 0.3.1 omits timestamps from `list task`, so the plugin checks session
@@ -140,12 +194,10 @@ failed before **Captured**, resend the idea after fixing setup.
   Use `/pickup task_123` for details, `/pickup next` to review the project
   queue, or `oc queue --label idea` to browse newly created ideas.
 
-`/idea status` uses no model. It shows this session's processing count and
-pending retries plus up to three ready project ideas. `/idea retry` retries
-one pending item in the original store. An interrupted write reuses its
-validated plan and request ID. `/idea discard <ref>` removes a failed intake
-by its status reference; it never deletes committed tasks. There are at most
-12 pending submissions per session. Keep secrets out of tracked work.
+An interrupted write reuses its validated plan and request ID, including the
+original priority on plans prepared before the P2 default. `/idea discard <ref>`
+removes only a failed intake; it never deletes committed tasks. There are at
+most 12 pending submissions per session. Keep secrets out of tracked work.
 
 ## When the main agent sees a task
 
@@ -161,14 +213,22 @@ ready, unclaimed task on an existing continuation. For example:
 | --- | --- |
 | P0 (explicit) | Next progress checkpoint or verified milestone |
 | P1 | Next verified milestone, ahead of normal work |
-| P2 | Verified milestone, in Codememory queue order |
+| P2 (default) | Verified milestone, in Codememory queue order |
 | P3 | Manual backlog only |
 
 The hint contains the ID, priority and a bounded `oc pickup` instruction.
 The agent checks scope, ownership and dependencies before acting. A hint
-isn't a claim. The plugin never starts an execution, refreshes on a timer,
-wakes a resting goal or changes the current worktree binding. Normal sessions,
-Goal and Monitor use manual pickup. Unoffered tasks remain in Codememory.
+isn't a claim. Automatic handoff never starts an execution, wakes a resting
+goal or changes the current worktree binding. Normal sessions, Goal and
+Monitor use manual pickup. Unoffered tasks remain in Codememory.
+
+**Explicit pickup starts a main-agent turn.** Use it when the session is idle
+and no goal is active or resting. The command checks write and read access,
+rechecks the ranked queue and sends an ID-based prompt. It never sends the
+stored title or goal as instructions. A named task must be a repo idea or a
+match associated with this session. The readiness check uses up to 200 ranked
+open tasks and, if truncated, up to 200 labeled ideas. Outside that window,
+the browser still lists tasks but cannot confirm readiness for pickup.
 
 ## Verify
 
@@ -184,5 +244,6 @@ python3 -B plugin/persistent-v2/test/idea_smoke.py
 The smoke test runs a private server and terminal with two localhost model
 fixtures, the real coordinator and a temporary SQLite database. It holds a
 Continuous pass open, submits repeated ideas and verifies that only the ready
-prerequisite reaches the next pass. It then checks the task list, session
-filter, timing details, missing `oc`, retry and log without another model call.
+prerequisite reaches the next pass. It checks the sidebar, pending reasons,
+session filter, timings, missing `oc`, retry and log without another model
+call, then confirms that explicitly picking up a P3 starts one turn.
