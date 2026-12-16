@@ -87,6 +87,7 @@ export default Plugin.define({
               ctx.permission.assert({ sessionID, agent, source, action, resources: [resource] })
             await check(action, path)
             await check("edit", path)
+            if (name === "sfx") await check("assets_sound", path)
             if (name === "image") await check("generate_image", "codex/subscription")
             if (name === "model" && path.endsWith(".png")) await check("generate_image", "sculta/preview")
             signal.throwIfAborted()
@@ -115,8 +116,12 @@ export default Plugin.define({
 
       if (image) add("image", "Codex PNG → new relative path. WxH.", "prompt",
         { prompt: text, size: text })
-      add("sound", "Local music/SFX audio → new relative .wav. Space-separated notes, + chords, - rest, :beats. Example: C4+G4:2 - D#5:0.5 G5. Default 120 bpm; max 30s.", "notes", {
+      add("sound", "Local music → new relative .wav ≤30s. Notes (+ chord, - rest, :beats): C4+G4:2 - D#5:0.5 G5. Default 120 bpm. Effects: assets.sfx.", "notes", {
         notes: text, bpm: { type: "number" }, tone: { type: "string", enum: ["bell", "sine", "chip", "pluck"] },
+      })
+      add("sfx", "Local sound effect → new relative .wav (0.02–30s). Change seed for variations.", "effect", {
+        effect: { type: "string", enum: ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"] },
+        seconds: { type: "number" }, seed: { type: "integer" },
       })
       if (speech) add("speech", "Speak plain text to a new relative .wav using the local macOS voice.", "text", { text })
       add("json", "Save JSON data in a new assets/ or data/ file (e.g. public/assets/levels.json).", "data", { data: {} })

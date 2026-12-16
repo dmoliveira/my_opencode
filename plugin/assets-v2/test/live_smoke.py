@@ -126,7 +126,7 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sc
         config = {
             "update": "disable", "snapshots": False,
             "plugins": [] if options is None else [{"package": str(PLUGIN), "options": options}],
-            "permissions": [{"action": deny, "resource": "assets/*" if deny in ("edit", "assets_model") else "*",
+            "permissions": [{"action": deny, "resource": "*" if deny == "generate_image" else "assets/*",
                              "effect": "deny"}] if deny else [],
             "providers": {"openai": {
                 "package": "@opencode/ai/providers/openai/responses",
@@ -141,7 +141,9 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sc
             suffix = "sculta" if ".sculta" in commands[-1] else "png" if ".png" in commands[-1] else "glb"
             prompt = f"Make a three-part desk lamp with an orange shade at assets/lamp.{suffix}."
         elif "sound" in commands[-1]:
-            prompt = "Make a short chime and a JSON playlist."
+            prompt = "Make a short chime and rain ambience, then save their paths in a JSON playlist."
+        elif "assets.sfx" in commands[-1]:
+            prompt = "Make a rain ambience at assets/rain.wav."
         else:
             prompt = f"Create assets/hero.png with Codex, 1536x1024. {PROMPT}"
         env = dict(child_env(root), CODEX_CLI_PATH=str(root / "bin/codex"),
@@ -164,7 +166,7 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sc
         assert "assets (" in catalog and "local music/SFX" in catalog, "missing asset namespace"
         assert ("Codex images" in catalog) == (not local_only)
         assert ("tools.assets.image(" in catalog) == (not local_only and "image" in options.get("pin", ["image"]))
-        assert "tools.assets.sound(" not in catalog
+        assert "tools.assets.sound(" not in catalog and "tools.assets.sfx(" not in catalog
         assert "3D" in catalog and ("3D source" in catalog) == (not sculta and not blender)
         assert ("tools.assets.model(" in catalog) == ("model" in options.get("pin", []))
     else:
@@ -175,7 +177,8 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sc
         return inputs, outputs, 0
     if commands[0] == SEARCH:
         assert ("tools.assets.image" in outputs[0]) == (not local_only)
-        assert all("tools.assets." + name in outputs[0] for name in ("sound", "json", "model")), outputs[0][:500]
+        assert all("tools.assets." + name in outputs[0] for name in ("sound", "sfx", "json", "model")), outputs[0][:500]
+        assert "whoosh" in outputs[0] and "rain" in outputs[0]
     if commands[0] == MODEL_LOOKUP:
         assert "tools.assets.model(" in outputs[0] and "Sculta-Pipe" in outputs[0], outputs[0][:500]
         assert ("Blender:" in outputs[0]) == bool(blender)
@@ -200,10 +203,11 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sc
     elif "sound" in commands[-1]:
         listing = project / "assets/list.json"
         assert listing.exists(), outputs[-1][:500]
-        assert json.loads(listing.read_text()) == ["assets/chime.wav"]
-        with wave.open(str(project / "assets/chime.wav"), "rb") as wav:
-            assert wav.getnframes() == 22050
-        assert "assets/list.json" in outputs[-1]
+        assert json.loads(listing.read_text()) == ["assets/chime.wav", "assets/rain.wav"]
+        for path, frames in (("assets/chime.wav", 22050), ("assets/rain.wav", 44100)):
+            with wave.open(str(project / path), "rb") as wav:
+                assert wav.getnframes() == frames and any(wav.readframes(frames))
+        assert not calls.exists() and outputs[-1].strip('"') == "assets/list.json"
     else:
         assert calls.exists() and calls.read_text().splitlines() == [PROMPT], outputs[-1][:500]
         assert (project / "assets/hero.png").read_bytes().startswith(b"\x89PNG")
@@ -273,15 +277,21 @@ if __name__ == "__main__":
         for deny in (None, "edit", "generate_image"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [IMAGE], options={}, deny=deny)
-        calls = [SEARCH, 'const path=await tools.assets.sound({path:"assets/chime.wav",notes:"C4 E4"});'
-                         'return tools.assets.json({path:"assets/list.json",data:[path]})']
+        calls = [SEARCH, 'const data=await Promise.all(['
+                         'tools.assets.sound({path:"assets/chime.wav",notes:"C4 E4"}),'
+                         'tools.assets.sfx({path:"assets/rain.wav",effect:"rain",seconds:2,seed:7})]);'
+                         'return tools.assets.json({path:"assets/list.json",data})']
         with tempfile.TemporaryDirectory(dir=parent) as tmp:
             replay(Path(tmp), cli, calls, options={}, local_only=True)
+        for deny in ("assets_sfx", "assets_sound"):
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                replay(Path(tmp), cli, ['return tools.assets.sfx({path:"assets/rain.wav",effect:"rain"})'],
+                       options={}, local_only=True, deny=deny)
         for suffix, deny in (("sculta", None), ("glb", "assets_model"), ("png", "generate_image")):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [MODEL_LOOKUP, MODEL.replace(".glb", "." + suffix)],
                        options={}, local_only=True, deny=deny)
-        print("PASS: V2 discovery, Codex PNG, permission denials, local WAV → JSON, engine-free 3D source")
+        print("PASS: V2 discovery, Codex PNG, permission denials, music + SFX → JSON, engine-free 3D source")
         if sculta:
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [MODEL_LOOKUP, MODEL], options={}, sculta=sculta)

@@ -1,5 +1,6 @@
 """Black-box filesystem and provider boundaries of the one-shot renderer."""
 
+import array
 import json
 import os
 from pathlib import Path
@@ -138,6 +139,48 @@ class AssetTest(unittest.TestCase):
         for notes in ("A4:100", "A4+B4+C5+D5+E5+F5+G5", "invalid"):
             self.assertIn("error", self.run_asset("sound", "bad.wav", notes=notes))
         self.assertFalse((self.root / "bad.wav").exists())
+
+    def effect(self, name, **options):
+        result = self.run_asset("sfx", name, **options)
+        with wave.open(str(self.root / name), "rb") as wav:
+            self.assertEqual((wav.getframerate(), wav.getnchannels(), wav.getsampwidth()), (22050, 1, 2))
+            frames = wav.getnframes()
+            self.assertEqual(result["seconds"], round(frames / 22050, 3))
+            pcm = array.array("h", wav.readframes(frames))
+        if sys.byteorder != "little":
+            pcm.byteswap()
+        self.assertEqual((pcm[0], pcm[-1]), (0, 0))
+        self.assertTrue(10000 < max(map(abs, pcm)) < 32767)
+        return pcm
+
+    def test_effect_durations_and_envelopes(self):
+        def energy(samples):
+            return sum(x * x for x in samples) / len(samples)
+
+        for effect in ("click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"):
+            with self.subTest(effect=effect):
+                pcm = self.effect(effect + ".wav", effect=effect, seconds=0.4)
+                self.assertEqual(len(pcm), 8820)
+                window = len(pcm) // 5
+                start, middle, end = [energy(pcm[i*window:(i+1)*window]) for i in (0, 2, 4)]
+                if effect == "whoosh":
+                    self.assertGreater(middle, 10 * max(start, end))
+                elif effect in ("rain", "wind"):
+                    self.assertLess(max(start, middle, end), 6 * min(start, middle, end))
+                else:
+                    self.assertGreater(start, 5 * end)
+
+    def test_seeded_effects_and_input_bounds(self):
+        rain = self.effect("a.wav", effect="rain", seed=7)
+        self.assertEqual(len(rain), 5 * 22050)
+        self.assertEqual(rain, self.effect("b.wav", effect="rain", seed=7))
+        self.assertNotEqual(rain, self.effect("c.wav", effect="rain", seed=8))
+        for options in ({}, {"effect": "unknown"}, {"effect": "rain", "seconds": 30.1},
+                        {"effect": "pop", "seconds": 0}, {"effect": "coin", "seed": -1},
+                        {"effect": "click", "seed": 1.2}, {"effect": "wind", "seed": 2**32}):
+            with self.subTest(options=options):
+                self.assertIn("error", self.run_asset("sfx", "invalid.wav", **options))
+                self.assertFalse((self.root / "invalid.wav").exists())
 
     def test_data_is_json_and_scoped(self):
         data = {"names": ["日本", "a\nb"], "offsets": [0, 0.5]}

@@ -38,7 +38,7 @@ Prefer the shell? Run `make check-changed` in this repo or [look up a shell equi
 
 ## 🧰 Add what you need
 
-- **[Project assets](docs/asset-tools.md)** — ask for Codex images, local 3D models with Sculta or Blender, music, spoken cues or JSON data. OpenCode gets a file path it can use in your project.
+- **[Project assets](docs/asset-tools.md)** — ask for Codex images, local 3D models with Sculta or Blender, music, sound effects, spoken cues or JSON data. OpenCode gets a file path it can use in your project.
 - **[Ideas and tasks](docs/ideas.md)** — capture work with `/idea`, browse with `/tasks` or fold the [▼ Codememory sidebar](docs/ideas.md#codememory-sidebar). Browsing uses no model calls.
 - **[Persistent mode](docs/persistent-mode.md)** — use `/persistent` to finish a goal or monitor CI. Set access for [one session or all projects](docs/persistent-mode.md#session-permissions).
 - **[Code navigation](docs/lean-tools.md#on-demand-code-navigation)** — find definitions, callers and tests locally. [Filter large logs](docs/lean-tools.md#filter-large-command-results) or [check context use](docs/lean-tools.md#context-pressure-and-cache-reuse).
