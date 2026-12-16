@@ -327,6 +327,34 @@ class AssetTest(unittest.TestCase):
         self.assertFalse((self.root / "bad.wav").exists())
         self.assertFalse((self.root / ".bad.wav.asset-part").exists())
 
+    def test_mix_joins_after_repeats_with_sample_rounded_gaps(self):
+        a = self.clip("a.wav", [-32768, 32767, 40])
+        b = self.clip("b.wav", [-7, 6])
+        joined = self.mix("joined.wav", dict(a, at=1 / 22050, repeat=2),
+                          dict(b, after=0, repeat=2), dict(a, after=1.8 / 22050))
+        self.assertEqual(joined, (0,) + (-32768, 32767, 40) * 2 + (-7, 6) * 2 + (0, 0, -32768, 32767, 40))
+
+    def test_mix_after_uses_previous_track_not_furthest_end(self):
+        bed = self.clip("bed.wav", [40] * 9)
+        cue = self.clip("cue.wav", [6, 8])
+        # The mixer sorts repeated layers for speed, but the last cue
+        # still follows the two plays of the previous cue, not the bed.
+        result = self.mix("intro.wav", bed, dict(cue, at=1 / 22050, repeat=2),
+                          dict(cue, after=1 / 22050, gain=0.5))
+        self.assertEqual(result, (40, 46, 48, 46, 48, 40, 43, 44, 40))
+
+    def test_mix_rejects_ambiguous_or_invalid_after(self):
+        cue = self.clip("cue.wav", [100] * 2205)
+        invalid = [[dict(cue, after=0)], [cue, dict(cue, at=0, after=0)]]
+        invalid.extend([cue, dict(cue, after=value)] for value in (True, None, "1", -0.1, 120))
+        for tracks in invalid:
+            with self.subTest(tracks=tracks):
+                self.assertIn("after", self.run_asset("mix", "bad.wav", tracks=tracks)["error"])
+        late = [dict(cue, repeat=1199), dict(cue, after=1 / 22050)]
+        self.assertIn("120 seconds", self.run_asset("mix", "bad.wav", tracks=late)["error"])
+        self.assertFalse((self.root / "bad.wav").exists())
+        self.assertFalse((self.root / ".bad.wav.asset-part").exists())
+
     def test_mix_rejects_invalid_and_unbounded_inputs_without_publishing(self):
         cue = self.clip("cue.wav", [1000] * 32)
         stereo = self.clip("stereo.wav", [0, 100], channels=2)
