@@ -334,14 +334,11 @@ function parseNextTask(output: string, scope: string): DashboardTask | null {
   return topTask?.ready ? topTask : preview.find((task) => task?.ready) ?? topTask
 }
 
-function parseEpicResponses(
-  responses: Array<{ status: EpicStatus; output: string }>,
-  scope: string,
-): DashboardEpic[] {
+function mergeEpics(lists: DashboardEpic[][]): DashboardEpic[] {
   const epics: DashboardEpic[] = []
   const seen = new Set<string>()
-  for (const { status, output } of responses) {
-    for (const epic of parseEpicList(output, scope, status)) {
+  for (const list of lists) {
+    for (const epic of list) {
       if (seen.has(epic.id)) continue
       seen.add(epic.id)
       epics.push(epic)
@@ -356,67 +353,46 @@ export async function readDashboardSnapshot(
   const options = validateOptions(input)
   if (options.signal?.aborted) fail("aborted")
 
-  let scope = options.scope
-  if (!scope) {
-    const output = await runReadCommand({
+  const scope = options.scope ?? resolveScopeResponse(
+    await runReadCommand({
       executable: options.ocPath,
       args: commandArgs(options.configPath, ["current", "--format", "json"]),
       cwd: options.cwd,
       signal: options.signal,
-    })
-    scope = resolveScopeResponse(output)
-  }
+    }),
+  )
   if (options.signal?.aborted) fail("aborted")
 
   const batch = new AbortController()
   const abortBatch = () => batch.abort()
   options.signal?.addEventListener("abort", abortBatch, { once: true })
   try {
-    const epicQueries = EPIC_STATUSES.map(async (status) => ({
-      status,
-      output: await runReadCommand({
-        executable: options.ocPath,
-        args: commandArgs(options.configPath, [
-          "list",
-          "epic",
-          "--scope",
-          scope!,
-          "--status",
-          status,
-          "--limit",
-          String(EPIC_QUERY_LIMIT),
-          "--format",
-          "json",
-        ]),
-        cwd: options.cwd,
-        signal: batch.signal,
-      }),
-    }))
-    const nextQuery = runReadCommand({
+    const query = (args: string[]) => runReadCommand({
       executable: options.ocPath,
-      args: commandArgs(options.configPath, [
-        "next",
-        "--scope",
-        scope,
-        "--limit",
-        String(NEXT_QUERY_LIMIT),
-        "--format",
-        "json",
-      ]),
+      args: commandArgs(options.configPath, args),
       cwd: options.cwd,
       signal: batch.signal,
     })
 
-    const [epicResponses, nextOutput] = await Promise.all([
-      Promise.all(epicQueries),
-      nextQuery,
+    // Validate on arrival so a stalled sibling can't hide an invalid response.
+    // Promise.all still returns the lists in status order for deduplication.
+    const [lists, nextTask] = await Promise.all([
+      Promise.all(EPIC_STATUSES.map(async (status) => {
+        const output = await query([
+          "list", "epic", "--scope", scope, "--status", status,
+          "--limit", String(EPIC_QUERY_LIMIT), "--format", "json",
+        ])
+        return parseEpicList(output, scope, status)
+      })),
+      query(["next", "--scope", scope, "--limit", String(NEXT_QUERY_LIMIT), "--format", "json"])
+        .then((output) => parseNextTask(output, scope)),
     ])
     return {
       version: 1,
       generatedAt: new Date().toISOString(),
       scope,
-      epics: parseEpicResponses(epicResponses, scope),
-      nextTask: parseNextTask(nextOutput, scope),
+      epics: mergeEpics(lists),
+      nextTask,
     }
   } catch (error) {
     batch.abort()

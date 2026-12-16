@@ -24,7 +24,7 @@ from urllib.error import URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 PLUGIN = Path(__file__).resolve().parents[1]
-SUPPORTED_VERSION = "opencode v2.4.3"
+SUPPORTED_VERSIONS = ("opencode v2.4.3", "opencode v2.5.1")
 SCOPE = "qualification/codememory-dashboard"
 PANEL_TEXT = "Codememory"
 WAIT_SECONDS = 20
@@ -500,8 +500,9 @@ def _run_smoke(opencode_binary: str, oc_binary: str, tmux_binary: str) -> None:
         env["OPENCODE_PASSWORD"] = password
 
         version = _run([opencode_binary, "--version"], cwd=project, env=env, timeout=10)
-        if version.returncode != 0 or version.stdout.strip() != SUPPORTED_VERSION:
-            raise RuntimeError(f"{SUPPORTED_VERSION} is required for this smoke")
+        host = version.stdout.strip()
+        if version.returncode != 0 or host not in SUPPORTED_VERSIONS:
+            raise RuntimeError(f"{' or '.join(SUPPORTED_VERSIONS)} is required for this smoke")
 
         codememory_config, database, epic_id, task_id = _seed_store(
             root, oc_binary, env
@@ -641,9 +642,8 @@ def _run_smoke(opencode_binary: str, oc_binary: str, tmux_binary: str) -> None:
                     "45",
                     "-c",
                     str(project),
-                    "env",
-                    "-i",
-                    *(f"{key}={value}" for key, value in env.items()),
+                    # The private tmux server inherits the isolated environment.
+                    # Keep the temporary server password off the command line.
                     str(opencode_launcher),
                     "--server",
                     base_url,
@@ -933,7 +933,7 @@ def _run_smoke(opencode_binary: str, oc_binary: str, tmux_binary: str) -> None:
                 json.dumps(
                     {
                         "result": "PASS",
-                        "host": SUPPORTED_VERSION,
+                        "host": host,
                         "rendered_epics": True,
                         "ready_task": True,
                         "not_ready_task": True,
