@@ -118,15 +118,6 @@ def _parse_limit(argv: list[str], default: int = 10) -> int:
         raise ValueError("invalid limit value") from exc
 
 
-def _parse_text_option(argv: list[str], name: str) -> str | None:
-    if name not in argv:
-        return None
-    idx = argv.index(name)
-    if idx + 1 >= len(argv) or not argv[idx + 1].strip():
-        raise ValueError(f"missing value for {name}")
-    return argv[idx + 1]
-
-
 def _parse_path_option(argv: list[str], name: str, default: Path) -> Path:
     if name not in argv:
         return default
@@ -163,10 +154,6 @@ def _parse_doctor_options(argv: list[str]) -> dict[str, Any]:
         "db_path": Path(values["--db-path"]).expanduser() if "--db-path" in values else resolve_runtime_db_path(),
         "json_output": json_output,
     }
-
-
-def _load_index(path: Path) -> dict:
-    return load_session_index(path)
 
 
 def _index_failure_fields(exc: Exception) -> dict[str, Any]:
@@ -627,7 +614,7 @@ def _command_current(argv: list[str], index_path: Path) -> int:
 
     cwd = str(Path.cwd())
     try:
-        rows = _session_rows(_load_index(index_path))
+        rows = _session_rows(load_session_index(index_path))
     except Exception as exc:
         return _emit(
             {
@@ -675,7 +662,7 @@ def _command_list(argv: list[str], index_path: Path) -> int:
     json_output = "--json" in argv
     try:
         limit = _parse_limit(argv)
-        rows = _session_rows(_load_index(index_path))[:limit]
+        rows = _session_rows(load_session_index(index_path))[:limit]
     except Exception as exc:
         return _emit(
             {
@@ -705,7 +692,7 @@ def _command_show(argv: list[str], index_path: Path) -> int:
         return _usage()
     target_id = args[0]
     try:
-        rows = _session_rows(_load_index(index_path))
+        rows = _session_rows(load_session_index(index_path))
     except Exception as exc:
         return _emit(
             {
@@ -791,7 +778,7 @@ def _command_search(argv: list[str], index_path: Path) -> int:
     query = args[0].strip().lower()
     try:
         limit = _parse_limit(argv)
-        rows = _session_rows(_load_index(index_path))
+        rows = _session_rows(load_session_index(index_path))
     except Exception as exc:
         if redact:
             return _emit(
@@ -886,7 +873,7 @@ def _command_doctor(argv: list[str], index_path: Path) -> int:
         elif state == "blocked":
             problems.append(f"{target} sidecar safety check failed")
         elif state == "missing" and target == "digest":
-            warnings.append("digest does not exist yet; run /digest run first")
+            warnings.append("digest does not exist yet; use `python3 scripts/session_digest.py run`")
     # V2 owns its session schema. Inspect only artifact permissions, without
     # opening the live database or interpreting rows from an earlier runtime.
     runtime = _runtime_permission_summary(db_path)
@@ -896,7 +883,7 @@ def _command_doctor(argv: list[str], index_path: Path) -> int:
         problems.append("runtime database permissions need attention")
     runtime_permission_quick_fixes = _runtime_permission_quick_fixes(db_path, runtime)
     if index_state == "missing":
-        warnings.append("session index does not exist yet; run /digest run first")
+        warnings.append("session index does not exist yet; use `python3 scripts/session_digest.py run`")
         return _emit(
             {
                 "result": "PASS" if not problems else "FAIL",
@@ -918,7 +905,7 @@ def _command_doctor(argv: list[str], index_path: Path) -> int:
             json_output,
         )
     try:
-        index = _load_index(index_path)
+        index = load_session_index(index_path)
     except Exception as exc:
         return _emit(
             {
@@ -1013,7 +1000,7 @@ def _command_handoff(argv: list[str], index_path: Path) -> int:
         return _usage()
 
     try:
-        rows = _session_rows(_load_index(index_path))
+        rows = _session_rows(load_session_index(index_path))
     except Exception as exc:
         if redact:
             return _emit(
@@ -1040,7 +1027,7 @@ def _command_handoff(argv: list[str], index_path: Path) -> int:
             {
                 "result": "FAIL",
                 "command": "handoff",
-                "error": "no indexed sessions found; run /digest run first",
+                "error": "no indexed sessions found; use `python3 scripts/session_digest.py run`",
                 "index_path": str(index_path),
             },
             json_output,

@@ -401,7 +401,7 @@ def isolated_projection_paths(root: Path, write_path: Path):
 
 
 def local_checks(snapshot, root: Path) -> dict:
-    write_path = root / "projected-config" / "opencode.json"
+    write_path = root / "projected-config" / "my_opencode.json"
     with isolated_projection_paths(root, write_path):
         return _local_checks(snapshot, root, write_path)
 

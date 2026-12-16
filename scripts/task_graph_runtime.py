@@ -60,7 +60,11 @@ def runtime_path(write_path: Path) -> Path:
     override = _env_override_path(RUNTIME_ENV_VAR)
     if override is not None:
         return override
-    return write_path.parent / "my_opencode" / "runtime" / "task_graph.json"
+    directory = write_path.parent
+    if any(token in str(write_path) for token in "{}[]"):
+        # Ignore unexpanded settings placeholders, just as for runtime overrides.
+        directory = Path.home() / ".config/opencode"
+    return directory / "my_opencode" / "runtime" / "task_graph.json"
 
 
 def lock_path(write_path: Path) -> Path:
