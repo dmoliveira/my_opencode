@@ -379,7 +379,7 @@ Task 47 outcome: **PASS** on 2026-07-28. All five manifest-guarded closure
 bundles, dual-Node matrices, package parity, provider and gateway runtime probes,
 ast-grep replay, and exact-model Python/Node E2E passed on committed candidate
 `feabc6f`. The tracked closure record is
-`docs/opencode-hardening-wave-8-audit-2026-07-28.md`.
+[Wave 8 audit](../audits/opencode-hardening-wave-8-audit-2026-07-28.md).
 
 ## Slice Gates
 

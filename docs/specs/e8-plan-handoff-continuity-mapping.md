@@ -1,5 +1,8 @@
 # E8 Plan-Handoff Continuity Mapping
 
+> Historical OpenCode 1.x command mapping. For current V2 work use
+> [handoff and pickup](../lean-tools.md#hand-off-work) or [Persistent mode](../persistent-mode.md).
+
 Owner: `br` task `bd-2md`
 Date: 2026-02-19
 

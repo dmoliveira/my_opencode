@@ -31,8 +31,8 @@ Add plugins for longer jobs, a task browser or project assets.
   storage and retention across four stores. [Offline previews](../local-data-lifecycle.md)
   let you inspect a proposed operation before touching a database.
 - **Connect more tools.** Choose Google Drive or Miro from the optional MCP entries.
-  The V1 tools also add [image workflows](../image-design-workflow.md) and
-  [local KVForge connections](../command-handbook.md#kvforge-native-connect).
+  The V1 tools also add [image workflows](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/image-design-workflow.md) and
+  [local KVForge connections](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/command-handbook.md#kvforge-native-connect).
 
 ## Changed
 

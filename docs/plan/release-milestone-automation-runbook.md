@@ -186,7 +186,7 @@ Profile presets for publish planning:
    tip commit must update `CHANGELOG.md`. Add `## vX.Y.Z - candidate`
    above **Published highlights** and link the version to its dated notes
    in the [README](../../README.md). Label it a candidate until published.
-   Regenerate the index and summary below.
+   Keep drafts out of the published summary.
    For a major change, describe the **Breaking change** in that version’s
    section and pass `BREAKING_CHANGE=1` to `make release-check` and `make release`
    (or `--breaking-change` to `prepare` and `publish`). The check reads the
@@ -195,24 +195,27 @@ Profile presets for publish planning:
    For a published stable release, put
    `[GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/vX.Y.Z)`
    above the first section of its notes, using the actual tag. The offline
-   index uses that matching link to distinguish published notes from drafts.
+   checks use that matching link to distinguish published notes from drafts.
 4. **Update the guides.** Move the entry under [Published highlights](../../CHANGELOG.md#published-highlights)
    and replace `candidate` with the UTC publication date. Leave any changes
    outside the tag under **Unreleased**. Update **What’s new** in the README
    and keep the badges pointed at GitHub.
-5. **Regenerate.** For v0.4.x, update the [release history](v0.4-release-index.md) and
-   [publishing summary](docs-automation-summary.md) in order:
+5. **Regenerate.** The [publishing summary](docs-automation-summary.md) counts
+   dated `release-notes-YYYY-MM-DD-vX-Y-Z.md` files for every published series.
+   Run `make release-index-update` only when editing the [v0.4.x archive](v0.4-release-index.md).
 
 ```bash
-make release-index-update
 make docs-automation-summary-update
 make docs-automation-check
-git --no-pager diff -- docs/plan/v0.4-release-index.md docs/plan/docs-automation-summary.md
+git --no-pager diff -- docs/plan/docs-automation-summary.md
 ```
 
 Submit the updates to `main` via a PR. Compare `gh release view --json tagName,url`
-with the live README and verify its notes link. A tag can include files
-that never reached `main`.
+with the live README and verify its notes link. Check the
+[deployment run](https://github.com/dmoliveira/my_opencode/actions/workflows/docs-automation.yml)
+and the [live guide](https://dmoliveira.github.io/my_opencode/#releases). The
+summary checks local configuration; the optional Wiki sync runs only when
+the wiki repository is available.
 
 ## Close a release wave
 

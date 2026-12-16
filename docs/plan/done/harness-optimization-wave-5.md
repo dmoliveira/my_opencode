@@ -176,7 +176,7 @@ Files:
 
 - `scripts/harness_wave2_task4_smoke.py`
 - new focused Python harness tests
-- `docs/harness-optimization-wave-5-audit-2026-07-27.md`
+- [Wave 5 audit](../audits/harness-optimization-wave-5-audit-2026-07-27.md)
 - this plan moved to `docs/plan/done/`
 - generated candidate `plugin/gateway-core/dist/**` verified clean and committed before live use
 

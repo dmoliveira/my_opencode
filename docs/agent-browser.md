@@ -34,6 +34,6 @@ Capture:
 
 ## Related references
 
-- `docs/iterative-testing-workflow.md`
-- `optional/skills/playwright-web-ux/SKILL.md`
-- `docs/command-handbook.md`
+- [Live and sandbox checks](iterative-testing-workflow.md)
+- [Playwright UX skill](../optional/skills/playwright-web-ux/SKILL.md)
+- [Devtools restrictions](command-handbook.md#devtools-restrictions)
