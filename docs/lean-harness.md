@@ -2357,6 +2357,25 @@ sequence. All 22 version checks still ran. The same comparison with a V1
 stub on Python 3.14 also preserved the results. Timing depends on the
 host; these are local measurements, not CI estimates.
 
+### Gateway writer handoff
+
+When a Gateway writer releases its lock during another writer's token
+lookup, the lookup can return an inode with zero links. Python now treats
+that observation as an incomplete lock, like the Node writer. Before
+waiting on an incomplete lock, it checks whether the directory is already
+gone. Only a successful exclusive `mkdir` grants ownership. The original
+deadline still applies, and a remaining directory is never reclaimed.
+
+On macOS against `e108fc58`, a fixture scheduled the owner to finish
+during token lookup, open or verification. Across Python 3.11, 3.12 and
+3.14, all 108 previously successful handoffs skipped one poll and produced
+identical state. Median elapsed time fell from 26.3 to 2.9 ms. Another 36
+handoffs that simulated the zero-link observation succeeded instead of
+reporting an unsafe token. They are excluded from the timing comparison.
+These results measure a specific race. Across 180 paired batches of
+uncontended writes and status checks, median paired wall time changed by
+less than 0.2%.
+
 ### Autopilot configuration reads
 
 Each Autopilot command selects its configuration after parsing arguments.

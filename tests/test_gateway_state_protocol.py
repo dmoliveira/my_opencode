@@ -522,6 +522,73 @@ process.stdout.write(JSON.stringify({
             self.assertLess(time.monotonic() - started, 0.2)
             self.assertTrue(lock.exists())
 
+    def test_owner_release_during_token_lookup_retries_only_after_removal(self) -> None:
+        for observation in ("missing", "unlinked", "directory_remains"):
+            with (
+                self.subTest(observation=observation),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                root = Path(tmp)
+                _seed_state(root)
+                original = load_gateway_state(root)
+                lock = gateway_state_lock_path(root)
+                lock.mkdir(mode=PRIVATE_DIRECTORY_MODE)
+                token = lock / OWNER_TOKEN_NAME
+                token.write_bytes(b"a" * 64 + b"\n")
+                token.chmod(PRIVATE_FILE_MODE)
+                real_stat = os.stat
+
+                def release_during_lookup(name, *args, **kwargs):
+                    if name != OWNER_TOKEN_NAME or "dir_fd" not in kwargs:
+                        return real_stat(name, *args, **kwargs)
+                    # A lookup can observe the old inode after the owner unlinks it.
+                    with token.open("rb") as owner:
+                        token.unlink()
+                        if observation != "directory_remains":
+                            lock.rmdir()
+                        if observation == "missing":
+                            return real_stat(name, *args, **kwargs)
+                        return os.fstat(owner.fileno())
+
+                with (
+                    patch("gateway_state_protocol.os.stat", release_during_lookup),
+                    patch("gateway_state_protocol.time.sleep") as wait,
+                ):
+                    if observation == "directory_remains":
+                        with self.assertRaises(GatewayStateProtocolError) as raised:
+                            update_gateway_state_domain(
+                                root, "activeLoop", None, timeout_ms=0
+                            )
+                        self.assertEqual(
+                            "gateway_state_lock_timeout", raised.exception.reason_code
+                        )
+                        self.assertTrue(lock.is_dir())
+                        self.assertEqual(original, load_gateway_state(root))
+                    else:
+                        update_gateway_state_domain(
+                            root, "activeLoop", {"iteration": 7}
+                        )
+                        wait.assert_not_called()
+                        self.assertFalse(lock.exists())
+                        state = load_gateway_state(root)
+                        self.assertEqual(7, state["activeLoop"]["iteration"])
+                        self.assertEqual(original["conciseMode"], state["conciseMode"])
+
+    def test_multiply_linked_owner_token_still_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lock = gateway_state_lock_path(root)
+            lock.mkdir(parents=True, mode=PRIVATE_DIRECTORY_MODE)
+            token = lock / OWNER_TOKEN_NAME
+            token.write_bytes(b"a" * 64 + b"\n")
+            token.chmod(PRIVATE_FILE_MODE)
+            os.link(token, root / "other")
+            with self.assertRaises(GatewayStateProtocolError) as raised:
+                update_gateway_state_domain(root, "activeLoop", None, timeout_ms=0)
+            self.assertEqual("gateway_state_lock_unsafe", raised.exception.reason_code)
+            self.assertEqual(2, token.stat().st_nlink)
+            self.assertFalse(gateway_state_path(root).exists())
+
     def test_nested_transaction_fails_reentrant_without_deadlock(self) -> None:
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp)
