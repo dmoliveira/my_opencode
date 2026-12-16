@@ -71,6 +71,7 @@ The Persistent plugin also adds [Ultra for eligible GPT models](docs/persistent-
   [PNG collisions](https://github.com/dmoliveira/my_opencode/pull/666). Index updates reject ambiguous matches.
 - [Legacy setup](https://github.com/dmoliveira/my_opencode/pull/765) detects V2 before changing files.
   The V1 helpers also refuse native MCP and plugin configurations.
+- [Gateway writers](https://github.com/dmoliveira/my_opencode/pull/950) handle a lock changing hands without a false token error.
 - Release checks read the exact version heading. A past breaking change no longer blocks a new patch.
 
 ## Published highlights

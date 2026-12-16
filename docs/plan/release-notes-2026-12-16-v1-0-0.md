@@ -50,6 +50,8 @@ runs, a task browser and project assets when you need them.
   indexes are quarantined and ambiguous session updates are rejected.
 - The V1 installer now detects OpenCode V2 before changing files. Legacy MCP and
   plugin helpers refuse native V2 layouts.
+- Concurrent gateway writers no longer report an unsafe lock token when the
+  previous writer has just released its lock.
 - Release checks match the requested version, so an older migration cannot block a patch.
 
 ## Performance
@@ -82,6 +84,7 @@ Selected starting points for each workflow:
 - #940 · [Assets](https://github.com/dmoliveira/my_opencode/pull/940)
 - #943 · [3D exports](https://github.com/dmoliveira/my_opencode/pull/943)
 - #948 · [Local voice and speed selection](https://github.com/dmoliveira/my_opencode/pull/948)
+- #950 · [Gateway lock handoffs](https://github.com/dmoliveira/my_opencode/pull/950)
 
 ## Validation Evidence
 
