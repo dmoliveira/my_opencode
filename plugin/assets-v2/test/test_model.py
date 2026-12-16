@@ -68,8 +68,22 @@ elif out.suffix == ".png":
     rgba = engine == "blender" and color == "RGBA" and mode != "opaque"
     header = struct.pack(">IIBBBBB", size, size, 8, 6 if rgba else 0, 0, 0, 0)
     row = bytes(size*2) + b"\x46\xaf\xe3\xff" * (size//2) if rgba else bytes(size)
-    out.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
-                    + chunk(b"IDAT", zlib.compress((b"\0" + row)*size)) + chunk(b"IEND", b""))
+    pixels = (b"\0" + row) * size
+    if mode == "overflow":
+        pixels += b"\0"
+    if mode == "filter":
+        pixels = b"\x05" + pixels[1:]
+    compressed = zlib.compress(pixels)
+    if mode == "truncated":
+        compressed = compressed[:-1]
+    stamps = (chunk(b"tEXt", b"cycles.ViewLayer.render_time\0" + out.name.encode() + mode.encode())
+              + chunk(b"tIME", bytes(7)))
+    if mode == "crc":
+        stamps = stamps[:-1] + bytes([stamps[-1] ^ 1])
+    split = chunk(b"IDAT", compressed[:1]) + chunk(b"IDAT", compressed[1:])
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"gAMA", struct.pack(">I", 45455))
+           + stamps + split + chunk(b"IEND", b""))
+    out.write_bytes(png + (chunk(b"IEND", b"") if mode == "extra" else b""))
 elif out.suffix == ".obj":
     out.write_text("# " + engine + "\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
 elif out.suffix == ".blend":
@@ -197,6 +211,27 @@ class ModelTest(unittest.TestCase):
             "sculta iso", "sculta front", "sculta right", "sculta top", "sculta back", "sculta left",
             "sculta iso", "sculta quad", "blender top", "blender quad",
         ])
+
+    def test_render_stamps_do_not_change_blender_preview_bytes(self):
+        for name, mode in (("one.png", "first"), ("two.png", "second")):
+            self.assertEqual(self.render(name, blender=mode, transparent=True)["engine"], "blender")
+        first = (self.root / "one.png").read_bytes()
+        self.assertEqual(first, (self.root / "two.png").read_bytes())
+        self.assertNotIn(b"cycles.ViewLayer", first)
+        self.assertNotIn(b"tIME", first)
+        self.assertIn(b"gAMA", first)
+        self.assertEqual(first.count(b"IDAT"), 2)
+        self.assertEqual(self.render("native.png")["engine"], "sculta")
+        self.assertIn(b"cycles.ViewLayer", (self.root / "native.png").read_bytes())
+
+    def test_invalid_png_is_not_published_or_retried(self):
+        # Even bad checksums on annotations that would be removed are fatal.
+        for mode in ("crc", "filter", "overflow", "truncated", "extra"):
+            with self.subTest(mode=mode):
+                result = self.render("invalid.png", sculta=mode)
+                self.assertIn("no valid", result["error"])
+        self.assertIn("no valid", self.render("corrupt.png", blender="crc", transparent=True)["error"])
+        self.assertEqual(self.calls.read_text().splitlines(), ["sculta"] * 5 + ["blender"])
 
     def test_reject_invalid_view_before_reading_scene_or_starting_engines(self):
         for path, view in (("x.glb", "iso"), ("x.sculta", "left"), ("x.blend", "front"),

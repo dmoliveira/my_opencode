@@ -507,7 +507,11 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 edit = REEXPORT.replace("return ", "await ").replace(".glb", ".blend")
                 replay(Path(tmp), cli, [MODEL_LOOKUP, edit + ";\n" + REEXPORT], options={}, blender=blender)
-            for command in (SHEET, SPRITE, SPRITE_SHEET):
+            sprites = []
+            for command in (SHEET, SPRITE, SPRITE_SHEET, SPRITE):
                 with tempfile.TemporaryDirectory(dir=parent) as tmp:
                     replay(Path(tmp), cli, [VIEW_LOOKUP, command], options={}, blender=blender)
-            print("PASS: Blender-only quad preview, transparent sprites, .blend and GLB from saved source")
+                    if command == SPRITE:
+                        sprites.append((Path(tmp) / "project/assets/lamp.png").read_bytes())
+            assert sprites[0] == sprites[1], "repeated Blender sprite changed bytes"
+            print("PASS: Blender-only quad preview, repeatable transparent sprites, .blend and GLB from saved source")

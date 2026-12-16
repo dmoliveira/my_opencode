@@ -11,6 +11,9 @@ Repository tags and OpenCode CLI versions are independent.
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
+- **Fixed:** Repeated [Blender previews](docs/asset-tools.md#preview-a-model-from-several-angles)
+  no longer change file hashes just because the render time changed.
+  The plugin checks PNG integrity before publishing either engine's preview.
 - **Added:** [Render transparent PNG sprites](docs/asset-tools.md#render-a-transparent-sprite)
   from 3D scenes with `assets.model` and Blender. Use `transparent: true`
   for a single angle or a four-view sheet.
