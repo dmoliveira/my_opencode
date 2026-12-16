@@ -28,7 +28,7 @@ TERMS = {
     "image": ["icon", "sprite", "illustration", "logo", "texture"],
     "sound": ["melody", "chime", "loop", "bell", "sine", "chip", "pluck"],
     "sfx": ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"],
-    "mix": ["mixer", "soundtrack", "repeat"],
+    "mix": ["mixer", "soundtrack", "repeat", "join", "gap", "combine WAV"],
     "json": ["manifest", "playlist", "dataset"],
 }
 if sys.platform == "darwin" and Path("/usr/bin/say").is_file():
@@ -57,6 +57,11 @@ MIX_LOOKUP = 'return search("assets.mix")'
 MIX = ('return tools.assets.mix({path:"assets/mix.wav",tracks:['
        '{path:"clips/bed.wav",gain:0.25},{path:"clips/cue.wav",at:0.5}]})')
 REPEAT = MIX.replace("gain:0.25", "gain:0.25,repeat:24")
+SEQUENCE = ('return tools.assets.mix({path:"assets/mix.wav",tracks:['
+            '{path:"clips/cue.wav",repeat:2},{path:"clips/bed.wav",after:0.1}]})')
+# The absolute-time workflow needs the duration of the existing cue.
+PROBE = """python3 -I -c 'import wave; w=wave.open("clips/cue.wav"); print(w.getnframes()/w.getframerate())'"""
+MEASURED = SEQUENCE.replace("after:0.1", "at:0.5")
 BAD_REPEATS = ('return (await Promise.allSettled([0,1.5,"3",null].map((repeat,i)=>tools.assets.mix({'
                'path:`assets/bad-${i}.wav`,tracks:[{path:"clips/bed.wav",repeat}]})))).map(x=>x.status)')
 BAD_NUMBERS = [
@@ -66,6 +71,8 @@ BAD_NUMBERS = [
     'tools.assets.mix({path:"assets/bad-start.wav",tracks:[{path:"clips/cue.wav",at:Infinity}]})',
     'tools.assets.mix({path:"assets/bad-gain.wav",tracks:[{path:"clips/cue.wav",gain:null}]})',
     'tools.assets.mix({path:"assets/bad-volume.wav",tracks:[{path:"clips/cue.wav",volume:0.1}]})',
+    'tools.assets.mix({path:"assets/bad-gap.wav",tracks:[{path:"clips/cue.wav"},{path:"clips/bed.wav",after:null}]})',
+    'tools.assets.mix({path:"assets/bad-delay.wav",tracks:[{path:"clips/cue.wav"},{path:"clips/bed.wav",after:"0"}]})',
 ]
 if "speech" in TERMS:
     BAD_NUMBERS.append('tools.assets.speech({path:"assets/bad-rate.wav",text:"Test.",wpm:"180"})')
@@ -139,7 +146,7 @@ def respond(index, command):
         item.update(id="msg_done", type="message", role="assistant",
                     content=[{"type": "output_text", "text": "Done.", "annotations": []}])
         field, delta, kind = "content", "Done.", "output_text"
-    elif command == READ_MODEL or command.startswith(("codex-image", "sculta ", "ffmpeg ")):
+    elif command in (READ_MODEL, PROBE) or command.startswith(("codex-image", "sculta ", "ffmpeg ")):
         name, args = ("read", {"path": SOURCE}) if command == READ_MODEL else ("shell", {"command": command})
         item.update(id=f"fc_{index}", type="function_call", name=name, call_id=call, arguments=encode(args))
         field, delta, kind = "arguments", item["arguments"], "function_call_arguments"
@@ -180,7 +187,8 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         (project / "designs").mkdir()
         (project / SOURCE).write_text(LAMP + "\n")
     repeated = bool(commands and commands[-1] in (REPEAT, STAGED))
-    mixing = repeated or bool(commands and commands[-1] in (MIX, MIX_SHELL))
+    sequence = bool(commands and commands[-1] in (SEQUENCE, MEASURED))
+    mixing = repeated or sequence or bool(commands and commands[-1] in (MIX, MIX_SHELL))
     if mixing:
         (project / "clips").mkdir()
         for name, frames, level in (("bed", 22050, 1200), ("cue", 4410, -6000)):
@@ -225,6 +233,8 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         elif repeated:
             prompt = ("Play the one-second clips/bed.wav 24 times at quarter volume with clips/cue.wav "
                       "starting at 0.5 s. Save assets/mix.wav.")
+        elif sequence:
+            prompt = "Play clips/cue.wav twice, wait 0.1 s and append clips/bed.wav. Save assets/mix.wav."
         elif mixing:
             prompt = "Mix clips/bed.wav at quarter volume and clips/cue.wav starting at 0.5 s into assets/mix.wav."
         elif commands[-1] in (SHEET, ANGLES):
@@ -321,6 +331,8 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         assert all(field in outputs[0] for field in ("tools.assets.mix(", "tracks:", "gain?", "at?")), outputs[0]
         if commands[-1] == REPEAT:
             assert "repeat?: number" in outputs[0], outputs[0]
+        if commands[-1] == SEQUENCE:
+            assert "after?: number" in outputs[0], outputs[0]
     for check, count in ((BAD_REPEATS, 4), (CHECK_NUMBERS, len(BAD_NUMBERS))):
         if check in commands:
             assert json.loads(outputs[commands.index(check)]) == ["rejected"] * count
@@ -335,14 +347,21 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         assert not calls.exists()
         if options is not None:
             assert outputs[-1].strip('"') == "assets/mix.wav", outputs[-1][:300]
-        frames = 22050 * (24 if repeated else 1)
+        frames = 33075 if sequence else 22050 * (24 if repeated else 1)
         if commands[-1] == REPEAT:
             assert not (project / "assets/bed.wav").exists()
         with wave.open(str(project / "assets/mix.wav"), "rb") as wav:
             assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getnframes()) == (22050, 1, 2, frames)
-            assert wav.readframes(11025) == struct.pack("<h", 300) * 11025
-            assert wav.readframes(4410) == struct.pack("<h", -5700) * 4410
-            assert wav.readframes(frames) == struct.pack("<h", 300) * (frames - 15435)
+            if sequence:
+                if PROBE in commands:
+                    assert outputs[commands.index(PROBE)].strip() == "0.2"
+                assert wav.readframes(8820) == struct.pack("<h", -6000) * 8820
+                assert wav.readframes(2205) == bytes(4410)
+                assert wav.readframes(22050) == struct.pack("<h", 1200) * 22050
+            else:
+                assert wav.readframes(11025) == struct.pack("<h", 300) * 11025
+                assert wav.readframes(4410) == struct.pack("<h", -5700) * 4410
+                assert wav.readframes(frames) == struct.pack("<h", 300) * (frames - 15435)
     elif model:
         assert not calls.exists(), "a local model must not use Codex"
         if "assets/lamp.sculta" in commands[-1]:
@@ -456,17 +475,18 @@ def benchmark(parent, cli, destination, sculta=None, blender=None, *, models=Fal
         assert playlists[0] == playlists[1], "discovery changed the playlist or its WAVs"
         (destination / "discovery.json").write_text(encode(comparison))
     if ffmpeg:
-        comparison = {"baseline": [], "candidate": []}
-        for task, lookup in (("repeat", []), ("repeat-cold", [MIX_LOOKUP])):
-            mixes = []
-            for name, call in (("baseline", STAGED), ("candidate", REPEAT)):
-                with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                    calls = lookup + [call]
-                    result = replay(Path(tmp), cli, calls, options={}, sculta=sculta, blender=blender)
-                    comparison[name].append(measure(codec, task, name, calls, tmp, result))
-                    mixes.append((Path(tmp) / "project/assets/mix.wav").read_bytes())
-            assert mixes[0] == mixes[1], "repeated and staged mixes differ"
-        (destination / "mix-repeat.json").write_text(encode(comparison))
+        for task, baseline, candidate in (("repeat", [STAGED], [REPEAT]), ("sequence", [PROBE, MEASURED], [SEQUENCE])):
+            comparison = {"baseline": [], "candidate": []}
+            for label, lookup in ((task, []), (task + "-cold", [MIX_LOOKUP])):
+                mixes = []
+                for name, steps in (("baseline", baseline), ("candidate", candidate)):
+                    with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                        calls = lookup + steps
+                        result = replay(Path(tmp), cli, calls, options={}, sculta=sculta, blender=blender)
+                        comparison[name].append(measure(codec, label, name, calls, tmp, result))
+                        mixes.append((Path(tmp) / "project/assets/mix.wav").read_bytes())
+                assert mixes[0] == mixes[1], f"{label} mixes differ"
+            (destination / f"mix-{task}.json").write_text(encode(comparison))
     if models:
         comparison = {"baseline": [], "candidate": []}
         for task, lookup in (("reexport", []), ("reexport-cold", [MODEL_LOOKUP])):
@@ -531,6 +551,9 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 commands = [MIX_LOOKUP, REPEAT] if deny else [MIX_LOOKUP, CHECK_NUMBERS, BAD_REPEATS, REPEAT]
                 replay(Path(tmp), cli, commands, options={}, local_only=True,
+                       deny=deny, resource="clips/bed.wav")
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                replay(Path(tmp), cli, [MIX_LOOKUP, SEQUENCE], options={}, local_only=True,
                        deny=deny, resource="clips/bed.wav")
         for suffix, deny in (("sculta", None), ("glb", "assets_model"), ("png", "generate_image")):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:

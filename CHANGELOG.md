@@ -17,6 +17,9 @@ Repository tags and OpenCode CLI versions are independent.
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
+- **Added:** [Join WAV clips](docs/asset-tools.md#mixing-a-soundtrack) with
+  `assets.mix`. Set `after: 0` to follow the preceding track immediately or
+  `after: 0.25` to wait a quarter second, even when its duration is unknown.
 - **Improved:** [Music generation](docs/asset-tools.md#what-the-model-can-use)
   reuses repeated notes and chords within a clip and fills rests directly,
   preserving timing and the original WAV samples.

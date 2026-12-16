@@ -22,6 +22,7 @@ function numeric(type: "integer" | "number", bounds: { minimum: number, maximum?
 const trackFields = {
   path: text,
   at: numeric("number", { minimum: 0, exclusiveMaximum: 120 }),
+  after: numeric("number", { minimum: 0, exclusiveMaximum: 120 }),
   gain: numeric("number", { minimum: 0, maximum: 4 }),
   repeat: numeric("integer", { minimum: 1 }),
 }
@@ -227,7 +228,8 @@ export default Plugin.define({
       if (speech) add("speech", "macOS TTS narration/voiceover .wav; voice/locale 80–350 integer wpm.", "text", {
         text, voice: optionalText, wpm: numeric("integer", { minimum: 80, maximum: 350 }),
       })
-      add("mix", "Audio mixer .wav soundtrack. at seconds, volume gain 0–4; repeat=plays.", "tracks", {
+      add("mix", "Audio mixer: join WAV clips into .wav soundtrack. " +
+        "at seconds or after=gap from previous end; volume gain 0–4; repeat=plays.", "tracks", {
         tracks: {
           type: "array",
           items: { type: "object", required: ["path"], properties: trackFields },

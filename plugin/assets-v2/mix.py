@@ -40,13 +40,21 @@ def mix(tracks, rate):
     clips = {}
     layers = []
     length = 0
+    previous_end = 0
+    can_copy = True
     for index, track in enumerate(tracks, 1):
         path = track.get("path") if isinstance(track, dict) else None
         if not isinstance(path, str) or not path.endswith(".wav"):
             raise AssetError(f"Track {index}: use a relative .wav path.")
-        at, gain, repeat = track.get("at", 0), track.get("gain", 1), track.get("repeat", 1)
-        if type(at) not in (int, float) or not 0 <= at < 120:
-            raise AssetError(f"Track {index}: start at 0 to under 120 seconds.")
+        relative = "after" in track
+        if relative and index == 1:
+            raise AssetError("Track 1: after requires a previous track.")
+        if relative and "at" in track:
+            raise AssetError(f"Track {index}: choose either at or after.")
+        offset = track["after"] if relative else track.get("at", 0)
+        if type(offset) not in (int, float) or not 0 <= offset < 120:
+            raise AssetError(f"Track {index}: use 0 to under 120 seconds for at or after.")
+        gain, repeat = track.get("gain", 1), track.get("repeat", 1)
         if type(gain) not in (int, float) or not 0 <= gain <= 4:
             raise AssetError(f"Track {index}: use gain 0–4.")
         if type(repeat) is not int or repeat < 1:
@@ -60,19 +68,30 @@ def mix(tracks, rate):
             except (EOFError, OSError, RuntimeError, struct.error, wave.Error) as error:
                 raise AssetError(f"Track {index}: cannot read a valid WAV.") from error
         samples = clips[path]
-        start = round(at * rate)
+        # Resolve in input order, before sorting layers for mixing. A long
+        # background track must not move a cue chained to the narration.
+        start = (previous_end if relative else 0) + round(offset * rate)
         frames = len(samples) * repeat
         end = start + frames
         budget -= frames
         if end > limit or budget < 0:
             raise AssetError("Mix up to 120 seconds of output and 240 seconds of combined inputs.")
-        # A single unscaled track is already in the output PCM format.
-        if len(tracks) == 1 and gain == 1:
-            if repeat > 1:
-                samples = samples * repeat
-            return array.array("h", [0]) * start + samples if start else samples
+        can_copy = can_copy and gain == 1 and start >= previous_end
+        previous_end = end
         length = max(length, end)
         layers.append((samples, start, round(gain * UNITY), repeat))
+
+    # A sequence at unity gain needs only gap silence and the original PCM.
+    if can_copy:
+        output = array.array("h")
+        for samples, start, _, repeat in layers:
+            if start > len(output):
+                output.extend(array.array("h", [0]) * (start - len(output)))
+            block = samples if repeat == 1 else samples * repeat
+            if len(layers) == 1 and not start:
+                return block
+            output.extend(block)
+        return output
 
     # Scale the track with the most repeated frames once and copy it into
     # the empty timeline. Add the other layers without modifying the cache.
