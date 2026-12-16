@@ -8,12 +8,14 @@ With [OpenCode](https://opencode.ai/docs/) installed, run `opencode` in your
 project and ask `Which tests cover the last change?` The built-in `build`
 agent works directly. No tracking session, plugin or setup prompt is required.
 
-For the V2 tools, use the `main` branch. You’ll need Git, Make and Python
-3.11+. Start in your projects directory and skip any checkout you already have.
+The V2 tools first shipped in [v1.0.0](plan/release-notes-2026-12-16-v1-0-0.md).
+You’ll need Git, Make and Python 3.11+. Start in your projects directory and
+skip any checkout you already have. To follow `main` and try
+[unreleased features](../CHANGELOG.md#unreleased), omit `--branch v1.0.0`.
 
 ```sh
 git clone https://github.com/dmoliveira/agents.md.git agents_md
-git clone https://github.com/dmoliveira/my_opencode.git
+git clone --branch v1.0.0 https://github.com/dmoliveira/my_opencode.git
 cd my_opencode
 make lean-v2-config
 ```
