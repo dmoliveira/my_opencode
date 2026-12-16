@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 import bpy
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 
 def linear(c):
@@ -51,6 +51,59 @@ def make_part(name, shape, dims, at, rot, color, segs):
         obj.data.materials.append(material)
 
 
+def preview(target):
+    """Frame transformed bounds in camera space, even far from the origin."""
+    scene = bpy.context.scene
+    bpy.context.view_layer.update()
+    rotation = Vector((1, -1, 0.82)).to_track_quat("Z", "Y")
+    view = rotation.inverted()
+    corners = [view @ (obj.matrix_world @ Vector(point))
+               for obj in scene.objects if obj.type == "MESH" for point in obj.bound_box]
+    low = Vector(map(min, zip(*corners)))
+    high = Vector(map(max, zip(*corners)))
+    size = high - low
+    extent = max(size)
+    if extent <= 0:
+        raise ValueError("Empty bounds")
+    position = rotation @ ((high + low) / 2 + Vector((0, 0, 2 * extent)))
+    bpy.ops.object.camera_add(location=position, rotation=rotation.to_euler())
+    scene.camera = bpy.context.object
+    camera = scene.camera.data
+    camera.type = "ORTHO"
+    camera.ortho_scale = max(size.x, size.y) * 1.12
+    camera.clip_start = extent * 0.01
+    camera.clip_end = extent * 4
+
+    scene.world = bpy.data.worlds.new("Studio")
+    if not scene.world.node_tree:
+        scene.world.use_nodes = True
+    background = next(n for n in scene.world.node_tree.nodes if n.type == "BACKGROUND")
+    background.inputs["Color"].default_value = (0.6, 0.65, 0.72, 1)
+    for direction, power in [((-2, -3, 5), 1.9), ((3, 1, 4), 0.9)]:
+        angle = Vector(direction).to_track_quat("Z", "Y").to_euler()
+        bpy.ops.object.light_add(type="SUN", rotation=angle)
+        bpy.context.object.data.energy = power
+        bpy.context.object.data.angle = 0.25
+
+    # Cycles CPU works without a window or GPU. The worker already limits
+    # threads, elapsed time and file size; keep the render cost fixed too.
+    render = scene.render
+    render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 6
+    scene.cycles.max_bounces = 2
+    scene.cycles.use_denoising = True
+    scene.view_settings.view_transform = "Standard"
+    render.resolution_x = render.resolution_y = 512
+    render.resolution_percentage = 100
+    render.image_settings.file_format = "PNG"
+    render.image_settings.color_mode = "RGB"
+    render.dither_intensity = 0
+    render.use_stamp_filename = False
+    render.filepath = str(target)
+    bpy.ops.render.render(write_still=True)
+
+
 bpy.ops.wm.read_factory_settings(use_empty=True)
 if Path("parts.json").exists():
     for name, part in json.loads(Path("parts.json").read_text()).items():
@@ -70,3 +123,5 @@ elif target.suffix == ".obj":
     bpy.ops.wm.obj_export(**options, export_materials=False, forward_axis="Y", up_axis="Z")
 elif target.suffix == ".stl":
     bpy.ops.wm.stl_export(**options)
+elif target.suffix == ".png":
+    preview(target)

@@ -28,7 +28,11 @@ assert "box(" not in str(sys.argv)
 if engine == "sculta":
     assert sys.argv[1] == "eval" and {"--strict", "--scene", "--no-fs"} <= set(sys.argv)
     assert Path(sys.argv[-1]).read_text()
-    out = Path(sys.argv[sys.argv.index("--out")+1])
+    if "--render" in sys.argv:
+        assert sys.argv[sys.argv.index("--size")+1] == "512"
+        out = Path(sys.argv[sys.argv.index("--render")+1])
+    else:
+        out = Path(sys.argv[sys.argv.index("--out")+1])
 else:
     assert {"--background", "--factory-startup", "--disable-autoexec", "--offline-mode"} <= set(sys.argv)
     assert Path(sys.argv[sys.argv.index("--python")+1]).name == "blender_export.py"
@@ -50,6 +54,14 @@ if mode == "broken":
     out.write_bytes(b"glTF")
 elif mode == "link":
     out.symlink_to(root / "calls")
+elif out.suffix == ".png":
+    import struct, zlib
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    size = 1 if mode == "tiny" else 512
+    header = struct.pack(">IIBBBBB", size, size, 8, 0, 0, 0, 0)
+    out.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                    + chunk(b"IDAT", zlib.compress(bytes((size+1)*size))) + chunk(b"IEND", b""))
 elif out.suffix == ".obj":
     out.write_text("# " + engine + "\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
 elif out.suffix == ".blend":
@@ -152,6 +164,15 @@ class ModelTest(unittest.TestCase):
             self.assertIn("busy", self.render("precise.step")["error"])
         self.assertEqual(self.render("again.obj")["engine"], "sculta")
         self.assertEqual(self.calls.read_text().splitlines(), ["blender", "sculta"])
+
+    def test_preview_failover_is_limited_to_portable_scenes(self):
+        self.assertEqual(self.render("auto.png")["engine"], "sculta")
+        self.assertEqual(self.render("explicit.png", engine="blender")["engine"], "blender")
+        self.assertEqual(self.render("fallback.png", sculta=None)["engine"], "blender")
+        self.assertIn("portable", self.render("cut.png", ADVANCED, sculta=None)["error"])
+        self.assertIn("missing", self.render("pinned.png", sculta=None, engine="sculta")["error"])
+        self.assertIn("no valid", self.render("tiny.png", sculta=None, blender="tiny")["error"])
+        self.assertEqual(self.calls.read_text().splitlines(), ["sculta", "blender", "blender", "blender"])
 
     def test_timeout_cleans_up_before_fallback(self):
         result = self.render("recovered.obj", sculta="hang")

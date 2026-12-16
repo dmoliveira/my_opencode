@@ -87,20 +87,25 @@ export default Plugin.define({
             const session = await ctx.session.get({ sessionID }, { signal })
             if (session.location.directory !== directory) throw new Error("Session directory changed.")
             const source = { type: "tool" as const, messageID, id }
-            const check = (action: string, resource: string) =>
-              ctx.permission.assert({ sessionID, agent, source, action, resources: [resource] })
+            const check = (action: string, ...resources: string[]) =>
+              ctx.permission.assert({ sessionID, agent, source, action, resources })
             await check(action, path)
             await check("edit", path)
             if (name === "sfx") await check("assets_sound", path)
             if (name === "image") await check("generate_image", "codex/subscription")
             if (name === "model") {
-              const { scene } = input as { scene: string }
+              const { scene, engine = "auto" } = input as { scene: string, engine?: string }
               if (scene.startsWith("@")) {
                 const file = scene.slice(1)
                 if (!projectPath(file) || !file.endsWith(".sculta")) throw new Error("Use @relative/path.sculta.")
                 await check("read", file)
               }
-              if (path.endsWith(".png")) await check("generate_image", "sculta/preview")
+              if (path.endsWith(".png")) {
+                // Authorize all possible routes before an automatic fallback.
+                if (engine !== "auto") await check("generate_image", `${engine}/preview`)
+                else if (sculta && blender) await check("generate_image", "sculta/preview", "blender/preview")
+                else await check("generate_image", blender ? "blender/preview" : "sculta/preview")
+              }
             }
             signal.throwIfAborted()
 
@@ -139,10 +144,10 @@ export default Plugin.define({
       add("json", "Save JSON data in a new assets/ or data/ file (e.g. public/assets/levels.json).", "data", { data: {} })
       const formats = [
         sculta && "Sculta: GLB/OBJ/STL/STEP/3MF/PNG preview",
-        blender && (sculta ? "Blender: .blend or mesh fallback" : "Blender: .blend/GLB/OBJ/STL"),
+        blender && (sculta ? "Blender: .blend, mesh/PNG fallback" : "Blender: .blend/GLB/OBJ/STL/PNG preview"),
         ".sculta source",
       ].filter(Boolean)
-      add("model", `3D → ${formats.join("; ")}. @file.sculta or Sculta-Pipe (m, Z up), part/line: base=box(2,1,.2) | color(.2,.6,1). cyl(r,h), cone(r,R,h), sphere(r), torus(R,r); at=(x,y,z).`, "scene", {
+      add("model", `3D → ${formats.join("; ")}. @file.sculta or Sculta-Pipe m/Z-up, part/line: base=box(2,1,.2) | color(.2,.6,1). cyl(r,h), cone(r,R,h), sphere(r), torus(R,r); at=(x,y,z).`, "scene", {
         scene: text, engine: { type: "string", enum: ["auto", "sculta", "blender"] },
       })
     })
