@@ -4,7 +4,6 @@ import base64
 import json
 import os
 import shutil
-import sqlite3
 import socket
 import sqlite3
 import subprocess
@@ -12,8 +11,9 @@ import sys
 import tempfile
 import threading
 import time
-from hashlib import sha256
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 
 from hook_framework import HookRegistration, resolve_event_plan  # type: ignore
@@ -497,6 +497,171 @@ def write_test_validation_evidence(
 
 def parse_json_output(text: str) -> dict:
     return json.loads(text)
+
+
+def _check_background_fixtures(bg_env: dict[str, str]) -> None:
+    bg_dir = Path(bg_env["MY_OPENCODE_BG_DIR"])
+
+    def run_bg(
+        *args: str, env: dict[str, str] = bg_env, expected: int = 0
+    ) -> subprocess.CompletedProcess[str]:
+        result = subprocess.run(
+            [sys.executable, str(BG_MANAGER_SCRIPT), *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+            cwd=REPO_ROOT,
+            timeout=60,
+        )
+        expect(
+            result.returncode == expected,
+            f"bg {args[0]} exited {result.returncode}, expected {expected}: {result.stderr}",
+        )
+        return result
+
+    def job_id(result: subprocess.CompletedProcess[str]) -> str:
+        for line in result.stdout.splitlines():
+            if line.startswith("id: ") and line[4:].strip():
+                return line[4:].strip()
+        raise AssertionError(f"bg {result.args[2]} should print id")
+
+    def check_timeout() -> None:
+        # Isolate the slow job so cleanup and status never race its worker.
+        timeout_env = dict(
+            bg_env, MY_OPENCODE_BG_DIR=str(bg_dir.with_name("bg-timeout"))
+        )
+        timed = job_id(
+            run_bg(
+                "enqueue",
+                "--timeout-seconds",
+                "1",
+                "--",
+                sys.executable,
+                "-c",
+                "import time; time.sleep(2)",
+                env=timeout_env,
+            )
+        )
+        result = run_bg("run", "--id", timed, env=timeout_env, expected=1)
+        expect(
+            "[bg notify][error]" in result.stderr,
+            "bg timeout run should emit error notification",
+        )
+        report = parse_json_output(
+            run_bg("read", timed, "--json", env=timeout_env).stdout
+        )
+        job = report.get("job", {})
+        expect(
+            job.get("id") == timed and job.get("status") == "failed",
+            "bg timeout job should be marked failed",
+        )
+        expect(
+            "timed out" in str(job.get("summary", "")),
+            "bg timeout job should include timeout summary",
+        )
+        doctor = parse_json_output(run_bg("doctor", "--json", env=timeout_env).stdout)
+        expect(
+            doctor.get("queue_depth") == 0
+            and doctor.get("stale_running") == 0
+            and doctor.get("failed_jobs") == 1,
+            "bg doctor should report one failed timeout job and no pending work",
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        timeout = pool.submit(check_timeout)
+        completed = job_id(
+            run_bg(
+                "enqueue",
+                "--timeout-seconds",
+                "30",
+                "--",
+                sys.executable,
+                "-c",
+                'print("bg-ok")',
+            )
+        )
+        result = run_bg("run", "--id", completed)
+        expect(completed in result.stdout, "bg run output should include job id")
+        expect(
+            "[bg notify][complete]" in result.stderr,
+            "bg run should emit completion notification when notify stack allows it",
+        )
+        report = parse_json_output(run_bg("read", completed, "--json").stdout)
+        expect(
+            report.get("job", {}).get("status") == "completed",
+            "bg run should complete successful job",
+        )
+        expect("bg-ok" in report.get("log_tail", ""), "bg log should include output")
+
+        queued = job_id(
+            run_bg("enqueue", "--", sys.executable, "-c", 'print("queued")')
+        )
+        run_bg("cancel", queued)
+        cancelled = parse_json_output(run_bg("read", queued, "--json").stdout)
+        expect(
+            cancelled.get("job", {}).get("status") == "cancelled",
+            "bg cancelled job should be marked cancelled",
+        )
+
+        cleanup = parse_json_output(
+            run_bg("cleanup", "--max-terminal", "1", "--json", expected=1).stdout
+        )
+        expect(
+            cleanup.get("terminal_retention_mode") == "deferred"
+            and int(cleanup.get("terminal_retention_deferred", 0)) >= 1
+            and cleanup.get("pruned") == 0
+            and cleanup.get("deleted_files") == 0,
+            "bg cleanup should report deferred retention without pruning records or files",
+        )
+        preserved = parse_json_output(run_bg("read", completed, "--json").stdout)
+        expect(
+            preserved.get("job", {}).get("status") == "completed"
+            and "bg-ok" in preserved.get("log_tail", ""),
+            "bg cleanup should preserve the terminal record and its log",
+        )
+
+        expect(
+            "jobs_total:" in run_bg("status").stdout,
+            "bg status should print aggregate counts",
+        )
+        status = parse_json_output(run_bg("status", "--json").stdout)
+        owner = status.get("runtime_owner", {})
+        expect(
+            owner.get("execution_backend") == "/bg"
+            and owner.get("observability_surface") == "/agent-pool",
+            "bg status should declare bg as execution backend and agent-pool as observability surface",
+        )
+        expect(
+            "queue_depth" in status
+            and "stale_running" in status
+            and isinstance(status.get("counts"), dict),
+            "bg status should expose queue depth and stale-running signals",
+        )
+
+        started = job_id(
+            run_bg("start", "--", sys.executable, "-c", 'print("bg-start")')
+        )
+        _wait_for_fixture_background_job(bg_dir, started)
+        report = parse_json_output(run_bg("read", started, "--json").stdout)
+        job = report.get("job", {})
+        expect(
+            job.get("id") == started
+            and job.get("status") == "completed"
+            and report.get("meta_exists") is True,
+            "bg start should publish the completed job and its metadata",
+        )
+        expect(
+            "bg-start" in report.get("log_tail", ""),
+            "bg start log should include output",
+        )
+        doctor = parse_json_output(run_bg("doctor", "--json").stdout)
+        expect(doctor.get("result") == "PASS", "bg doctor should pass")
+        expect(
+            isinstance(doctor.get("notify"), dict),
+            "bg doctor should include notify diagnostics",
+        )
+        timeout.result()
 
 
 def load_json_file(path: Path) -> dict:
@@ -14259,196 +14424,7 @@ exit 0
             encoding="utf-8",
         )
 
-        def run_bg(*args: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run(
-                [sys.executable, str(BG_MANAGER_SCRIPT), *args],
-                capture_output=True,
-                text=True,
-                env=bg_env,
-                check=False,
-                cwd=REPO_ROOT,
-            )
-
-        result = run_bg(
-            "enqueue",
-            "--timeout-seconds",
-            "30",
-            "--",
-            sys.executable,
-            "-c",
-            'print("bg-ok")',
-        )
-        expect(result.returncode == 0, f"bg enqueue failed: {result.stderr}")
-        bg_job_id = ""
-        for line in result.stdout.splitlines():
-            if line.startswith("id: "):
-                bg_job_id = line.replace("id: ", "", 1).strip()
-                break
-        expect(bool(bg_job_id), "bg enqueue should print id")
-
-        result = run_bg("run", "--id", bg_job_id)
-        expect(result.returncode == 0, f"bg run failed: {result.stderr}")
-        expect(bg_job_id in result.stdout, "bg run output should include job id")
-        expect(
-            "[bg notify][complete]" in result.stderr,
-            "bg run should emit completion notification when notify stack allows it",
-        )
-
-        result = run_bg("read", bg_job_id, "--json")
-        expect(result.returncode == 0, f"bg read json failed: {result.stderr}")
-        bg_report = parse_json_output(result.stdout)
-        expect(
-            bg_report.get("job", {}).get("status") == "completed",
-            "bg run should complete successful job",
-        )
-        expect("bg-ok" in bg_report.get("log_tail", ""), "bg log should include output")
-
-        result = run_bg(
-            "enqueue",
-            "--timeout-seconds",
-            "1",
-            "--",
-            sys.executable,
-            "-c",
-            "import time; time.sleep(2)",
-        )
-        expect(
-            result.returncode == 0, f"bg enqueue timeout job failed: {result.stderr}"
-        )
-        timeout_job_id = ""
-        for line in result.stdout.splitlines():
-            if line.startswith("id: "):
-                timeout_job_id = line.replace("id: ", "", 1).strip()
-                break
-        expect(bool(timeout_job_id), "bg timeout enqueue should print id")
-
-        result = run_bg("run", "--id", timeout_job_id)
-        expect(result.returncode == 1, "bg timeout run should fail with non-zero")
-        expect(
-            "[bg notify][error]" in result.stderr,
-            "bg timeout run should emit error notification",
-        )
-
-        result = run_bg("read", timeout_job_id, "--json")
-        expect(result.returncode == 0, f"bg read timeout json failed: {result.stderr}")
-        timeout_report = parse_json_output(result.stdout)
-        expect(
-            timeout_report.get("job", {}).get("status") == "failed",
-            "bg timeout job should be marked failed",
-        )
-        expect(
-            "timed out" in str(timeout_report.get("job", {}).get("summary", "")),
-            "bg timeout job should include timeout summary",
-        )
-
-        result = run_bg("enqueue", "--", sys.executable, "-c", 'print("queued")')
-        expect(result.returncode == 0, f"bg enqueue cancel job failed: {result.stderr}")
-        cancel_job_id = ""
-        for line in result.stdout.splitlines():
-            if line.startswith("id: "):
-                cancel_job_id = line.replace("id: ", "", 1).strip()
-                break
-        expect(bool(cancel_job_id), "bg cancel enqueue should print id")
-
-        result = run_bg("cancel", cancel_job_id)
-        expect(result.returncode == 0, f"bg cancel failed: {result.stderr}")
-
-        result = run_bg("read", cancel_job_id, "--json")
-        expect(
-            result.returncode == 0, f"bg read cancelled json failed: {result.stderr}"
-        )
-        cancel_report = parse_json_output(result.stdout)
-        expect(
-            cancel_report.get("job", {}).get("status") == "cancelled",
-            "bg cancelled job should be marked cancelled",
-        )
-
-        result = run_bg("cleanup", "--max-terminal", "1", "--json")
-        expect(result.returncode == 1, "bg cleanup should signal deferred retention")
-        cleanup_report = parse_json_output(result.stdout)
-        expect(
-            cleanup_report.get("terminal_retention_mode") == "deferred"
-            and int(cleanup_report.get("terminal_retention_deferred", 0)) >= 1
-            and cleanup_report.get("pruned") == 0
-            and cleanup_report.get("deleted_files") == 0,
-            "bg cleanup should report deferred retention without pruning records or files",
-        )
-        result = run_bg("read", bg_job_id, "--json")
-        expect(result.returncode == 0, f"bg read after cleanup failed: {result.stderr}")
-        preserved_report = parse_json_output(result.stdout)
-        expect(
-            preserved_report.get("job", {}).get("status") == "completed"
-            and "bg-ok" in preserved_report.get("log_tail", ""),
-            "bg cleanup should preserve the terminal record and its log",
-        )
-
-        result = run_bg("status")
-        expect(result.returncode == 0, f"bg status failed: {result.stderr}")
-        expect(
-            "jobs_total:" in result.stdout, "bg status should print aggregate counts"
-        )
-
-        result = run_bg("status", "--json")
-        expect(result.returncode == 0, f"bg status json failed: {result.stderr}")
-        bg_status_report = parse_json_output(result.stdout)
-        expect(
-            isinstance(bg_status_report.get("counts"), dict),
-            "bg status --json should return counts object",
-        )
-        expect(
-            bg_status_report.get("runtime_owner", {}).get("execution_backend") == "/bg"
-            and bg_status_report.get("runtime_owner", {}).get("observability_surface")
-            == "/agent-pool",
-            "bg status should declare bg as execution backend and agent-pool as observability surface",
-        )
-        expect(
-            "queue_depth" in bg_status_report
-            and "stale_running" in bg_status_report
-            and isinstance(bg_status_report.get("counts"), dict),
-            "bg status should expose queue depth and stale-running signals",
-        )
-        result = run_bg("doctor", "--json")
-        expect(result.returncode == 0, f"bg doctor json failed: {result.stderr}")
-        bg_doctor_report = parse_json_output(result.stdout)
-        expect(
-            "queue_depth" in bg_doctor_report
-            and "stale_running" in bg_doctor_report
-            and "failed_jobs" in bg_doctor_report,
-            "bg doctor should expose queue depth, stale-running, and failed-job signals",
-        )
-
-        result = run_bg("start", "--", sys.executable, "-c", 'print("bg-start")')
-        expect(result.returncode == 0, f"bg start failed: {result.stderr}")
-        start_job_id = ""
-        for line in result.stdout.splitlines():
-            if line.startswith("id: "):
-                start_job_id = line.replace("id: ", "", 1).strip()
-                break
-        expect(bool(start_job_id), "bg start should print job id")
-
-        start_done = False
-        for _ in range(30):
-            result = run_bg("read", start_job_id, "--json")
-            expect(result.returncode == 0, f"bg read start job failed: {result.stderr}")
-            start_report = parse_json_output(result.stdout)
-            if start_report.get("job", {}).get("status") == "completed":
-                start_done = True
-                expect(
-                    "bg-start" in start_report.get("log_tail", ""),
-                    "bg start job log should include output",
-                )
-                break
-            time.sleep(0.1)
-        expect(start_done, "bg start should complete asynchronously")
-
-        result = run_bg("doctor", "--json")
-        expect(result.returncode == 0, f"bg doctor json failed: {result.stderr}")
-        bg_doctor_report = parse_json_output(result.stdout)
-        expect(bg_doctor_report.get("result") == "PASS", "bg doctor should pass")
-        expect(
-            isinstance(bg_doctor_report.get("notify"), dict),
-            "bg doctor should include notify diagnostics",
-        )
+        _check_background_fixtures(bg_env)
 
         refactor_env = os.environ.copy()
         refactor_env["HOME"] = str(home)
