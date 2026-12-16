@@ -188,12 +188,14 @@ export default Plugin.define({
       })
       add("json", "New .json under assets/ or data/.", "data", { data: {} })
       const formats = [
-        sculta && "Sculta: GLB/OBJ/STL/STEP/3MF/PNG preview",
-        blender && (sculta ? "Blender: .blend, mesh/PNG fallback" : "Blender: .blend/GLB/OBJ/STL/PNG preview"),
-        ".sculta source",
+        sculta || blender ? "mesh .sculta GLB OBJ STL" : ".sculta source",
+        sculta && "Sculta: STEP 3MF",
+        blender && "Blender: .blend",
       ].filter(Boolean)
-      add("model", `3D → ${formats.join("; ")}. @file.sculta or Sculta-Pipe m/Z-up, part/line: base=box(2,1,.2) | color(.2,.6,1). cyl(r,h), cone(r,R,h), sphere(r), torus(R,r); at=(x,y,z).`, "scene", {
+      const views = sculta || blender ? " PNG preview: iso quad front back left right top." : ""
+      add("model", `3D ${formats.join("; ")}.${views} @file.sculta or Sculta-Pipe m/Z-up lines: ball=sphere(1)|color(.2,.6,1). box(w,d,h), cyl(r,h), cone(r,R,h), torus(R,r); at=(x,y,z).`, "scene", {
         scene: text, engine: { type: "string", enum: ["auto", "sculta", "blender"] },
+        ...(views && { view: text }),
       })
     })
     return () => lifetime.abort()

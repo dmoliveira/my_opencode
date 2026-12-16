@@ -7,6 +7,9 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
+- **Added:** [Preview a 3D model](docs/asset-tools.md#preview-a-model-from-several-angles)
+  from six angles or ask `assets.model` for a four-view PNG with `view: "quad"`.
+  Both Sculta and Blender support the same views.
 - **Added:** [Mix a soundtrack](docs/asset-tools.md#mixing-a-soundtrack) with `assets.mix`.
   Combine local music, effects and narration into one WAV, setting the start time
   and gain for each track. [#951](https://github.com/dmoliveira/my_opencode/pull/951)

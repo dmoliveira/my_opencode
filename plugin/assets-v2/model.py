@@ -18,6 +18,7 @@ from runtime import AssetError, artifact, project_file, run
 
 COMMON = {".glb", ".obj", ".stl", ".png"}
 FORMATS = {"sculta": COMMON | {".step", ".3mf"}, "blender": COMMON | {".blend"}}
+VIEWS = ("iso", "front", "back", "left", "right", "top", "quad")
 DIMENSIONS = {"box": 3, "cyl": 2, "sphere": 1, "cone": 3, "torus": 2}
 MAX_SCENE = 16 * 1024
 
@@ -161,16 +162,16 @@ def export(engine, args, work, target):
     raise AssetError(f"{engine} returned no valid {target.suffix} file.")
 
 
-def sculta(scene, work, target):
+def sculta(scene, work, target, view="iso"):
     with slot("sculta") as binary:
         (work / "scene.sculta").write_text(scene, encoding="utf-8")
-        output = (["--render", target.name, "--view", "iso", "--size", "512"]
+        output = (["--render", target.name, "--view", view, "--size", "512"]
                   if target.suffix == ".png" else ["--out", target.name])
         return export("sculta", [binary, "eval", "--strict", "--no-fs", "--scene", *output, "scene.sculta"],
                       work, target)
 
 
-def blender(scene, work, target, bridge):
+def blender(scene, work, target, bridge, view):
     with slot("blender") as binary:
         parts = portable(scene)
         if parts:
@@ -181,7 +182,7 @@ def blender(scene, work, target, bridge):
             raise Unavailable("Blender needs portable primitives here; use Sculta for the full language")
         script = Path(__file__).with_name("blender_export.py")
         args = [binary, "--background", "--factory-startup", "--disable-autoexec", "--offline-mode",
-                "--threads", "2", "--python-exit-code", "31", "--python", str(script), "--", target.name]
+                "--threads", "2", "--python-exit-code", "31", "--python", str(script), "--", view, target.name]
         return export("blender", args, work, target), "blender" if parts else "sculta+blender"
 
 
@@ -205,8 +206,13 @@ def scene_text(scene):
 
 
 def build(request, work):
-    scene = scene_text(request["scene"])
     suffix = Path(request["path"]).suffix
+    view = request.get("view", "iso")
+    if "view" in request and suffix != ".png":
+        raise AssetError("Use view only with a .png preview.")
+    if view not in VIEWS:
+        raise AssetError("Use a PNG view: " + ", ".join(VIEWS) + ".")
+    scene = scene_text(request["scene"])
     choice = request.get("engine", "auto")
     if suffix == ".sculta" and choice == "auto":
         # A source written at the size limit must still be readable as input.
@@ -223,9 +229,9 @@ def build(request, work):
         target = folder / ("asset" + suffix)
         try:
             if engine == "sculta":
-                data = sculta(scene, folder, target)
+                data = sculta(scene, folder, target, view)
             else:
-                data, engine = blender(scene, folder, target, suffix == ".blend" and choice == "auto")
+                data, engine = blender(scene, folder, target, suffix == ".blend" and choice == "auto", view)
             return data, {"engine": engine, "fallback": failures}
         except Unavailable as error:
             failures.append(str(error))

@@ -69,7 +69,7 @@ executable. Discovery checks for binaries at plugin setup; it doesn't call
 | `assets.speech` | `text`, optional `voice` and `wpm` | Local macOS speech to WAV with `/usr/bin/say`. Up to 4,000 characters of plain text. |
 | `assets.mix` | `tracks` with a `path`, optional `at` and `gain` each | Layer music, effects and speech on a local WAV timeline. |
 | `assets.json` | `data` | JSON file under an `assets/` or `data/` directory. Useful for manifests and procedurally generated datasets. |
-| `assets.model` | `scene` (Sculta-Pipe or `@path.sculta`), optional `engine` | Local 3D model, preview or source. Discovery lists the formats available on this machine. |
+| `assets.model` | `scene` (Sculta-Pipe or `@path.sculta`), optional `engine` and PNG `view` | Local 3D model, preview or source. Discovery lists the formats available on this machine. |
 
 Only `assets.image` uses the Codex subscription. The model composes musical notes;
 the renderer synthesizes them locally. There is no verified Codex subscription
@@ -244,6 +244,24 @@ needs Sculta. A rejected scene or invalid file is an error. Missing engines
 never change the filename or substitute source for a requested model.
 Request a new `.sculta` path explicitly to keep the design for later.
 
+### Preview a model from several angles
+
+Ask “Make a four-view preview of `designs/lamp.sculta` in one PNG.”
+Both engines support `view: "quad"`. It produces one 512×512 image with
+four 256×256 panels: front and right across the top, top and isometric
+across the bottom. The tool returns one path.
+
+```js
+return tools.assets.model({
+  scene: "@designs/lamp.sculta", path: "assets/lamp-views.png", view: "quad"
+})
+```
+
+For a full 512×512 image of one angle, use `front`, `back`, `left`, `right`,
+`top` or `iso` (the default). The top view puts +Y at the top. `view` is only
+valid for `.png` paths. If Sculta is busy or unavailable, Blender keeps the
+requested view for portable scenes.
+
 For a CPU-rendered preview with studio lighting, request Blender directly:
 
 ```js
@@ -253,9 +271,9 @@ return tools.assets.model({
 ```
 
 Blender frames all objects with an orthographic camera. Expect a different
-lighting style and a longer wait than Sculta. On the ten-part lamp tested
-here, Sculta took 0.11 s and Blender fallback took 3.8–4.0 s. Neither path
-uses Codex, a display server or a dedicated GPU.
+lighting style and a longer wait than Sculta. For a single isometric view
+of a ten-part lamp, Sculta took 0.11 s and Blender fallback took 3.8–4.0 s.
+Neither path uses Codex, a display server or a dedicated GPU.
 
 Each engine handles one plugin job at a time per user and temporary root.
 Busy calls don't queue. Sequence exports that need the same engine. Each
@@ -320,13 +338,13 @@ CLI and the plugin. It checked the GLB's objects, shade width and color.
 
 | Matched task | Shell CLI | Default (search for model) | Pin `image` and `model` |
 | --- | ---: | ---: | ---: |
-| Unrelated one-turn request | 4,787 | 4,858 | 4,998 |
-| Lamp, CLI command already known | 10,212 | 15,379 | 10,301 |
-| Lamp, CLI requires `sculta spec` | 16,617 | 15,379 (−7.5%) | 10,301 (−38.0%) |
+| Unrelated one-turn request | 4,787 | 4,858 | 4,997 |
+| Lamp, CLI command already known | 10,212 | 15,379 | 10,299 |
+| Lamp, CLI requires `sculta spec` | 16,617 | 15,379 (−7.5%) | 10,299 (−38.0%) |
 
 The GLB receipt shrank from 294 to 5 tokens. Looking up `assets.model`
 adds **one turn** versus the known CLI. For frequent 3D work,
-`"options":{"pin":["image","model"]}` saves that turn at a cost of 140
+`"options":{"pin":["image","model"]}` saves that turn at a cost of 139
 extra idle tokens versus the default. Every route passed all three cases.
 
 Re-exporting the saved lamp produced **byte-identical GLBs** in each pair:
@@ -336,11 +354,23 @@ Re-exporting the saved lamp produced **byte-identical GLBs** in each pair:
 | Model tool already known | 15,237 (3 turns) | 9,869 (2 turns, −35.2%) |
 | Search for the tool first | 20,817 (4 turns) | 15,224 (3 turns, −26.9%) |
 
-Each `@` call avoided a source-reading turn. The two scripted cases together
-took 0.280 s with `read` and 0.242 s with `@`; the known-tool case alone
-was 0.028 s slower with `@`. Image, idle and inline model replay token counts
-and turns matched the previous version. The savings above apply when a
+Each `@` call avoided a source-reading turn. The savings above apply when a
 separate read would otherwise be necessary.
+
+For the same three-part lamp, the replay requested four angles in one
+`execute` call. Returning one `quad` path instead of four paths took 4
+rather than 25 result tokens. The whole task used 9,882 vs 9,952 tokens
+with the tool known, or 15,241 vs 15,311 with discovery. Turns matched.
+Adding `view` reduced `assets.model` discovery from 160 to 159 tokens;
+default idle, image, mix and GLB task totals stayed the same. Some
+existing tasks ran up to 0.11 s slower on this pass.
+
+On the larger ten-part lamp, one `quad` preview took
+**0.154 s vs 0.625 s** for four sequential previews in Sculta (median of
+four pairs), and **5.836 s vs 21.310 s** in Blender (two pairs). Each pair
+used the same four camera angles, alternating which method went first.
+The sheet trades detail for speed: 256×256 per angle instead of 512×512.
+Use individual previews to inspect fine details.
 
 For two Brazilian Portuguese cues at 130 and 220 wpm, the default
 `search("assets.speech")` then `Promise.all` used 15,151 tokens in three
@@ -390,9 +420,10 @@ uv run --no-project --python 3.12 --with tiktoken python -B plugin/assets-v2/tes
 Use a new benchmark directory. Omit optional engine flags when absent, or
 substitute local binary paths. `default.json` and `lazy.json` are matched
 inputs for the shared `evaluate_efficiency.py` checker. With `--sculta`,
-the benchmark also writes `model-default.json`, `model-pinned.json` and
-`model-source.json`. The optional `--ffmpeg` baseline adds `mix-default.json`
-and `mix-pinned.json`. Only the shell baseline invokes FFmpeg.
+the benchmark also writes `model-default.json`, `model-pinned.json`,
+`model-source.json` and `model-views.json`. The optional `--ffmpeg` baseline
+adds `mix-default.json` and `mix-pinned.json`. Only the shell baseline
+invokes FFmpeg.
 The private runtime uses a disposable home and a fixture `codex` even with
 the real `--cli`. The installed report v2 and sibling source report v4 were
 both exercised.
