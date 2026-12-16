@@ -187,6 +187,28 @@ def check_lamp(file, *, width=0.8, height=1.1):
     assert math.isclose(center, height, rel_tol=0.0001), center
 
 
+def check_layout(blender, root):
+    """Reopen the saved lamp and project its vertices into a wide editor."""
+    check = """
+import bpy
+space = next(a.spaces.active for a in bpy.context.screen.areas if a.type == "VIEW_3D")
+view = space.region_3d
+assert view.view_perspective == "ORTHO", "missing isometric layout"
+rotation = view.view_rotation.inverted()
+points = [rotation @ (obj.matrix_world @ v.co - view.view_location)
+          for obj in bpy.context.scene.objects for v in obj.data.vertices]
+height = view.view_distance * 36 / space.lens  # 2:1 orthographic viewport
+assert all(abs(p.x) < height and abs(p.y) < height / 2 for p in points), "lamp outside view"
+assert max(p.y for p in points) - min(p.y for p in points) > height / 2, "lamp too small"
+"""
+    result = subprocess.run(
+        [blender, "--background", "--factory-startup", "--disable-autoexec", "--offline-mode",
+         "--threads", "2", root / "project/assets/lamp.blend", "--python-exit-code", "31", "--python-expr", check],
+        cwd=root, env=child_env(root), timeout=30, capture_output=True, stdin=subprocess.DEVNULL,
+    )
+    assert result.returncode == 0, (result.stdout[-300:], result.stderr[:300])
+
+
 def replay(root, cli, commands, *, options=None, deny=None, resource=None, local_only=False,
            sculta=None, blender=None, ffmpeg=None):
     project = root / "project"
@@ -629,6 +651,7 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 edit = REEXPORT.replace("return ", "await ").replace(".glb", ".blend")
                 replay(Path(tmp), cli, [MODEL_LOOKUP, edit + ";\n" + REEXPORT], options={}, blender=blender)
+                check_layout(blender, Path(tmp))
             sprites = []
             for command in (SHEET, SPRITE, SPRITE_SHEET, SPRITE):
                 with tempfile.TemporaryDirectory(dir=parent) as tmp:
@@ -636,4 +659,4 @@ if __name__ == "__main__":
                     if command == SPRITE:
                         sprites.append((Path(tmp) / "project/assets/lamp.png").read_bytes())
             assert sprites[0] == sprites[1], "repeated Blender sprite changed bytes"
-            print("PASS: Blender-only quad preview, repeatable sphere GLB and sprites, .blend and GLB from saved source")
+            print("PASS: Blender-only quad preview, repeatable sphere GLB and sprites, saved layout and GLB from source")
