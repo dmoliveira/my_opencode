@@ -32,40 +32,28 @@ jobs:
           out = root / ".docs_build" / "wiki"
           out.mkdir(parents=True, exist_ok=True)
 
-          readme = (root / "README.md").read_text(encoding="utf-8", errors="replace")
-          quickstart = "https://github.com/dmoliveira/my_opencode/blob/main/docs/quickstart.md"
-          handbook = "https://github.com/dmoliveira/my_opencode/blob/main/docs/command-handbook.md"
-          plans = "https://github.com/dmoliveira/my_opencode/tree/main/docs/plan"
+          guide = "https://dmoliveira.github.io/my_opencode/"
+          docs = "https://github.com/dmoliveira/my_opencode/blob/main/docs"
           support = "https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00"
           summary = (root / "docs" / "plan" / "docs-automation-summary.md").read_text(
               encoding="utf-8", errors="replace"
           )
 
-          intro = []
-          for line in readme.splitlines():
-              if line.startswith("#"):
-                  continue
-              if line.strip():
-                  intro.append(line.strip())
-              if len(intro) >= 4:
-                  break
-
           home = "\n".join(
               [
-                  "# my_opencode Wiki",
+                  f"[![my_opencode — OpenCode field guide]({guide}banner.webp)]({guide})",
                   "",
-                  "Welcome! This wiki is updated automatically from docs changes on `main`.",
+                  "# 🧭 Where to start",
                   "",
-                  *intro,
+                  f"- [Set up OpenCode V2]({docs}/quickstart.md) or [update a profile]({docs}/quickstart.md#preview-a-workflow-refresh).",
+                  f"- [Find a command]({guide}#commands) or [look up its shell equivalent]({docs}/tooling-quick-ref.md).",
+                  f"- [Explore all guides]({docs}/index.md), including the [V1 command handbook]({docs}/command-handbook.md).",
                   "",
-                  "## Start Here",
-                  f"- [Quickstart]({quickstart})",
-                  f"- [Command Handbook]({handbook})",
-                  f"- [Flow Plans]({plans})",
-                  "- [Docs Automation Summary](Docs-Automation-Summary)",
+                  "## Project notes",
                   "",
-                  "## Support",
-                  f"- If this project helps your workflow, consider supporting it here: {support}",
+                  "[Plans](https://github.com/dmoliveira/my_opencode/tree/main/docs/plan) · "
+                  "[Publishing](Docs-Automation) · [Publishing status](Docs-Automation-Summary) · "
+                  f"[Support the project]({support})",
               ]
           )
 
@@ -125,6 +113,14 @@ jobs:
         uses: actions/configure-pages@v6
         with:
           enablement: true
+
+      - name: Show the wiki link only when a wiki has been published
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          if timeout 10s git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.wiki.git" HEAD >/dev/null 2>&1; then
+            sed -i 's/id="wiki" hidden/id="wiki"/' docs/pages/index.html
+          fi
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5

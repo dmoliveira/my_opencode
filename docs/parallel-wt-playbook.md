@@ -1,4 +1,6 @@
-# Parallel WT Playbook
+# 🌿 Worktrees and visible jobs
+
+[Start a branch](#prepare-the-branch) · [Inspect tmux panes](#visible-jobs) · [Parallel writers](#explicit-v2-parallel-work) · [Cleanup](#merge-and-cleanup)
 
 Use a dedicated worktree for implementation. The built-in `build` agent can
 work directly there. Only use reservations and specialists for explicitly
@@ -6,10 +8,18 @@ requested parallel work.
 
 ## Prepare the branch
 
-1. Create a dedicated worktree branch for the task from the current root branch.
-2. Leave the main project folder on `main`; do not edit task files there.
-3. Never `git checkout` or `git switch` the main project folder onto a task branch.
-4. Treat linked worktrees as the normal editing surface; only block them when that linked worktree itself is on a protected branch.
+A worktree is a separate directory with its own checked-out branch. From
+the primary checkout on `main`, pick a new branch and directory, for example:
+
+```sh
+git worktree add -b docs/setup ../my_opencode-setup HEAD
+cd ../my_opencode-setup
+git status --short --branch
+```
+
+Check that the new directory shows `docs/setup`. Edit there. Keep the
+primary checkout on `main` for inspection and sync. A linked worktree is
+an ordinary editing location unless its own branch is protected.
 
 ## Visible jobs
 

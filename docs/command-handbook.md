@@ -1,48 +1,61 @@
-# Command Handbook
+# Command handbook · OpenCode V1
 
-This is the **optional V1 command catalog** in `optional/commands.json`.
-Default installs register none of these templates. The slash examples assume
-the corresponding template is configured. For direct use, invoke the matching
-Python script, for example `python3 scripts/mcp_command.py status`.
+> [!NOTE]
+> **Using V2?** Go to the [command finder](https://dmoliveira.github.io/my_opencode/#commands)
+> or [lean tools](lean-tools.md). Identically named commands like `/review`
+> behave differently in the two versions.
+
+These [V1 templates](../optional/commands.json) are **optional**. Default
+installs register none of them. For direct use, run the matching script,
+for example `python3 scripts/mcp_command.py status`.
+
+| I need to… | Go to |
+| --- | --- |
+| Look up a name | [Complete command index](#complete-slash-command-index) · [Recommended flows](#recommended-flow-map) |
+| Configure tools | [MCP](#mcp-control-inside-opencode-) · [Plugins](#plugin-control-inside-opencode-) · [Gateway](#plugin-gateway-controls-) · [KVForge](#kvforge-native-connect) |
+| Resume work | [Digests](#session-digest-inside-opencode-) · [Session handoff](#session-index-and-handoff-inside-opencode-) · [Shared memory](#shared-memory-inside-opencode-) |
+| Coordinate delivery | [Claims](#claims-and-workflow-coordination-) · [Release readiness](#delivery-and-release-readiness) · [Notifications](#notification-control-inside-opencode-) |
+| Work on a design | [Images](#design-and-image-workflows-) · [OX prompts](#ox-prompt-pack-namespace) |
+
+⚠️ Read the [safety holds](quickstart.md#safety-holds-for-optional-tools)
+before running diagnostics, installers, digest writers or background tools.
 
 ## MCP control inside OpenCode 🧠
 
-Use these directly in OpenCode:
+An MCP server connects OpenCode to external tools. All managed servers
+start disabled. Use `/mcp status` to inspect the legacy config, then pick
+a [profile](#mcp-profiles) or enable one server by name. For example:
 
 ```text
 /mcp status
 /mcp help
-/mcp doctor
 /mcp doctor --json
-/mcp profile minimal
 /mcp profile research
-/mcp profile context7
-/mcp profile ghgrep
-/mcp profile playwright
-/mcp profile exa
-/mcp profile github
-/mcp profile miro
-/mcp profile google-drive
-/mcp profile web
-/mcp profile all
-/mcp enable context7
-/mcp disable context7
-/mcp enable gh_grep
-/mcp disable gh_grep
-/mcp enable playwright
-/mcp disable playwright
-/mcp enable exa_search
-/mcp disable exa_search
-/mcp disable firecrawl
-/mcp enable github
-/mcp disable github
-/mcp enable miro
-/mcp disable miro
 /mcp enable google-drive
 /mcp disable google-drive
-/mcp enable all
-/mcp disable all
+/mcp profile minimal
 ```
+
+### MCP profiles
+
+| Profile | Managed servers |
+| --- | --- |
+| `minimal` | Disable all managed entries. |
+| `research` | `context7`, `gh_grep` |
+| `web` | `playwright`, `exa_search` |
+| `ghgrep` or `exa` | `gh_grep` or `exa_search`, respectively |
+| `context7`, `playwright`, `github`, `miro`, `google-drive` | The single server with that name. |
+| `all` | All seven servers, including Miro. |
+
+The helper edits its resolved legacy config. It refuses `mcp.servers` layouts
+(including a V1 server named `servers`). A config edit alone doesn’t verify
+the running service. For V2 use `opencode mcp list` and [native controls](https://opencode.ai/docs/mcp-servers/).
+
+`firecrawl` is retired. `/mcp disable firecrawl` changes only `enabled` on an
+existing entry, without printing the custom command or URL. Enable requests
+fail without rewriting the config.
+
+### Devtools restrictions
 
 **Playwright CLI safety hold:** Do not run live
 `/devtools install playwright-cli` or retry it until cache-write authority and
@@ -91,49 +104,29 @@ session you opened. Do not use a close command that implicitly installs a packag
 
 Use `close-all` or `kill-all` only in a disposable sandbox with a fully owned `HOME`, cache, and process group. Do not install external CLI skill bundles.
 
-Choose the MCP path when its integrated tool surface is useful:
+### Browser tools
+
+Use the Playwright MCP when you need integrated network, storage, assertion,
+vision or PDF tools:
 
 ```text
 /browser ensure --json
 /mcp profile playwright
 ```
 
-`/browser ensure --json` normalizes the selected browser provider back to `playwright` and returns exact missing dependency guidance when first-run browser friction would otherwise look like “Playwright is not installed”.
+`/browser ensure --json` switches the selected provider to `playwright` and
+reports missing dependencies. `/browser doctor --json` and `/mcp doctor --json`
+report configuration and capabilities. For repeated interactions, an already
+verified CLI can reduce output. See [browser workflows](agent-browser.md)
+and [test scenarios](playwright-ux-scenarios.md).
 
-The default Playwright MCP profile is configured with capability flags for `testing`, `network`, `storage`, `vision`, `devtools`, and `pdf` so the browser tool surface stays broad enough for assertions, auth-state control, canvas fallback, and evidence capture.
+### Connect Miro
 
-Advanced posture:
-- Use the verified `playwright-cli` path first for standard website/application audits and token-efficient repeated interactions.
-- Keep sessions unique and use scoped `close` cleanup.
-- Use Playwright MCP for flows that need integrated network, storage, assertion, vision, or host-managed browser tools.
-- Treat `/browser ensure --json` as the main readiness/remediation step; use `/browser doctor --json` and `/mcp doctor --json` to inspect config, capability coverage, and warnings.
+Use `/mcp enable miro` or `/mcp profile miro` for `https://mcp.miro.com/`.
+The first connection opens Miro OAuth. Select the target team. This config
+stores no token or authorization header. See [Miro’s connection guide](https://developers.miro.com/docs/connecting-to-miro-mcp.md).
 
-Managed MCP names: `context7`, `gh_grep`, `playwright`, `exa_search`, `github`, `miro`, `google-drive`.
-
-The `/mcp` helper edits and reports its own resolved legacy configuration; it does not verify a running service or every OpenCode configuration layer. It refuses status, doctor, and mutations when those resolved layers contain `mcp.servers`, including an ambiguous V1 server named `servers`. Manage native V2 entries in the intended OpenCode configuration and verify the intended service separately. A successful legacy edit alone does not prove a server disconnected.
-
-`firecrawl` is retired and disable-only. `/mcp disable firecrawl` changes only `enabled` on an existing custom entry; it does not create a default or print the custom command or URL. Enable requests fail without rewriting the config.
-
-All managed MCPs start disabled. Enable a targeted profile or individual server when needed.
-
-Alias shortcuts: `ghgrep` -> `gh_grep`, `exa` -> `exa_search`.
-
-Profiles:
-- `minimal` -> disables managed entries in the helper's legacy config
-- `research` -> `context7`, `gh_grep`
-- `context7` -> `context7`
-- `ghgrep` -> `gh_grep`
-- `playwright` -> `playwright`
-- `exa` -> `exa_search`
-- `github` -> `github`
-- `miro` -> `miro`
-- `google-drive` -> `google-drive`
-- `web` -> `playwright`, `exa_search`
-- `all` -> enables all managed MCPs, including Miro
-
-Use `/mcp enable google-drive` for Google Drive or `/mcp profile minimal` to disable managed legacy entries. Use `/mcp enable miro` or `/mcp profile miro` for Miro at `https://mcp.miro.com/`; the first connection opens Miro OAuth and requires selecting the target team. No token or authorization header is stored in this configuration. See Miro's [MCP connection guide](https://developers.miro.com/docs/connecting-to-miro-mcp.md).
-
-## Plugin control inside OpenCode 🎛️
+## Plugin control inside OpenCode 🔧
 
 Managed profiles remove exact retired curated entries from the helper's legacy configuration:
 
@@ -160,8 +153,6 @@ Repository worktree commands own branch and PR lifecycle. Add a third-party plug
 
 ## Concise / caveman mode
 
-Use these directly in OpenCode:
-
 ```text
 /gateway concise status
 /gateway concise doctor
@@ -183,8 +174,6 @@ Supported modes: `off`, `lite`, `full`, `ultra`, `review`, `commit`.
 - `/gateway concise default <mode>` changes the repo-level sidecar default for future sessions in the current repo.
 
 ## KVForge native connect
-
-Use these directly in OpenCode:
 
 ```text
 /kvforge-models --json
@@ -208,7 +197,8 @@ Quick taxonomy:
 
 ## Design and image workflows 🎨
 
-Use these directly in OpenCode:
+Use `/ox-design` to plan an asset and `/image` to create it. See the
+[design workflow](image-design-workflow.md) for provider and output choices.
 
 ```text
 /ox-design --goal "explore a calmer onboarding direction"
@@ -244,8 +234,6 @@ Use `/ox-ux` or `/browser` when the real implemented UI needs browser-first vali
 
 
 ## Notification control inside OpenCode 🔔
-
-Use these directly in OpenCode:
 
 ```text
 /notify status
@@ -314,7 +302,8 @@ The gateway's isolated executable-version probe also uses this runner. `MY_OPENC
 
 ## Session digest inside OpenCode 🧾
 
-Use these directly in OpenCode:
+Use `/digest show` to read the latest summary. Run a manual digest only
+after excluding other digest and index writers for the entire operation.
 
 ```text
 /digest run --reason manual
@@ -349,7 +338,9 @@ When `--run-post` is used, digest also evaluates `post_session` config and store
 
 ## Session index and handoff inside OpenCode 📚
 
-Use these directly in OpenCode:
+Start with `/session list` to find a conversation. For a short summary
+and suggested next steps, use `/session handoff` with the latest session
+or pass `--id`. Use `--launch-cwd` for another worktree and `--fork` to branch.
 
 ```text
 /session list --json
@@ -373,7 +364,8 @@ output uses `session_index_duplicate_id`; redacted handoff reports the fixed
 `session_index_unavailable` error. This read-time check is not proof of
 uniqueness in other artifacts or after a later write.
 
-`/session handoff` emits a concise continuation summary for the latest indexed session (or a specific `--id`) with suggested next actions. Use `--launch-cwd` to generate a ready-to-run reopen command for a target worktree, and add `--fork` when you want the resumed session to branch from the current one.
+<details>
+<summary><strong>Diagnose a stale session, repair permissions or verify a runtime backup</strong></summary>
 
 `/session doctor` inspects the active digest and session index without changing them. `/session repair-sidecars` previews permission repairs and exits nonzero while a repair is needed. Add `--apply` to narrow a safe current-user-owned regular single-link file to `0600`. The command never changes content, inode identity, quarantine artifacts, lock files, or directories. It refuses aliases, unsafe targets, and modes such as `0400` that would require adding owner permissions. If one target changes before a later repair fails, the result reports `partial=true` and does not restore permissive bits.
 
@@ -409,7 +401,9 @@ they return.
 
 If `/digest run` detects a corrupt session index, it leaves the active bytes unchanged and exits nonzero. When source and destination safety checks pass, it stores an owner-only hash-addressed copy under `${XDG_STATE_HOME:-~/.local/state}/my_opencode/quarantine/session-index` and reports stable recovery metadata; collisions or unsafe paths fail closed without claiming preservation. Set `MY_OPENCODE_SESSION_INDEX_QUARANTINE_DIR` only to another private location outside active configuration. Stop index writers, inspect any reported local copy/checksum, repair or replace the active index from a verified source, then run `/digest run --reason manual` and `/session doctor --json`. Session readers never create quarantine artifacts; `--redact` failures expose only `session_index_unavailable`.
 
-If you inspect the runtime SQLite store directly, see `docs/runtime-db-schema.md` for the current table layout, JSON paths, and safe query patterns.
+For direct inspection, see the [runtime database schema](runtime-db-schema.md).
+
+</details>
 
 ## Delivery and release readiness
 
@@ -441,11 +435,22 @@ Use the focused store dashboard when one diagnosis must cover every local persis
 /doctor sqlite --json
 ```
 
-The JSON contract contains four stable store keys: `runtime_history`, `session_sidecars`, `shared_memory`, and `codememory`. Runtime history and sidecars are collected from one `/session doctor` scan; shared memory is opened through its read-only preview path; Codememory is checked through `oc plan doctor` in the current worktree. The command never creates a missing database. `FAIL` takes precedence over `WARN`, and warnings remain a successful process exit so operators can inspect a new or not-yet-initialized store without treating it as corruption. Use each store's `quick_fixes` only through its owner command; never hand-edit a SQLite file.
+| Store in the JSON report | Source |
+| --- | --- |
+| `runtime_history` and `session_sidecars` | One `/session doctor` scan |
+| `shared_memory` | Read-only preview |
+| `codememory` | `oc plan doctor` in this worktree |
+
+The command never creates a missing database. `FAIL` takes precedence
+over `WARN`. Warnings exit successfully so an uninitialized store isn’t
+mistaken for corruption. Use `quick_fixes` through the owning command;
+never hand-edit a SQLite file.
 
 ## Shared memory inside OpenCode 🧠
 
-Use these directly in OpenCode:
+`/memory` stores notes locally. `/memory-lifecycle` maintains the same
+SQLite database, `~/.config/opencode/my_opencode/runtime/shared_memory.db`
+by default.
 
 ```text
 /memory add --title "Release decision" --content "Use release-train rollups first" --tags release,ops --json
@@ -463,13 +468,39 @@ Use these directly in OpenCode:
 /memory-lifecycle migrate --apply --json
 ```
 
-`/memory` stores durable local shared memory in `~/.config/opencode/my_opencode/runtime/shared_memory.db` by default. `/memory-lifecycle` operates on that same SQLite-backed runtime for stats, export, import, cleanup, compression, restore, migration, and doctor flows. Import validates the complete export, including both active and archived row containers, before opening SQLite or creating the pre-import export. A valid apply publishes the pre-import export atomically, then holds one writer transaction for the database backup and row writes; database changes roll back if import fails. Import responses identify `transaction_outcome`, `commit_attempted`, and the published `backup_path` so recovery decisions remain explicit. Schema migration defaults to read-only preview; it accepts only the known versionless/v0 schema and requires explicit `--apply` to write the v1 marker. Unknown/future or structurally incompatible stores fail before WAL, DDL, FTS, or data writes. Preview cleanup/compression with `--dry-run`; combine a validated `--scope` with an exact `--namespace` when narrowing the operation. Preview samples contain local IDs and remain sensitive even though they exclude memory content. Export to a private path before broad apply, then use `restore --id` for one archived memory or import the verified export for full rollback. Lifecycle operations do not create automatic exports. If a failure reports `transaction_outcome: unknown`, inspect/export current state before retrying because the commit may already be durable.
+### Preview, apply and recover
 
-`/memory promote` ingests high-signal local artifacts into shared memory from digests, session index state, workflow history, claims state, and saved doctor reports without calling external services. Selected digest and session-index inputs are securely loaded before the shared-memory database is opened. Unsafe, malformed, oversized, or database-aliased sidecars fail before SQLite creates or changes the database, WAL, SHM, or journal. The command also derives internal `memory-ref:` links between related promoted memories where shared session context is available, so recall and handoff flows can carry deterministic session-linked relationships in the returned payloads.
+1. **Preview** cleanup and compression with `--dry-run`. Narrow the operation
+   with a validated `--scope` and exact `--namespace`. Samples omit memory
+   content but still contain sensitive local IDs.
+2. **Export** to a private path before broad changes. Don’t assume an automatic
+   export. Use `restore --id` for one archived note or import a verified export
+   for a full rollback.
+3. **Check the outcome** of an import: `transaction_outcome`, `commit_attempted`
+   and `backup_path`. If the outcome is `unknown`, inspect and export current
+   state before retrying. The commit may already be durable.
+
+Import validates both active and archived rows before opening SQLite. On
+apply, it publishes a pre-import export atomically and runs the database backup
+and writes in one transaction. Database changes roll back if import fails.
+
+Migration previews by default. Only the known versionless/v0 schema can accept
+the v1 marker with `--apply`. Unknown, newer or incompatible stores fail before
+WAL, DDL, FTS or data writes.
+
+### Promote a local record
+
+`/memory promote` reads local digests, the session index, workflow history,
+claims and saved doctor reports without external requests. It adds `memory-ref:`
+links between notes that share session context. Unsafe, malformed, oversized
+or database-aliased digest and index files fail before SQLite can create or
+change the database, WAL, SHM or journal.
 
 ## Claims and workflow coordination 🧩
 
-Use these directly in OpenCode:
+See the [operator playbook](operator-playbook.md) for common sequences.
+Read the [background restrictions](#background-restrictions) before using
+commands that interact with jobs.
 
 ```text
 /claims claim issue-101 --by agent:orchestrator --json
@@ -541,6 +572,8 @@ Use these directly in OpenCode:
 `/intent preview|apply` is the explicit manual intake coordinator. The MVP accepts fresh add-only proposals with at most ten combined records and links, rejects title collisions, writes a private prepared receipt, and applies the deterministic graph fragment through one idempotent Codememory batch operation. It does not enable automatic chat hooks or task execution.
 Operator-only binary, config, state-directory, and actor overrides are environment variables documented in `docs/specs/intent-control-plane.md`; `/intent` does not accept executable or state-path overrides as command arguments.
 
+### Background restrictions
+
 **Background safety hold:** Do not run live `/bg enqueue`, `start`, `run`,
 `cancel`, `reconcile`, or `cleanup`, including workflows such as
 `/start-work-bg` and `/start-work --background` that enqueue indirectly. A
@@ -585,11 +618,31 @@ Enqueue, start, run, and cancel can also trigger stale-job cleanup implicitly.
 Other background artifact reads and writes still use stored paths without
 established ownership or pathname-race guarantees.
 
-`/workflow swarm` is the initial swarm prototype on top of current runtime contracts. It creates inspectable multi-lane plans using `workflow`, `claims`, `agent-pool`, and `reservation` state. Each lane now carries explicit `depends_on` metadata, `path_scopes`, and reservation/access metadata. Read-only lanes are explicitly marked with `reservation_mode: reservation-safe-read`, while write-capable lanes stay `writer-reserved`. You can also author a custom lane graph with `--graph-file`, as long as the graph is acyclic and lane metadata is valid. Write-capable custom lanes may also carry `lease_identity` to pin activation to a specific expected lease owner. `handoff` and `rebalance` mutate lane ownership safely, `accept-handoff` activates a handoff-pending lane and can enqueue controlled background work only for a narrow allowlist (`make validate|selftest|install-test`, `python3 scripts/selftest.py`, `python3 scripts/doctor_command.py`), and `complete-lane`/`fail-lane` add explicit lane outcome transitions with swarm-level progress summaries, follow-up guidance, explicit failure-recovery policy, and deterministic auto-progression of the next planned lane into `handoff-pending` when no other lane is active. Failed lanes can now be `reset-lane` back to `planned`, `retry-lane` into `handoff-pending`, or `resolve-failure` to execute the currently recommended recovery action automatically. Coordination remains conservative; dependency-satisfied read-only lanes can activate in parallel only when reservation-safe read guarantees are present and lane `path_scopes` do not overlap. A tiny write-capable parallel allowlist is now enabled for disjoint `implement` lanes only when lease-backed writer guarantees are present, dependencies are satisfied, writer `path_scopes` do not overlap, and the activating owner matches both the reservation lease owner and any lane-level `lease_identity`. All other write-capable lanes remain serialized. `/reservation set` does not auto-mint lease fields; lease-backed writer guarantees must be supplied explicitly.
+### Swarm lanes
+
+`/workflow swarm` builds a plan from workflows, claims, the agent pool and
+reservations. A **lane** is one unit of work with dependencies (`depends_on`),
+paths (`path_scopes`) and access rules. A custom `--graph-file` must be
+acyclic and include valid lane metadata.
+
+| Transition | Effect |
+| --- | --- |
+| `handoff`, `rebalance` | Change lane ownership. |
+| `accept-handoff` | Activate a pending lane. The [background hold](#background-restrictions) applies even to allowlisted jobs. |
+| `complete-lane`, `fail-lane` | Record the result and next action. If no lane remains active, the next planned lane moves to `handoff-pending`. |
+| `reset-lane`, `retry-lane` | Return a failed lane to `planned` or `handoff-pending`, respectively. |
+| `resolve-failure` | Perform the recommended recovery action. |
+
+Parallel lanes require satisfied dependencies and disjoint paths.
+Readers need `reservation-safe-read`. Writers use `writer-reserved` and
+run serially except for allowlisted `implement` lanes: the activating owner
+must match the reservation lease and any custom `lease_identity`.
+Supply lease fields explicitly; `/reservation set` doesn’t generate them.
+
+The background allowlist is limited to `make validate`, `make selftest`,
+`make install-test`, `python3 scripts/selftest.py` and `python3 scripts/doctor_command.py`.
 
 ## Post-session hook inside OpenCode ✅
-
-Use these directly in OpenCode:
 
 ```text
 /post-session status
@@ -615,8 +668,6 @@ Typical flow:
 
 ## Notification policy profiles inside OpenCode 🛡️
 
-Use these directly in OpenCode:
-
 ```text
 /notify policy status
 /notify policy help
@@ -629,8 +680,6 @@ Use these directly in OpenCode:
 `/notify policy` applies policy presets while writing policy metadata under `policy` and channel posture under `notify`.
 
 ## Plugin gateway controls 🔌
-
-Use these directly in OpenCode:
 
 ```text
 /gateway status
@@ -664,10 +713,12 @@ Notes:
 - `/gateway doctor --json` includes `hook_diagnostics` and reuses a fingerprinted successful direct-loader smoke for up to 15 minutes; cache entries contain only allowlisted status fields.
 - `/gateway doctor --fresh --json` bypasses that cache and runs the real loader smoke once; use it after changing the OpenCode runtime or when diagnosing loader state.
 - `/gateway doctor --deep --json` runs uncached, loader-only direct and tuple contract probes in isolated temporary homes. It never runs legacy serve/model probes, never reads or changes the direct-loader cache, and returns only allowlisted status fields. `--deep` and `--fresh` are mutually exclusive.
-- `/gateway continuation report --json` summarizes recent `todo-continuation-enforcer` audit events so you can see reason codes, stages, and affected sessions quickly.
-- `/gateway continuation report --json` now also exposes `assistant_message_open_todo_events` so you can spot intermediate assistant replies that landed while todos were still open.
-- after a session with audit enabled and a compatible gateway active, `/gateway continuation report` summarizes recorded `todo-continuation-enforcer` activity.
-- parity and naming differences vs upstream are tracked in `docs/upstream-divergence-registry.md`.
+- `/gateway continuation report --json` summarizes audited `todo-continuation-enforcer` events by reason, stage and session. `assistant_message_open_todo_events` counts replies made while tasks were still open.
+- See the [upstream differences](upstream-divergence-registry.md) for naming and behavior changes.
+
+<details>
+<summary><strong>Opt into event audits and interpret hook latency</strong></summary>
+
 - `scripts/opencode_session.sh` defaults gateway event audit to `0`. Set `MY_OPENCODE_GATEWAY_EVENT_AUDIT=1` before launch to opt in, and optionally override the path with `MY_OPENCODE_GATEWAY_EVENT_AUDIT_PATH`. The wrapper's rotation settings apply when auditing is active.
 - set `MY_OPENCODE_GATEWAY_DISPATCH_SAMPLE_RATE=<n>` to reduce noisy dispatch audit events (`message.*`, `session.*`, transform dispatch); `1` logs every event, default is `20`.
 
@@ -677,14 +728,12 @@ Each completed window keeps only fixed latency buckets and aggregate outcome cou
 
 Window rollover queues bounded background publication and never waits for audit I/O in hook dispatch. Loss counters are cleared only after the whole aggregate batch is written; rejected queues and failed writes carry into the next successful batch. Process exit can still discard the active partial window or queued records before that acknowledgement is durable. `hook_dispatch_latency.measurement_incomplete=true` means a series, detached window, or audit batch was dropped, rejected, or failed and the displayed measurement is not qualified for optimization. Status recomputes percentiles from the histogram and elapsed share from the persisted event-class denominator before accepting a record. It deduplicates the latest valid series from the active audit file only, returns at most 50, and exposes `runtime_collector_active=null` because the status process cannot assert how the live plugin initialized. Audit rotation applies to these records. To reset local history, stop OpenCode before deleting the active gateway audit and any rotated backups; that deletion removes all gateway audit history, not only latency aggregates.
 
-Debug and troubleshooting guidance:
-- gateway event audit is off by default, including through `scripts/opencode_session.sh`; set `MY_OPENCODE_GATEWAY_EVENT_AUDIT=1` before launch only when event traces are needed.
-- with audit enabled, expect small extra CPU/file-I/O overhead and log growth; this is not a direct model token-cost increase by itself.
-- after diagnosis, disable audit again to reduce background noise and disk churn.
+Auditing adds CPU and file I/O overhead and grows the log. Disable it
+after diagnosis to reduce disk activity.
+
+</details>
 
 ## Delegation health summary 🧪
-
-Use these directly in OpenCode:
 
 ```text
 /delegation-health status
@@ -719,8 +768,6 @@ Gateway hook diagnostics fields (`--json`):
 
 ## Telemetry forwarding inside OpenCode 📡
 
-Use these directly in OpenCode:
-
 ```text
 /telemetry status
 /telemetry help
@@ -746,15 +793,14 @@ For your LangGraph setup, default endpoint target is `http://localhost:3000/open
 
 ## Recommended flow map
 
-- `/delivery` -> recommended day-to-day issue delivery surface
-- `/workflow` -> lower-level engine behind reusable workflow runs
-- `/autopilot` -> open-ended autonomous execution surface
-- `/autoflow` -> public deterministic plan-file execution surface
-- `/intent` -> bounded read-only research, proposal-only planning, and explicit Codememory reconciliation
-- `/autopilot` and `/autoflow` share the same task-graph mental model; prefer `/autopilot` for open-ended objectives and `/autoflow` for plan-file-driven work
-- `/ox-*` provides a stable custom prompt-pack namespace for reusable automation expansions such as UX audits, review/improve loops, ship readiness, task bootstrap, and session wrap-up
-
-- compatibility aliases are listed below; keep operator guidance canonical-first
+| Goal | Command |
+| --- | --- |
+| Deliver an issue from claim to close | `/delivery` |
+| Run a reusable sequence | `/workflow` |
+| Work toward an open-ended objective | `/autopilot` |
+| Execute a plan file deterministically | `/autoflow` |
+| Research a request and propose tasks before updating Codememory | `/intent` |
+| Reuse a prompt for design, review or shipping | [`/ox-*`](#ox-prompt-pack-namespace) |
 
 ### Task Graph And Bounded Frontier
 
@@ -796,7 +842,7 @@ Use `ox` when you want a short custom prefix that expands into a repeatable exec
 /ox-refactor --scope scripts/ox_command.py
 ```
 
-Detailed contracts and ecosystem notes: `docs/ox-command-pack.md`
+See the [OX command pack](ox-command-pack.md) for details.
 
 Natural-language routing examples:
 
@@ -818,68 +864,105 @@ Continuation/iteration controls stay canonical under the existing loop surface:
 
 ## Complete slash-command index
 
-This index is sourced from `opencode.json` and is used as the complete catalog reference.
+Source: [`optional/commands.json`](../optional/commands.json). These are
+capabilities, not a sequence to run. Check the [safety holds](quickstart.md#safety-holds-for-optional-tools)
+before using optional tools.
+
+[Setup](#setup-and-integrations) · [Planning](#planning-and-coordination) · [Delivery](#editing-and-delivery) · [Memory](#sessions-and-memory) · [Diagnostics](#diagnostics-and-policy) · [Prompts](#prompt-packs)
+
+### Setup and integrations
 
 ```text
-/agent-doctor - Validate custom agent contracts and runtime discovery
-/agent-catalog - Explore runtime agent catalog and per-agent guidance (list|explain|doctor)
-/audit - Inspect runtime audit trail (status|list|report|export|doctor)
-/auto-slash - Detect and preview natural-language slash intents
-/autopilot - Continue current task autonomously with autopilot guardrails
-/autoflow - Run deterministic plan execution flow (start|status|report|resume|doctor)
-/agent-pool - Manage manual runtime capacity registry and lifecycle controls (spawn|list|health|drain|logs|doctor); capacity registration does not start workers, and `/bg` remains the execution backend
-/continuation-stop - Stop active continuation loops and disable auto-resume
-/bg - Manage background jobs as the execution backend (start|status|list|read|cancel|reconcile|cleanup|doctor)
-/browser - Manage browser automation provider profile (status|profile|doctor)
-/budget - Manage execution budget controls (status|profile|override|doctor)
-/changes - Explain local change narrative for handoff/release notes (explain|--since)
-/claims - Manage collaborative issue claims and handoffs (claim|handoff|accept-handoff|reject-handoff|release|expire-stale|status|list|doctor)
-/checkpoint - Manage checkpoint snapshots and runtime rollback (create|restore|list|show|prune|doctor)
-/config - Backup/restore and sanitize OpenCode config files (status|layers|backup|list|restore|sanitize|safe-start)
-/daemon - Manage observability daemon controls (start|stop|status|tick|summary|doctor)
-/delivery - Run unified delivery transactions (start|status|handoff|close|doctor)
-/delegation-health - Summarize delegation health and detect routing drift (status|doctor)
-/devtools - Manage external productivity tools (status|doctor|install|hooks-install)
-/digest - Generate, show, or diagnose session digests (run|show|doctor)
-/doctor - Run diagnostics, SQLite store health, and reason-code registry export
-/gateway - Manage gateway runtime controls (status|enable|disable|doctor|watchdog|continuation report|tune memory|recover memory|protection)
-/governance - Manage governance policy profiles and authorizations (status|profile|authorize|revoke|doctor)
-/health - Show repo health score and drift insights
-/hook-learning - Run hook learning loop controls (pre-command|post-command|route|metrics|doctor)
-/hooks - Manage safety hooks (status|help|enable|disable|run)
-/hotfix - Run incident hotfix controls with strict close gating, followup linking, and followup-open previews (start|status|close|postmortem|remind|doctor)
-/init-deep - Initialize hierarchical AGENTS.md scaffolding for current repo
-/intent - Research, plan, preview and apply bounded intent proposals (research|plan|schema|preview|apply|doctor)
-/learn - Capture and manage reusable task knowledge (capture|review|publish|search|doctor)
-/mcp - Manage MCP usage (status|help|doctor|profile|enable|disable)
-/memory - Manage shared memory content (add|find|recall|pin|summarize|promote|doctor)
-/memory-lifecycle - Manage memory lifecycle ops (stats|cleanup|compress|restore|export|import|migrate|doctor) with scoped dry-run previews
-/model-routing - Manage model routing (status|set-category|resolve|trace|recommend)
-/notify - Manage notification controls (status|profile|enable|disable|channel)
-/nvim - Manage Neovim OpenCode integration (status|doctor|snippet|install|uninstall)
-/ox - Namespace catalog, diagnostics, and ecosystem links for the `/ox-*` prompt-pack family
-/ox-debug - Expand a debug-and-fix execution contract with reproduction and regression focus
-/ox-refactor - Expand a safe refactor execution contract with bounded scope and validation cues
-/ox-review - Expand an end-to-end code review and improvement execution contract
-/ox-ship - Expand a ship-readiness validation and PR-prep execution contract
-/ox-start - Expand a task-bootstrap execution contract with worktree and scope cues
-/ox-ux - Expand a browser-first UX audit and polish execution contract
-/ox-wrap - Expand a session wrap-up and handoff execution contract
-/plan - Compatibility/internal wrapper for plan execution flows (run|status|doctor); prefer /autoflow
-/plugin - Manage plugin usage (status|doctor|setup-keys|profile|enable|disable)
-/post-session - Manage post-session hook config (status|enable|disable|set)
-/pr-review - Run PR review copilot analysis with checklist output
-/reservation - Manage file reservation state for parallel writer guardrails (status|set|clear|export)
-/review - Run local review pass with diagnostics and checklist artifacts/findings (local|apply-checklist|doctor)
-/refactor-lite - Run safe refactor workflow backend
-/release-train - Run release-train workflow controls (status|prepare|draft|rollup|publish with optional --profile docs-only|runtime)
-/resume - Manage runtime recovery controls (status|now|smart|disable)
-/rules - Inspect conditional rules (status|explain|disable-id|enable-id|doctor)
-/safe-edit - Plan semantic safe-edit execution (status|plan|doctor)
-/session - Inspect indexed sessions (list|show|search|handoff|doctor)
-/ship - Run release intent preflight, readiness diagnostics, delivery/release context summaries, and policy-aware reviewer routing (doctor|create-pr)
-/stack - Apply cross-command profile bundles
-/telemetry - Manage telemetry forwarding (status|doctor|profile|enable|disable|set)
-/todo - Inspect todo compliance state (status|enforce)
-/workflow - Run reusable workflow templates and swarm planning (run|validate|list|status|resume|stop|swarm|template|doctor)
+/agent-catalog    List or explain agents
+/agent-doctor     Check contracts and discovery
+/browser          Choose a browser provider
+/config           Inspect layers, back up or restore config
+/devtools         Manage external tools (restrictions apply)
+/gateway          Configure guards and the watchdog
+/image            Set preferences and generate images
+/init-deep        Create nested AGENTS.md files
+/kvforge-connect  Connect to a running KVForge server
+/kvforge-models   List discovered model mappings
+/mcp              Choose servers and profiles
+/model-routing    Resolve or trace model selection
+/notify           Select channels and notification policy
+/nvim             Configure Neovim integration
+/plugin           Inspect and manage legacy plugins
+/stack            Apply settings across commands
 ```
+
+### Planning and coordination
+
+```text
+/agent-pool         Register capacity without starting workers
+/auto-slash         Preview a command from natural language
+/autoflow           Execute a plan file
+/autopilot          Continue an open-ended task
+/bg                 Manage background jobs (restrictions apply)
+/budget             Inspect or override an execution budget
+/claims             Claim, hand off or release an issue
+/continuation-stop  Stop loops and disable auto-resume
+/intent             Research, plan and preview task proposals
+/plan               Compatibility wrapper; prefer /autoflow
+/reservation        Reserve paths for parallel writers
+/todo               Check outstanding work
+/workflow           Run templates and plan swarm lanes
+```
+
+### Editing and delivery
+
+```text
+/changes        Explain changes for a handoff or release
+/delivery       Start, hand off or close issue delivery
+/hotfix         Track an incident and its follow-ups
+/pr-review      Review a pull request with a checklist
+/refactor-lite  Run a scoped refactor
+/release-train  Prepare, draft, roll up or publish a release
+/review         Review local edits with V1 diagnostics
+/safe-edit      Plan semantic edits
+/ship           Check readiness and prepare a pull request
+```
+
+### Sessions and memory
+
+```text
+/checkpoint        Create or restore a snapshot
+/digest            Show or generate a session digest
+/learn             Capture and publish reusable knowledge
+/memory            Add, find, recall or pin notes
+/memory-lifecycle  Preview cleanup, export or restore notes
+/post-session      Configure an end-of-session hook
+/resume            Inspect or trigger runtime recovery
+/session           Search sessions or prepare a handoff
+```
+
+### Diagnostics and policy
+
+```text
+/audit              Inspect or export the audit trail
+/daemon             Manage the observability daemon
+/delegation-health  Check delegation and routing drift
+/doctor             Diagnose runtime and SQLite stores
+/governance         Set policy and manage authorizations
+/health             Inspect repo health and drift
+/hook-learning      Inspect hook routing and metrics
+/hooks              Configure and run safety hooks
+/rules              Explain or toggle conditional rules
+/telemetry          Configure telemetry forwarding
+```
+
+### Prompt packs
+
+```text
+/ox           Browse the prompt catalog
+/ox-debug     Reproduce a bug and verify a fix
+/ox-design    Plan assets and image prompts
+/ox-refactor  Scope and validate a refactor
+/ox-review    Review and improve a change
+/ox-ship      Prepare a pull request
+/ox-start     Set up a worktree and task scope
+/ox-ux        Audit an interface in the browser
+/ox-wrap      Prepare a session handoff
+```
+
+[↑ Back to the index](#complete-slash-command-index) · [V2 commands](tooling-quick-ref.md) · [All guides](index.md)

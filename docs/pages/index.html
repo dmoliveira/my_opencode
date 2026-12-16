@@ -1,280 +1,173 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>my_opencode Docs Hub</title>
-    <meta
-      name="description"
-      content="my_opencode docs hub with quickstart, command handbook, wiki, and support links."
-    />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&display=swap"
-      rel="stylesheet"
-    />
-    <style>
-      :root {
-        --bg: #0f172a;
-        --bg-soft: #1e293b;
-        --card: #0b1220;
-        --text: #f8fafc;
-        --muted: #cbd5e1;
-        --accent: #14b8a6;
-        --accent-2: #f59e0b;
-        --ring: rgba(20, 184, 166, 0.35);
-      }
-
-      * {
-        box-sizing: border-box;
-      }
-
-      body {
-        margin: 0;
-        font-family: "Space Grotesk", sans-serif;
-        color: var(--text);
-        background:
-          radial-gradient(circle at 20% 10%, rgba(20, 184, 166, 0.2), transparent 35%),
-          radial-gradient(circle at 80% 20%, rgba(245, 158, 11, 0.18), transparent 40%),
-          linear-gradient(180deg, var(--bg), #020617 70%);
-        min-height: 100vh;
-      }
-
-      .wrap {
-        width: min(980px, 92vw);
-        margin: 0 auto;
-        padding: 32px 0 56px;
-      }
-
-      .hero {
-        border: 1px solid rgba(203, 213, 225, 0.2);
-        background: linear-gradient(145deg, rgba(15, 23, 42, 0.9), rgba(30, 41, 59, 0.85));
-        border-radius: 20px;
-        padding: 28px;
-        box-shadow: 0 14px 36px rgba(2, 6, 23, 0.45);
-      }
-
-      .hero h1 {
-        margin: 0 0 10px;
-        font-size: clamp(1.9rem, 4.6vw, 2.8rem);
-        letter-spacing: -0.02em;
-      }
-
-      .hero p {
-        margin: 0;
-        color: var(--muted);
-        max-width: 72ch;
-      }
-
-      .badges {
-        margin-top: 16px;
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-      }
-
-      .badges img {
-        height: 22px;
-      }
-
-      .support {
-        margin-top: 18px;
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-        text-decoration: none;
-        color: #052e2b;
-        background: linear-gradient(120deg, var(--accent), #2dd4bf);
-        border-radius: 999px;
-        padding: 12px 18px;
-        font-weight: 700;
-        box-shadow: 0 0 0 0 var(--ring);
-        transition: box-shadow 160ms ease, transform 160ms ease;
-      }
-
-      .support:hover {
-        transform: translateY(-1px);
-        box-shadow: 0 0 0 8px var(--ring);
-      }
-
-      .grid {
-        margin-top: 22px;
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-        gap: 14px;
-      }
-
-      .card {
-        border: 1px solid rgba(203, 213, 225, 0.2);
-        border-radius: 14px;
-        background: color-mix(in srgb, var(--card) 86%, #111827);
-        padding: 16px;
-      }
-
-      .card h2 {
-        margin: 0 0 8px;
-        font-size: 1.05rem;
-      }
-
-      .card p {
-        margin: 0;
-        color: var(--muted);
-      }
-
-      .card a {
-        margin-top: 12px;
-        display: inline-block;
-        color: #99f6e4;
-        text-decoration: none;
-        font-weight: 600;
-      }
-
-      .foot {
-        margin-top: 18px;
-        color: #94a3b8;
-        font-size: 0.92rem;
-      }
-      body { background: #09121c; line-height: 1.55; }
-      .wrap { width: min(1140px, 92vw); }
-      .mast { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
-      .mast strong { font: 700 1.15rem ui-monospace, monospace; }
-      .mast strong span { color: #7ce8c9; }
-      .mast a, a.support { color: #afeeda; font-weight: 600; }
-      .hero {
-        background: linear-gradient(90deg, #0d202b 31%, #0d202ba1 58%, transparent 93%),
-          url("my_opencode.webp") right center / 72% auto no-repeat, #0d202b;
-        padding: clamp(1.35rem, 4.5vw, 4.2rem); box-shadow: none;
-      }
-      .hero h1 { font-size: clamp(2.7rem, 5.3vw, 4.65rem); line-height: .98; letter-spacing: -.055em; max-width: 12ch; }
-      .hero p { max-width: min(44%, 40ch); margin: 1.25rem 0; color: #e0ebf2; }
-      .start { display: inline-flex; align-items: center; min-height: 46px; padding: .7rem 1.15rem; font-weight: 700; background: #8af1ce; color: #071e21; border-radius: .65rem; text-decoration: none; }
-      a.support { padding-inline: 0; background: none; margin: .6rem 0 0 1rem; }
-      .grid { gap: 1rem; margin-top: 1.25rem; counter-reset: guide; }
-      .grid .card { padding: 1.3rem; display: flex; flex-direction: column; background: #101e2b; border-radius: 1rem; position: relative; }
-      .grid .card::before { counter-increment: guide; content: "0" counter(guide) " /"; font: 600 .84rem ui-monospace, monospace; color: #efbc85; }
-      .grid .card h2 { font-size: 1.24rem; margin: .8rem 0 0; }
-      .grid .card p { color: #bdcdd8; margin-bottom: 1.5rem; }
-      .grid .card a { margin-top: auto; }
-      .grid .card a::after { content: ""; position: absolute; inset: 0; }
-      .grid .card:is(:hover,:focus-within) { border-color: #7ce8c9; background: #142939; }
-      :focus-visible { outline: 3px solid #ffbc76; outline-offset: 4px; }
-      @media (max-width: 760px) {
-        .hero { background: linear-gradient(transparent, #0d202b 36vw), url("my_opencode.webp") center -6vw / 100% auto no-repeat, #0d202b; padding-top: 34vw; }
-        .hero p { max-width: 100%; }
-        a.support { margin-left: 0; display: block; }
-        .wrap { padding-top: 1rem; }
-      }
-      .command-desk {
-        position: relative; width: 92%; margin: -2rem auto 2rem; padding: 1.25rem;
-        background: #08131f; border: 1px solid #34645e; border-radius: 1rem;
-        box-shadow: 0 1rem 2.8rem #050b1655;
-      }
-      .command-desk h2 { margin: 0; font-size: 1.15rem; }
-      .command-desk p { margin: .35rem 0 1rem; color: #b6cbd9; font-size: .95rem; }
-      .command-desk .modes, .command-desk .line { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
-      .command-desk button { cursor: pointer; padding: .6rem .85rem; min-height: 42px; color: #cbdae5; background: #162638; font: 600 .93rem "Space Grotesk", sans-serif; border: 1px solid #31475a; border-radius: .5rem; }
-      .command-desk button[aria-pressed=true] { color: #a1fadd; background: #133836; border-color: #6bdab9; }
-      .command-desk .line { margin-block: 1rem .5rem; padding: .5rem .6rem .5rem 1rem; justify-content: space-between; background: #020a11; border-radius: .65rem; }
-      .command-desk code { color: #90f3d5; font: 600 clamp(.93rem, 2vw, 1.16rem) ui-monospace, monospace; }
-      .command-desk code::before { content: "› "; color: #f5b673; }
-      .command-desk small { color: #d9e6ee; font-size: .9rem; }
-      .command-desk .copy { background: #8af1ce; color: #092221; font-weight: 700; }
-      .command-desk button:hover { border-color: #96ffe2; }
-      .badges { justify-content: center; margin-top: 2rem; }
-      .hero { padding-bottom: 4rem; }
-      @media (max-width: 620px) {
-        .command-desk { width: 96%; padding: 1rem; }
-        .command-desk .modes { display: grid; grid-template-columns: 1fr 1fr; }
-        .command-desk .line { padding: .7rem; }
-        .command-desk .copy { flex: 1 0 auto; }
-        .hero { padding-bottom: 2.7rem; }
-      }
-    </style>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#08131f">
+    <title>OpenCode field guide · my_opencode</title>
+    <meta name="description" content="Set up the lean OpenCode V2 profile, find a command and follow guides for reviews, checks, tasks and handoffs.">
+    <meta property="og:title" content="OpenCode field guide · my_opencode">
+    <meta property="og:image" content="https://dmoliveira.github.io/my_opencode/my_opencode.webp">
+    <meta property="og:image:alt" content="A lamplit coding desk overlooking the city at night">
+    <link rel="icon" href="mark.svg" type="image/svg+xml">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&amp;display=swap">
+    <link rel="stylesheet" href="guide.css">
+    <script src="commands.js" defer></script>
   </head>
-  <body>
-    <main class="wrap">
-      <header class="mast">
-        <strong><span aria-hidden="true">&gt;_</span> my_opencode</strong>
-        <a href="https://github.com/dmoliveira/my_opencode">GitHub ↗</a>
-      </header>
-      <section class="hero">
-        <h1>OpenCode field guide.</h1>
-        <p>
-          Set up the tools, find a slash command or follow a workflow from the project wiki.
-        </p>
+  <body id="top">
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+      <nav class="wrap" aria-label="Main">
+        <a class="brand" href="#top"><img src="mark.svg" width="34" height="34" alt="">my<span>_</span>opencode</a>
+        <a href="#guides">Guides</a>
+        <a href="#commands">Commands</a>
+        <a class="reference" href="https://github.com/dmoliveira/my_opencode/blob/main/docs/tooling-quick-ref.md">Reference <span aria-hidden="true">↗</span></a>
+        <a class="repo" href="https://github.com/dmoliveira/my_opencode" aria-label="GitHub repository">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5a12 12 0 0 0-3.793 23.385c.6.11.82-.26.82-.577l-.015-2.234c-3.338.726-4.042-1.61-4.042-1.61-.546-1.385-1.334-1.754-1.334-1.754-1.09-.745.083-.73.083-.73 1.205.084 1.84 1.237 1.84 1.237 1.07 1.834 2.808 1.304 3.492.997.107-.775.418-1.305.762-1.605-2.665-.303-5.466-1.332-5.466-5.932 0-1.31.468-2.38 1.235-3.221-.124-.304-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23a11.5 11.5 0 0 1 6.01 0c2.29-1.552 3.298-1.23 3.298-1.23.653 1.652.242 2.872.118 3.176.77.841 1.234 1.912 1.234 3.22 0 4.612-2.806 5.626-5.478 5.923.43.371.815 1.104.815 2.224l-.013 3.485c0 .32.216.694.824.576A12 12 0 0 0 12 .5Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+      </nav>
+    </header>
 
-        <a class="start" href="https://github.com/dmoliveira/my_opencode/blob/main/docs/quickstart.md">Start setup →</a>
-        <a class="support" href="https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00" target="_blank" rel="noopener noreferrer">Support this project</a>
-      </section>
-
-      <section class="command-desk" aria-labelledby="desk-title" hidden>
-        <h2 id="desk-title">Find a slash command</h2>
-        <p>For installs with the optional V1 templates enabled. Choose a task to see the command.</p>
-        <div class="modes">
-          <button data-command="/mcp status" data-note="Check which MCP servers are configured." aria-pressed="true">MCP status</button>
-          <button data-command="/plugin status" data-note="See which plugins are enabled." aria-pressed="false">Plugins</button>
-          <button data-command="/digest show" data-note="Read the latest session digest." aria-pressed="false">Last session</button>
-          <button data-command="/memory recall --json" data-note="View recalled notes in JSON format." aria-pressed="false">Memory</button>
+    <main id="main">
+      <div class="hero">
+        <img class="studio" src="my_opencode.webp" width="960" height="480" alt="" fetchpriority="high">
+        <div class="wrap">
+          <h1>OpenCode<br><span>field guide</span><i>.</i></h1>
+          <p>Set up the lean V2 profile, review your changes and pick up where you left off.</p>
+          <div class="actions">
+            <a class="primary" href="https://github.com/dmoliveira/my_opencode/blob/main/docs/quickstart.md">
+              Get started
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+            </a>
+            <a href="#commands">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m10-1h7"/></svg>
+              Find a command
+            </a>
+          </div>
         </div>
-        <div class="line"><code></code><button class="copy" aria-live="polite">Copy</button></div>
-        <small aria-live="polite"></small>
-      </section>
-
-      <section class="grid" aria-label="documentation links">
-        <article class="card">
-          <h2>Quickstart</h2>
-          <p>Install and first-run checklist for a clean setup.</p>
-          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/quickstart.md">Open quickstart</a>
-        </article>
-
-        <article class="card">
-          <h2>Command Handbook</h2>
-          <p>Canonical slash-command catalog and usage reference.</p>
-          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/command-handbook.md">Open handbook</a>
-        </article>
-
-        <article class="card">
-          <h2>Flow Plans</h2>
-          <p>Versioned plan docs and milestone tracking history.</p>
-          <a href="https://github.com/dmoliveira/my_opencode/tree/main/docs/plan">Open plan docs</a>
-        </article>
-
-        <article class="card">
-          <h2>Wiki</h2>
-          <p>Auto-synced project wiki pages published from docs automation.</p>
-          <a href="https://github.com/dmoliveira/my_opencode/wiki">Open wiki</a>
-        </article>
-      </section>
-
-      <div class="badges" aria-label="project badges">
-        <img alt="CI" src="https://img.shields.io/github/actions/workflow/status/dmoliveira/my_opencode/ci.yml?branch=main&label=CI" />
-        <img alt="Release" src="https://img.shields.io/github/v/release/dmoliveira/my_opencode?label=latest%20release" />
-        <img alt="License" src="https://img.shields.io/github/license/dmoliveira/my_opencode" />
-        <img alt="Repo size" src="https://img.shields.io/github/repo-size/dmoliveira/my_opencode" />
       </div>
+
+      <section class="wrap" id="guides" aria-labelledby="guide-title">
+        <div class="section-head">
+          <h2 id="guide-title">Workflow guides</h2>
+          <a class="more" href="https://github.com/dmoliveira/my_opencode/blob/main/docs/index.md">All guides <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="cards">
+          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/lean-tools.md#review-a-change">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8.5 15l2.5 2.5 5-5"/></svg>
+            <h3>Review &amp; checks</h3>
+            <p>Inspect a Git diff and run the tests your changes need.</p>
+          </a>
+          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/ideas.md">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9Zm1 4h4m-2-5v-5l-2-2m2 2 2-2"/></svg>
+            <h3>Ideas &amp; tasks</h3>
+            <p>Capture an idea while you work and see which tasks are ready.</p>
+          </a>
+          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/persistent-mode.md">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v5h5M3 10a9 9 0 1 1 1 7m8-10v5l3 2"/></svg>
+            <h3>Persistent mode</h3>
+            <p>Set a goal, monitor CI or change permissions for a session.</p>
+          </a>
+          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/lean-tools.md#hand-off-work">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h18m-5-5 5 5-5 5m5 5H3m5-5-5 5 5 5"/></svg>
+            <h3>Session handoffs</h3>
+            <p>Summarize a chat or recover a saved task with Codememory.</p>
+          </a>
+          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/parallel-wt-playbook.md">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M12 4v16m0-8h10M5 9l2 2-2 2"/></svg>
+            <h3>Worktrees &amp; panes</h3>
+            <p>Isolate edits on a branch and track live jobs in tmux.</p>
+          </a>
+          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/lean-tools.md#context-pressure-and-cache-reuse">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
+            <h3>Context &amp; cache</h3>
+            <p>Check how much room is left and where tokens went.</p>
+          </a>
+        </div>
+      </section>
+
+      <section class="wrap" id="commands" aria-labelledby="command-title">
+        <div class="section-head">
+          <h2 id="command-title">Command finder</h2>
+          <label class="search" hidden>
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input type="search" aria-label="Search all commands" placeholder="Search all commands…" autocomplete="off">
+          </label>
+        </div>
+        <div class="filters" role="group" aria-label="Command source" hidden></div>
+        <p class="results" role="status"></p>
+        <div class="commands">
+          <section>
+            <h3>V2 profile</h3>
+            <ul>
+              <li><code>/review</code> <span>Review uncommitted edits with a read-only agent.</span></li>
+              <li><code>/check plan</code> <span>Preview the checks for your branch without running them.</span></li>
+              <li><code>/check</code> <span>Validate branch commits and local changes.</span></li>
+              <li><code>/handoff</code> <span>Summarize this conversation for the next session.</span></li>
+              <li><code>/pickup</code> <span>Read the current worktree’s task with Codememory.</span></li>
+            </ul>
+            <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/quickstart.md#native-v2-profile">Install the lean profile</a>
+          </section>
+          <section>
+            <h3>Built-in</h3>
+            <ul>
+              <li><code>/btw Why did that fail?</code> <span>Ask a side question without adding to chat history.</span></li>
+              <li><code>/fork</code> <span>Start a separate conversation from an earlier message.</span></li>
+              <li><code>/new</code> <span>Start a fresh session.</span></li>
+              <li><code>/models</code> <span>Choose a model in the V2 terminal.</span></li>
+            </ul>
+            <a href="https://opencode.ai/docs/cli/tui/">Explore the OpenCode terminal</a>
+          </section>
+          <section>
+            <h3>V2 plugins</h3>
+            <ul>
+              <li><code>/idea pending</code> <span>Find ideas awaiting intake or retry in the <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/ideas.md#enable">ideas plugin</a>.</span></li>
+              <li><code>/tasks</code> <span>Browse open tasks with the ideas plugin, without a model call.</span></li>
+              <li><code>/persistent</code> <span>Choose a goal, continuous work or monitoring in the <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/persistent-mode.md#enable">persistent plugin</a>.</span></li>
+              <li><code>/permissions status</code> <span>Check session and global access in the persistent plugin.</span></li>
+            </ul>
+            <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/index.md#optional-v2-tools">Compare optional tools</a>
+          </section>
+          <section>
+            <h3>Shell</h3>
+            <ul>
+              <li><code>make lean-v2-config</code> <span>Print the native V2 profile from the repository root.</span></li>
+              <li><code>make check-changed</code> <span>Run the checks for this branch and local edits.</span></li>
+              <li><code>make code-context</code> <span>Show a code outline without calling a model.</span></li>
+              <li><code>make context BRIEF=1 CACHE=1</code> <span>Inspect token use and cache reuse in a V2 session.</span></li>
+            </ul>
+            <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/tooling-quick-ref.md">Open the shell reference</a>
+          </section>
+          <section>
+            <h3>V1 templates</h3>
+            <ul>
+              <li><code>/mcp status</code> <span>List configured MCP servers.</span></li>
+              <li><code>/plugin status</code> <span>See which plugins are enabled.</span></li>
+              <li><code>/digest show</code> <span>Read the latest session digest.</span></li>
+              <li><code>/memory recall --json</code> <span>View recalled notes as JSON.</span></li>
+            </ul>
+            <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/command-handbook.md">Open the optional V1 handbook</a>
+          </section>
+        </div>
+        <p class="copy-status" role="status"></p>
+      </section>
     </main>
-    <script type="module">
-      const desk = document.querySelector('.command-desk');
-      const choices = desk.querySelectorAll('[data-command]');
-      const line = desk.querySelector('code');
-      const copy = desk.querySelector('.copy');
-      function select(choice) {
-        choices.forEach(button => button.setAttribute('aria-pressed', String(button === choice)));
-        line.textContent = choice.dataset.command;
-        desk.querySelector('small').textContent = choice.dataset.note;
-        copy.textContent = 'Copy';
-      }
-      choices.forEach(button => button.onclick = () => select(button));
-      copy.onclick = async () => {
-        const value = line.textContent;
-        try {
-          await navigator.clipboard.writeText(value);
-          if (line.textContent === value) copy.textContent = 'Copied';
-        } catch { copy.textContent = 'Select text to copy'; }
-      };
-      select(choices[0]);
-      desk.hidden = false;
-    </script>
+
+    <footer class="wrap">
+      <div class="badges">
+        <a href="https://github.com/dmoliveira/my_opencode/actions/workflows/ci.yml"><img height="20" alt="CI status on main" src="https://img.shields.io/github/actions/workflow/status/dmoliveira/my_opencode/ci.yml?branch=main&amp;label=CI&amp;style=flat-square&amp;labelColor=152436&amp;color=b7afff"></a>
+        <a href="https://github.com/dmoliveira/my_opencode/releases/latest"><img height="20" alt="Latest release" src="https://img.shields.io/github/v/release/dmoliveira/my_opencode?label=release&amp;style=flat-square&amp;labelColor=152436&amp;color=ffbf89"></a>
+        <a href="https://github.com/dmoliveira/my_opencode/blob/main/LICENSE"><img height="20" alt="MIT license" src="https://img.shields.io/badge/license-MIT-8fc9ff?style=flat-square&amp;labelColor=152436"></a>
+      </div>
+      <a id="wiki" hidden href="https://github.com/dmoliveira/my_opencode/wiki">Wiki</a>
+      <a href="https://github.com/dmoliveira/my_opencode/tree/main/docs/plan">Plans</a>
+      <a href="https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00">Support <span aria-hidden="true">♡</span></a>
+      <a href="#top">Back to top ↑</a>
+    </footer>
   </body>
 </html>

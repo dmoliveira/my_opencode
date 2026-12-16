@@ -1,24 +1,25 @@
 # OpenCode V2 ideas, tasks and Codememory sidebar
 
-Use the optional [idea plugin](../plugin/persistent-v2/idea/README.md) to
-capture follow-up work and track it in Codememory. [Enable the plugin](#enable),
-[check pending ideas](#check-progress) or [browse tasks](#browse-tasks).
+[Enable](#enable) · [First use](#first-use) · [Check progress](#check-progress) · [Sidebar](#codememory-sidebar) · [Browse tasks](#browse-tasks) · [Recovery](#failures-and-recovery)
 
-Send a self-contained request from the session you're working in:
+The optional [idea plugin](../plugin/persistent-v2/idea/README.md) turns
+`/idea` requests into Codememory tasks while you work. Use `/tasks` to
+browse without a model call. For an immediate answer about this chat,
+use [`/btw`](quickstart.md#side-questions).
+
+## Capture an idea
+
+Send one self-contained request from the session you’re working in:
 
 ```text
 /idea Add CSV download to the orders page, including the active filters
 /idea p1 Investigate why the build cache misses after a worktree move
 /idea p0 Fix the import regression blocking today's release
 /idea p3 Consider a compact layout for narrow terminals
-/idea pending
-/idea status
-/tasks session
 ```
 
 The terminal confirms capture, then shows created or matched task IDs. You
-can keep typing while GPT-6 Luna plans. Use `/btw` instead for an immediate
-answer about the chat. `/idea` turns questions into investigation tasks.
+can keep typing while GPT-6 Luna plans. Questions become investigation tasks.
 The command accepts plain text up to 2,000 characters; include the relevant
 names and constraints because Luna doesn't see the conversation or files.
 New work defaults to **P2**. Use `p3` explicitly to keep it in the manual

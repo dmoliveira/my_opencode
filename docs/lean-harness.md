@@ -1,5 +1,16 @@
 # Lean harness measurements
 
+Looking for commands? Start with the [quick reference](tooling-quick-ref.md).
+This notebook records how the workflows were tested and what the results mean.
+
+| Question | Evidence |
+| --- | --- |
+| How do I reproduce a comparison? | [Paired runs](#paired-flow-benchmark) · [Matched coding tasks](#matched-coding-tasks) · [Model routing](#model-routing) |
+| Which checks and reviews save time? | [Local checks](#local-check-selection) · [Review pilot](#historical-review-pilot) · [Read-only routing](#read-only-routing) |
+| How do I spend fewer tokens? | [Prompt cache](#prompt-cache) · [Cache triage](#cache-triage) · [Long sessions](#long-sessions) |
+| When should I split work? | [Overlapping waits](#overlapping-waits) · [Worker review](#worker-verification-and-review) · [Checkout handoffs](#local-checkout-handoffs) |
+| What do integrations cost? | [CLI startup](#session-cli-startup) · [Codememory](#opt-in-codememory-integration) · [Plugins](#standalone-plugin-overhead) · [Runtime checks](#runtime-checks) |
+
 ## Paired flow benchmark
 
 Use the updated shared checkout (override `shared` for a separate worktree).
@@ -608,7 +619,7 @@ flagged the candidate-first trial for a 158 ms latency increase.
 ### Whole sections or a full attachment
 
 Use the short record directly. If a longer guide contains a few known
-sections, select them locally with [`--whole`](quickstart.md#complete-blocks-for-a-handoff)
+sections, select them locally with [`--whole`](lean-tools.md#complete-blocks-for-a-handoff)
 and include the reviewed result once. This keeps the source ranges and
 omits per-line numbers. An oversized selection fails before printing any
 source, so a partial section cannot be mistaken for the complete one.
@@ -706,10 +717,11 @@ drops context only if that shows more hits. Explicit `--context N` keeps
 the previous behavior. Use it when the answer is *beside* the literal.
 
 ```sh
-python3 scripts/code_context.py focus scripts/lean_context.py tests/test_lean_context.py docs/quickstart.md --literal=--cache --literal=--totals
+python3 scripts/code_context.py focus scripts/lean_context.py tests/test_lean_context.py docs/lean-tools.md --literal=--cache --literal=--totals
 ```
 
-At `772784a1` this lookup showed 12 of 14 matching lines in 3,052 bytes.
+At `772784a1` (when these examples lived in `docs/quickstart.md`), this
+lookup showed 12 of 14 matching lines in 3,052 bytes.
 The adaptive page kept all 14 in 2,763 bytes. On the same revision, 430
 nonempty lookups covered Python returns and assertions, Markdown command
 examples, paired implementations and tests, and CLI flags across files.
@@ -1032,7 +1044,7 @@ fell from 1,648 to 1,408 tokens (14.6%) and total tokens from 1,714 to
 exercising error paths. It shows completed Python reports with the same
 failure numbers as `--view checks`. Use `checks` for a mixed build where
 compiler or setup diagnostics also matter. Both support live commands and
-[saved log replay](quickstart.md#filter-large-command-results).
+[saved log replay](lean-tools.md#replay-a-failure).
 
 In one 14,370-byte validation log, `checks` included five unrelated lines
 from setup and test fixtures. With the same 2,400-byte budget, `unittest`
@@ -1194,7 +1206,7 @@ in 118 bytes; use `ci` when the status of each job matters. The old
 For a multi-file or multi-hunk Git patch, `--view diff` keeps change
 samples when they fit and switches to an index when they would be clipped.
 Each hunk has a patch row followed by its old and new Git ranges.
-Use [the file number and patch row](quickstart.md#filter-large-command-results)
+Use [the file number and patch row](lean-tools.md#inspect-a-large-diff)
 to inspect a change in the saved log, even after the checkout moves on.
 
 On the last 20 first-parent merges through `0e266501`, the same 1,200-byte
@@ -1400,7 +1412,7 @@ separate invocations, faster in all 12 alternating pairs (macOS/Python 3.12).
 
 ### Checking an activated merge
 
-Keep the raw JSON from the [open PR snapshot](quickstart.md#filter-large-command-results)
+Keep the raw JSON from the [open PR snapshot](lean-tools.md#verify-a-pull-request)
 with `changedFiles` and `files`. After a two-parent merge and local update,
 pass the full merge ID from the host to the shared checker from `aa42cdfe`:
 
@@ -3276,7 +3288,7 @@ uncached tokens are counted separately under `Unpaired input`.
 Both cache views add detail when the **largest individual** gap reaches
 2,048 tokens, regardless of its percentage. The first tied step wins.
 The next read is shown only for an immediately comparable successor.
-The full profile report uses a different [overlap estimate](quickstart.md#context-pressure-and-cache-reuse)
+The full profile report uses a different [overlap estimate](lean-tools.md#compare-the-installed-profile)
 that also considers verified decreases. On a seven-step fixture, rejecting
 a compaction, a repeated sequence number and a contradictory delta removed
 three false positives (4/6 → 1/3 flagged pairs).
