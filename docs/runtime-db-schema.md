@@ -42,7 +42,7 @@ Treat these persisted values as sensitive:
 - working directories, session IDs, plan IDs, plan paths, and digest/index/quarantine paths;
 - reasons, branches, branch headers, Git status previews, and change counts;
 - plan status, resume hints, interruption details, timestamps, and event history;
-- post-session command text and results;
+- post-session command text and results in older digests;
 - quarantine checksums, byte counts, and local recovery metadata.
 
 Local doctor and recovery output may include paths, modes, reason codes, quarantine checksums, and byte counts. It is intended for the operator on the same machine. Only the fixed projections from `python3 scripts/session_command.py search --redact` and `python3 scripts/session_command.py handoff --redact` are share-safe. Do not copy unredacted doctor, digest, index, handoff, or quarantine output into tickets or chat.

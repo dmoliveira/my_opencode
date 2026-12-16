@@ -1,23 +1,15 @@
 from __future__ import annotations
 
 import json
-import sys
 import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS_DIR = REPO_ROOT / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
-
-from playwright_defaults import PLAYWRIGHT_MCP_COMMAND
-from render_lean_v2 import render
 
 
 class ManagedRuntimePolicyTest(unittest.TestCase):
     def test_native_profile_preserves_catalog_without_enabling_integrations(self) -> None:
-        profile = render()
-        self.assertEqual(profile, self._config())
+        profile = self._config()
         self.assertFalse(profile.keys() & {"plugin", "command", "agent", "permission", "provider", "small_model", "autoupdate"})
         for name, provider in profile["providers"].items():
             self.assertFalse(provider.keys() & {"npm", "options"})
@@ -48,7 +40,7 @@ class ManagedRuntimePolicyTest(unittest.TestCase):
         return json.loads((REPO_ROOT / "opencode.json").read_text(encoding="utf-8"))
 
     def test_native_cache_breakpoints_only_cover_claude_routes(self) -> None:
-        providers = render()["providers"]
+        providers = self._config()["providers"]
         for name, provider in providers.items():
             for model_id, model in provider["models"].items():
                 with self.subTest(provider=name, model=model_id):
@@ -81,7 +73,11 @@ class ManagedRuntimePolicyTest(unittest.TestCase):
         playwright = mcp["playwright"]
         self.assertEqual("local", playwright["type"])
         self.assertIs(playwright["disabled"], True)
-        self.assertEqual(list(PLAYWRIGHT_MCP_COMMAND), playwright["command"])
+        self.assertEqual(
+            ["npx", "-y", "@playwright/mcp@0.0.86", "--isolated",
+             "--caps=testing,network,storage,vision,devtools,pdf"],
+            playwright["command"],
+        )
 
     def test_no_automatic_specialist_or_command_pack_discovery(self) -> None:
         config = self._config()

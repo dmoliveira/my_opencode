@@ -15,13 +15,17 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from check_integrations import check_shared
-from render_lean_v2 import ROOT, render
 
+ROOT = Path(__file__).resolve().parents[1]
 BUCKETS = {
     "codemode", "files", "shell", "agents", "media", "compaction", "notices", "skills",
     "agents_global", "agents_local", "mcp", "cm_catalog", "baseline", "reasoning", "chat",
 }
 LARGE_GAP = 2048
+
+
+def load_profile() -> dict:
+    return json.loads((ROOT / "opencode.json").read_text(encoding="utf-8"))
 
 
 def get(path: str):
@@ -378,7 +382,7 @@ def profile_difference(actual: dict | None, expected: dict) -> str:
 
 def report(config, skills, plugins, mcp, usage, budget: int, runtime_agents=None) -> tuple[list[str], list[str]]:
     lines, warnings = [], []
-    expected = render()
+    expected = load_profile()
     default_agent = expected["default_agent"]
     commands, agents, instructions = {}, set(), set()
     managed = {}

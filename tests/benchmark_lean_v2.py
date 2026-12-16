@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import argparse
 import ast
-import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 from pathlib import Path
@@ -19,7 +17,8 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from render_lean_v2 import render
+from lean_context import load_profile
+from lean_refresh import PROFILE, SHELL, baseline
 
 TASKS = {
     "bug": "Fix _run_git in scripts/changes_command.py so nonzero exits are returned instead of raising. Change only the incorrect boolean.",
@@ -71,30 +70,25 @@ def fixture_files() -> dict[str, bytes]:
 class Profile(NamedTuple):
     name: str
     config: dict
-    files: dict[str, bytes]
+    shell: bytes
 
 
 def profile(revision: str | None = None) -> Profile:
     """Freeze config and instructions once. Only disposable homes vary by run."""
     if revision is None:
         name = "lean"
-        config = render()
-        files = {"lean-shell.md": (ROOT / "instructions/shell_strategy.md").read_bytes()}
+        config = load_profile()
+        shell = (ROOT / "instructions/shell_strategy.md").read_bytes()
     else:
         name = git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}").decode().strip()
-        shell = "instructions/shell_strategy.md"
-        archive = git("archive", "--format=tar", name, "--", "opencode.json", shell, "agent/*.md")
-        # Read only regular members; never extract the archive into the filesystem.
-        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tree:
-            data = {m.name: tree.extractfile(m).read() for m in tree if m.isfile()}
-        config = json.loads(data["opencode.json"])
-        files = {path: body for path, body in data.items() if re.fullmatch(r"agent/[\w.-]+\.md", path)}
-        files[f"my_opencode/{shell}"] = data[shell]
-        if (ROOT / "AGENTS.md").is_file():
-            files["my_opencode/AGENTS.md"] = (ROOT / "AGENTS.md").read_bytes()
-    for key in ("provider", "providers", "mcp", "plugin", "plugins", "permission", "small_model"):
+        snapshot = baseline(name)
+        config = json.loads(snapshot[PROFILE])
+        shell = snapshot[SHELL]
+    if not {"agents", "commands", "permissions"} <= config.keys():
+        raise ValueError("select a revision with the native V2 profile")
+    for key in ("providers", "mcp", "plugins"):
         config.pop(key, None)
-    return Profile(name, config, files)
+    return Profile(name, config, shell)
 
 
 def in_scope(project: Path, initial: dict[Path, bytes], task: str) -> bool:
@@ -245,11 +239,9 @@ def run(task: str, model: str, fixtures: dict[str, bytes], selected: Profile, ho
             initial[source] = original.replace("check=False", "check=True", 1).encode()
             source.write_bytes(initial[source])
 
-        base = home / ".config/opencode"
-        for name, contents in selected.files.items():
-            target = base / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(contents)
+        base = home / SHELL.parent
+        base.mkdir(parents=True)
+        (home / SHELL).write_bytes(selected.shell)
 
         # Task-specific permissions belong to this disposable home alone.
         config = selected.config.copy()
@@ -325,7 +317,7 @@ if __name__ == "__main__":
     parser.add_argument("--model", required=True, help="baseline model, e.g. provider/model#variant")
     order_options(parser)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--baseline", default="0eb16bbd", help="Git revision for a profile comparison")
+    mode.add_argument("--baseline", default="0629111e", help="Git revision with a native V2 profile")
     mode.add_argument("--candidate-model", help="compare two models using the lean profile on both sides")
     subset = parser.add_mutually_exclusive_group()
     subset.add_argument("--task", choices=[*TASKS, *LOOKUPS], action="append", help="repeat to select tasks")
