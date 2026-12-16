@@ -154,6 +154,14 @@ function untrackedStateDigest(root: string, trackedDiff: Buffer): string {
 }
 
 export function captureGitStateFingerprint(directory: string): GitStateFingerprint | null {
+  return captureFingerprint(directory, false)
+}
+
+export function capturePersistedEvidenceFingerprint(directory: string): GitStateFingerprint | null {
+  return captureFingerprint(directory, true)
+}
+
+function captureFingerprint(directory: string, requireEvidenceFile: boolean): GitStateFingerprint | null {
   const cwd = directory.trim()
   if (!cwd) {
     return null
@@ -162,11 +170,19 @@ export function captureGitStateFingerprint(directory: string): GitStateFingerpri
     const root = gitBytes(cwd, ["rev-parse", "--show-toplevel"])
       .toString("utf-8")
       .trim()
+    if (!root) {
+      return null
+    }
+    if (requireEvidenceFile) {
+      // Stop on absence. The reader still validates the file and exact
+      // worktree state after fingerprinting, even if the file is replaced.
+      lstatSync(resolve(root, EVIDENCE_RELATIVE_PATH))
+    }
     const head = gitBytes(root, ["rev-parse", "--verify", "HEAD"])
       .toString("utf-8")
       .trim()
       .toLowerCase()
-    if (!root || !/^[a-f0-9]{40,64}$/.test(head)) {
+    if (!/^[a-f0-9]{40,64}$/.test(head)) {
       return null
     }
     const stagedDiff = gitBytes(root, [

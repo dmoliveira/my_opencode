@@ -2267,6 +2267,37 @@ scanner and smoke subprocesses with a local CLI fixture, including cache
 hits, forced refresh, deep checks, a failed probe and recovery. Another
 42 pairs matched configuration results, file contents and modes.
 
+### Missing validation evidence
+
+Autopilot, `/start-work` and Gateway now ask Git for the worktree root
+before looking for `.opencode/runtime/validation-evidence.json`. If the
+file is absent and no session evidence can apply, the lookup can report
+missing proof without reading HEAD, diffs or untracked files. The next
+lookup checks again. A file's presence never counts as proof: the reader
+still verifies the current Git fingerprint and checks the ledger before
+accepting evidence. Session-only evidence also requires a fresh fingerprint.
+
+On macOS against `694ff742`, paired tests alternated order in a clean
+repository and one with a tracked edit and 128 untracked files (2 MiB).
+Python 3.11, 3.12 and 3.14 ran fresh CLI processes with warm bytecode and
+a fixed clock. Node 26 ran the loaded `done-proof-enforcer` hook directly.
+These results are for missing ledgers, with one Git process per lookup
+instead of five:
+
+| Workflow | Faster pairs | Median paired wall change | Summed wall time, s |
+| --- | ---: | ---: | ---: |
+| Autopilot start | 48/48 | −30.7% | 5.534 → 3.873 |
+| Autopilot go, two lookups | 48/48 | −43.0% | 8.043 → 4.650 |
+| Start-work, required test missing | 47/48 | −29.9% | 6.021 → 4.213 |
+| Gateway completion hook | 48/48 | −82.3% | 1.316 → 0.230 |
+
+Outputs, exit codes and resulting files matched, including blocked
+completion. With current or stale ledgers, all five Git calls ran.
+Median changes were +0.5% across 144 CLI pairs and +2.3% across 48 hook
+pairs. Follow-up controls showed no consistent slowdown: 96 start-work
+pairs measured +0.4% and 144 hook pairs −1.3%, versus +1.2% and −1.3%
+respectively when both sides ran the baseline.
+
 ### Autopilot routing
 
 `/autopilot` needs the current Gateway plugin capabilities to choose

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { captureGitStateFingerprint, sameGitState, } from "./git-state.js";
+import { captureGitStateFingerprint, capturePersistedEvidenceFingerprint, sameGitState, } from "./git-state.js";
 const MAX_EVIDENCE_BYTES = 1024 * 1024;
 const evidenceBySession = new Map();
 function emptyEvidence() {
@@ -255,7 +255,7 @@ export function validationEvidence(sessionId, directory = "") {
     return fingerprint ? evidenceForFingerprint(record, fingerprint) : emptyEvidence();
 }
 export function worktreeValidationEvidence(directory) {
-    const fingerprint = captureGitStateFingerprint(directory);
+    const fingerprint = capturePersistedEvidenceFingerprint(directory);
     if (!fingerprint) {
         return emptyEvidence();
     }
@@ -294,11 +294,18 @@ export function missingValidationMarkers(sessionId, markers, directory = "") {
     return computeMissing(validationEvidence(sessionId, directory), markers);
 }
 export function validationEvidenceStatus(sessionId, markers, directory = "") {
-    const fingerprint = captureGitStateFingerprint(directory);
+    const sessionRecord = evidenceBySession.get(sessionId.trim());
+    // Only canonical nonempty requirements have the same missing result
+    // for an unavailable fingerprint and an empty ledger in a valid repo.
+    const persistedOnly = !sessionRecord && markers.length > 0 &&
+        markers.every((marker) => marker !== "" && marker === marker.trim().toLowerCase());
+    const fingerprint = persistedOnly
+        ? capturePersistedEvidenceFingerprint(directory)
+        : captureGitStateFingerprint(directory);
     if (!fingerprint) {
         return { missing: [...markers], source: "none" };
     }
-    const sessionSnapshot = evidenceForFingerprint(evidenceBySession.get(sessionId.trim()), fingerprint);
+    const sessionSnapshot = evidenceForFingerprint(sessionRecord, fingerprint);
     const sessionMissing = computeMissing(sessionSnapshot, markers);
     if (sessionMissing.length === 0) {
         return { missing: [], source: "session" };

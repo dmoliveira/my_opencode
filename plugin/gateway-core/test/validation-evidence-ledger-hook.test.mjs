@@ -280,6 +280,52 @@ test("repository changes during validation discard evidence", async () => {
   }
 })
 
+test("absent worktree evidence needs only root discovery, and a miss is never cached", () => {
+  const directory = createGitDirectory()
+  const trace = join(directory, ".git", "trace.jsonl")
+  const previous = process.env.GIT_TRACE2_EVENT
+  try {
+    const nested = join(directory, "src")
+    mkdirSync(nested)
+    writeFileSync(join(nested, "new.txt"), "untracked\n")
+    process.env.GIT_TRACE2_EVENT = trace
+    assert.deepEqual(validationEvidenceStatus("no-proof", ["test"], nested), {
+      missing: ["test"],
+      source: "none",
+    })
+    assert.equal(worktreeValidationEvidence(nested).test, false)
+    const commands = readFileSync(trace, "utf8").trim().split("\n")
+      .map((line) => JSON.parse(line))
+      .filter((event) => event.event === "start")
+      .map((event) => event.argv.slice(1))
+    assert.deepEqual(commands, [["rev-parse", "--show-toplevel"], ["rev-parse", "--show-toplevel"]])
+
+    assert.equal(markValidationEvidence("proof", ["test"], nested).test, true)
+    assert.equal(validationEvidenceStatus("no-proof", ["test"], nested).source, "worktree")
+    rmSync(join(directory, ".opencode", "runtime", "validation-evidence.json"))
+    assert.equal(validationEvidenceStatus("proof", ["test"], nested).source, "session")
+    writeFileSync(join(nested, "new.txt"), "changed\n")
+    assert.equal(validationEvidenceStatus("proof", ["test"], nested).source, "none")
+  } finally {
+    if (previous === undefined) delete process.env.GIT_TRACE2_EVENT
+    else process.env.GIT_TRACE2_EVENT = previous
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("missing evidence preserves marker normalization and empty requirements", () => {
+  const directory = createGitDirectory()
+  try {
+    assert.deepEqual(validationEvidenceStatus("mixed", [" Test ", "", "LINT"], directory), {
+      missing: ["test", "lint"],
+      source: "none",
+    })
+    assert.deepEqual(validationEvidenceStatus("mixed", [], directory), { missing: [], source: "session" })
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 test("worktree fallback is valid only for the byte-identical repository state", async () => {
   const directory = createGitDirectory()
   try {

@@ -17,6 +17,7 @@ import { dirname, resolve } from "node:path"
 
 import {
   captureGitStateFingerprint,
+  capturePersistedEvidenceFingerprint,
   type GitStateFingerprint,
   sameGitState,
 } from "./git-state.js"
@@ -328,7 +329,7 @@ export function validationEvidence(sessionId: string, directory = ""): Validatio
 }
 
 export function worktreeValidationEvidence(directory: string): ValidationEvidenceSnapshot {
-  const fingerprint = captureGitStateFingerprint(directory)
+  const fingerprint = capturePersistedEvidenceFingerprint(directory)
   if (!fingerprint) {
     return emptyEvidence()
   }
@@ -382,14 +383,18 @@ export function validationEvidenceStatus(
   markers: string[],
   directory = "",
 ): { missing: string[]; source: ValidationEvidenceSource } {
-  const fingerprint = captureGitStateFingerprint(directory)
+  const sessionRecord = evidenceBySession.get(sessionId.trim())
+  // Only canonical nonempty requirements have the same missing result
+  // for an unavailable fingerprint and an empty ledger in a valid repo.
+  const persistedOnly = !sessionRecord && markers.length > 0 &&
+    markers.every((marker) => marker !== "" && marker === marker.trim().toLowerCase())
+  const fingerprint = persistedOnly
+    ? capturePersistedEvidenceFingerprint(directory)
+    : captureGitStateFingerprint(directory)
   if (!fingerprint) {
     return { missing: [...markers], source: "none" }
   }
-  const sessionSnapshot = evidenceForFingerprint(
-    evidenceBySession.get(sessionId.trim()),
-    fingerprint,
-  )
+  const sessionSnapshot = evidenceForFingerprint(sessionRecord, fingerprint)
   const sessionMissing = computeMissing(sessionSnapshot, markers)
   if (sessionMissing.length === 0) {
     return { missing: [], source: "session" }

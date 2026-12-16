@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -49,9 +50,32 @@ class CompletionGateEvidenceTest(unittest.TestCase):
         )
         return json.loads(completed.stdout)
 
+    def test_missing_ledger_blocks_without_diffing_or_reading_untracked_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.create_repo(Path(tmp))
+            nested = repo / "src"
+            nested.mkdir()
+            (nested / "new.txt").write_text("untracked\n", encoding="utf-8")
+            with patch.object(
+                completion_gates, "run_bounded", wraps=completion_gates.run_bounded
+            ) as probe:
+                result = completion_gates.evaluate_completion_gates(
+                    {"required_validation": ["test"]}, directory=nested
+                )
+            self.assertEqual("FAIL", result["result"])
+            self.assertEqual(["validation:test", "marker:test"], result["blockers"])
+            self.assertEqual({}, result["evidence"])
+            self.assertEqual(
+                ["completion_git_repo_root"],
+                [call.kwargs["operation"] for call in probe.call_args_list],
+            )
+
     def test_node_written_evidence_is_validated_by_python_for_exact_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = self.create_repo(Path(tmp))
+            nested = repo / "src"
+            nested.mkdir()
+            self.assertEqual({}, completion_gates.load_validation_snapshot(nested))
             module_url = (
                 REPO_ROOT
                 / "plugin/gateway-core/dist/hooks/validation-evidence-ledger/evidence.js"
@@ -63,7 +87,7 @@ class CompletionGateEvidenceTest(unittest.TestCase):
                 str(repo),
             )
             self.assertTrue(result["test"])
-            snapshot = completion_gates.load_validation_snapshot(repo)
+            snapshot = completion_gates.load_validation_snapshot(nested)
             self.assertTrue(snapshot["test"])
 
             (repo / "tracked.txt").write_text("changed\n", encoding="utf-8")
