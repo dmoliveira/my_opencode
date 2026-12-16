@@ -52,6 +52,16 @@ MIX = ('return tools.assets.mix({path:"assets/mix.wav",tracks:['
 REPEAT = MIX.replace("gain:0.25", "gain:0.25,repeat:24")
 BAD_REPEATS = ('return (await Promise.allSettled([0,1.5,"3",null].map((repeat,i)=>tools.assets.mix({'
                'path:`assets/bad-${i}.wav`,tracks:[{path:"clips/bed.wav",repeat}]})))).map(x=>x.status)')
+BAD_NUMBERS = [
+    'tools.assets.sound({path:"assets/bad-bpm.wav",notes:"G4",bpm:null})',
+    'tools.assets.sfx({path:"assets/bad-duration.wav",effect:"pop",seconds:NaN})',
+    'tools.assets.sfx({path:"assets/bad-seed.wav",effect:"click",seed:"7"})',
+    'tools.assets.mix({path:"assets/bad-start.wav",tracks:[{path:"clips/cue.wav",at:Infinity}]})',
+    'tools.assets.mix({path:"assets/bad-gain.wav",tracks:[{path:"clips/cue.wav",gain:null}]})',
+]
+if "speech" in TERMS:
+    BAD_NUMBERS.append('tools.assets.speech({path:"assets/bad-rate.wav",text:"Test.",wpm:"180"})')
+CHECK_NUMBERS = "return (await Promise.allSettled([" + ",".join(BAD_NUMBERS) + "])).map(x=>x.status)"
 # Before per-track repeats, 24 plays and a cue need an intermediate WAV
 # to stay within 16 tracks. Both workflows fit in one execute call.
 STAGED = ('const bed=await tools.assets.mix({path:"assets/bed.wav",'
@@ -296,9 +306,10 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         assert all(field in outputs[0] for field in ("tools.assets.mix(", "tracks:", "gain?", "at?")), outputs[0]
         if commands[-1] == REPEAT:
             assert "repeat?: number" in outputs[0], outputs[0]
-    if BAD_REPEATS in commands:
-        assert json.loads(outputs[commands.index(BAD_REPEATS)]) == ["rejected"] * 4
-        assert not list((project / "assets").glob("bad-*.wav"))
+    for check, count in ((BAD_REPEATS, 4), (CHECK_NUMBERS, len(BAD_NUMBERS))):
+        if check in commands:
+            assert json.loads(outputs[commands.index(check)]) == ["rejected"] * count
+            assert not list((project / "assets").glob("bad-*.wav"))
     if saved:
         assert (project / SOURCE).read_text() == LAMP + "\n"
         assert ("base=cyl" in encode(outputs)) == (READ_MODEL in commands)
@@ -502,7 +513,7 @@ if __name__ == "__main__":
                        deny=deny, resource="clips/cue.wav" if deny == "read" else None)
         for deny in (None, "read"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                commands = [MIX_LOOKUP, REPEAT] if deny else [MIX_LOOKUP, BAD_REPEATS, REPEAT]
+                commands = [MIX_LOOKUP, REPEAT] if deny else [MIX_LOOKUP, CHECK_NUMBERS, BAD_REPEATS, REPEAT]
                 replay(Path(tmp), cli, commands, options={}, local_only=True,
                        deny=deny, resource="clips/bed.wav")
         for suffix, deny in (("sculta", None), ("glb", "assets_model"), ("png", "generate_image")):

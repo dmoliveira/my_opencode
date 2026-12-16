@@ -12,6 +12,13 @@ const text = { type: "string" }
 const tones = ["bell", "sine", "chip", "pluck"]
 const effects = ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"]
 
+// Bare optional numbers are coerced before validation: null (including
+// serialized NaN) can disappear and silently select the renderer default.
+// allOf keeps the supplied value intact and the Code Mode signature numeric.
+function numeric(type: "integer" | "number", bounds: { minimum: number, maximum?: number, exclusiveMaximum?: number }) {
+  return { allOf: [{ type, ...bounds }] }
+}
+
 function projectPath(path: string) {
   return path.length > 0 && path.length <= 512 && path.split("/").every(part => /^[\w-][\w. -]*$/.test(part))
 }
@@ -190,13 +197,14 @@ export default Plugin.define({
         { prompt: text, size: text })
       add("sound", `Local music .wav ≤30s 120bpm. Compose song, loop, melody or chime. Tone: ${tones.join(" ")}. ` +
         "C4+G4:2 - D#5:0.5 (+ chord - rest :beats).", "notes", {
-        notes: text, bpm: { type: "number" }, tone: text,
+        notes: text, bpm: numeric("number", { minimum: 30, maximum: 300 }), tone: text,
       }, { key: "tone", values: tones })
-      add("sfx", `UI sound effect or ambience .wav 0.02–30s. FX: ${effects.join(" ")}.`, "effect", {
-        effect: text, seconds: { type: "number" }, seed: { type: "integer" },
+      add("sfx", `UI sound effect or ambience .wav 0.02–30s; uint32 seed. FX: ${effects.join(" ")}.`, "effect", {
+        effect: text, seconds: numeric("number", { minimum: 0.02, maximum: 30 }),
+        seed: numeric("integer", { minimum: 0, maximum: 4294967295 }),
       }, { key: "effect", values: effects })
-      if (speech) add("speech", "macOS TTS narration/voiceover .wav; voice/locale 80–350 wpm.", "text", {
-        text, voice: text, wpm: { type: "integer" },
+      if (speech) add("speech", "macOS TTS narration/voiceover .wav; voice/locale 80–350 integer wpm.", "text", {
+        text, voice: text, wpm: numeric("integer", { minimum: 80, maximum: 350 }),
       })
       add("mix", "Audio mixer .wav soundtrack. at seconds, volume gain 0–4; repeat=plays.", "tracks", {
         tracks: {
@@ -204,10 +212,10 @@ export default Plugin.define({
           items: {
             type: "object", additionalProperties: false, required: ["path"],
             properties: {
-              path: text, at: { type: "number" }, gain: { type: "number" },
-              // A bare optional integer lets Code Mode turn null into one
-              // play and numeric strings into counts before validation.
-              repeat: { allOf: [{ type: "integer", minimum: 1 }] },
+              path: text,
+              at: numeric("number", { minimum: 0, exclusiveMaximum: 120 }),
+              gain: numeric("number", { minimum: 0, maximum: 4 }),
+              repeat: numeric("integer", { minimum: 1 }),
             },
           },
         },

@@ -117,6 +117,11 @@ for a rest and `:beats` for duration (`D5:0.5`). Defaults: one beat, 120 bpm,
 `bell`. Also available: `sine`, `chip`, `pluck`. Limit: 30 seconds, 30–300 bpm,
 512 events and six notes per chord. WAV output is 22,050 Hz mono PCM.
 
+Pass audio settings as numbers, for example `bpm: 120`, not `bpm: "120"`.
+Omit a setting to use its default. Explicit `null`, `NaN` and `Infinity` are
+rejected so a calculation error can't silently change the tempo, duration,
+seed, speech rate, start time or volume.
+
 ## Sound effects
 
 Ask for a click on a button, a whoosh during a transition, or rain behind
@@ -436,9 +441,9 @@ render annotations. The Blender sheet and Sculta preview already matched.
 All ten images retained their original decoded pixels and color data.
 
 For two Brazilian Portuguese cues at 130 and 220 wpm, the default
-`search("assets.speech")` then `Promise.all` used 15,151 tokens in three
-turns. Pinning `["image","speech"]` used 10,076 in two turns (−33.5%),
-but added 69 tokens to an unrelated request. Both pairs of WAVs were
+`search("assets.speech")` then `Promise.all` used 15,139 tokens in three
+turns. Pinning `["image","speech"]` used 10,064 in two turns (−33.5%),
+but added 63 tokens to an unrelated request. Both pairs of WAVs were
 byte-identical. The default idle and image counts stayed the same after
 adding voice controls; a full namespace search went from 538 to 534 tokens.
 
@@ -449,9 +454,9 @@ first when queried by name. Previously, none of the twelve names matched.
 
 | Chime, rain effect and JSON playlist | Lookup result | Total tokens |
 | --- | ---: | ---: |
-| Entire `assets` namespace | 600 | 16,276 |
-| Search by purpose: `chime`, `rain`, `manifest` | 232 | 15,537 |
-| Search by name: `assets.sound`, `assets.sfx`, `assets.json` | 232 | 15,522 |
+| Entire `assets` namespace | 591 | 16,258 |
+| Search by purpose: `chime`, `rain`, `manifest` | 229 | 15,531 |
+| Search by name: `assets.sound`, `assets.sfx`, `assets.json` | 229 | 15,516 |
 
 All three took three turns and produced byte-identical files. In 15
 matched workflows comparing plugin 0.8.0 and 0.9.0, total estimated tokens
@@ -478,6 +483,12 @@ versions took 10,038 vs 9,950 tokens when the tool was known and 15,282
 vs 15,194 with discovery. Each comparison used the same number of turns.
 The repeat option grew the mixer lookup from 88 to 97 tokens, adding 20
 tokens to a two-track task with discovery and none to default idle requests.
+
+Validating numeric inputs before rendering reduced the full catalog from
+600 to 591 tokens. In 15 matched 0.11.0 → 0.11.1 replays, all 26 outputs
+matched byte for byte. Estimated tokens fell from 183,962 to 183,869 with
+36 turns each. Tool time fell from 13.889 to 12.603 seconds overall; four
+individual tasks took up to 0.279 seconds longer.
 
 Scripted calls do not measure model tool-selection accuracy, live image
 quality, provider latency, subscription usage or billing.

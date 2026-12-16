@@ -11,6 +11,9 @@ Repository tags and OpenCode CLI versions are independent.
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
+- **Fixed:** [Audio tools](docs/asset-tools.md#what-the-model-can-use) reject
+  invalid numeric settings instead of silently rendering with default values.
+  Pass numbers directly and omit optional settings to use their defaults.
 - **Added:** [Repeat a WAV track](docs/asset-tools.md#mixing-a-soundtrack) with
   `assets.mix`. Set `repeat` to the total number of plays to loop a clip
   without calculating timestamps or making intermediate files.
