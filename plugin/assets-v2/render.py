@@ -10,21 +10,19 @@ import os
 from pathlib import Path
 import re
 import signal
-import stat
 import struct
-import subprocess
 import sys
 import tempfile
 import wave
 from contextlib import contextmanager
 
+# -I excludes both the working directory and this plugin's bundled modules.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from runtime import AssetError, artifact, run
+
 RATE = 22050
-MAX_BYTES = 32 * 1024 * 1024
-SUFFIX = {"image": ".png", "sound": ".wav", "speech": ".wav", "json": ".json"}
-
-
-class AssetError(Exception):
-    pass
+SUFFIX = {"image": ".png", "sound": ".wav", "speech": ".wav", "json": ".json",
+          "model": (".glb", ".blend", ".obj", ".stl", ".step", ".3mf", ".png", ".sculta")}
 
 
 @contextmanager
@@ -32,7 +30,8 @@ def destination(path: str, kind: str):
     parts = path.split("/")
     if (not path.endswith(SUFFIX[kind]) or len(path) > 512
             or not all(re.fullmatch(r"[\w-][\w. -]*", p, re.ASCII) for p in parts)):
-        raise AssetError(f"Use a new project-relative {SUFFIX[kind]} path.")
+        suffix = "3D asset" if kind == "model" else SUFFIX[kind]
+        raise AssetError(f"Use a new project-relative {suffix} path.")
     if kind == "json" and not {"assets", "data"}.intersection(parts[:-1]):
         raise AssetError("Write JSON under an assets/ or data/ directory.")
 
@@ -80,47 +79,6 @@ def destination(path: str, kind: str):
                     os.unlink(stage, dir_fd=directory)
     finally:
         os.close(directory)
-
-
-def stop(child):
-    # codex-image starts `codex exec` in its own process group. Both belong
-    # to the new session below, so killing only the CLI would orphan Codex.
-    try:
-        os.killpg(child.pid, signal.SIGSTOP)
-        groups = subprocess.check_output(["/bin/ps", "-axo", "pgid="], timeout=2)
-        for group in set(map(int, groups.split())) - {child.pid, 0}:
-            try:
-                if os.getsid(group) == child.pid:
-                    os.killpg(group, signal.SIGKILL)
-            except (PermissionError, ProcessLookupError):
-                pass
-    finally:
-        if child.poll() is None:
-            os.killpg(child.pid, signal.SIGKILL)
-        child.wait(timeout=3)
-
-
-def run(args, cwd, timeout):
-    with tempfile.TemporaryFile() as log:
-        child = subprocess.Popen(args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log,
-                                 stderr=subprocess.DEVNULL, start_new_session=True)
-        try:
-            code = child.wait(timeout=timeout)
-        except BaseException:
-            stop(child)
-            raise
-        log.seek(0)
-        return code, log.read(65536)
-
-
-def artifact(path):
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
-        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-            raise AssetError("Expected a regular asset file.")
-        data = file.read(MAX_BYTES + 1)
-        if not 0 < len(data) <= MAX_BYTES:
-            raise AssetError("Empty or oversized asset.")
-        return data
 
 
 def image(request, work):
@@ -219,6 +177,9 @@ def render(kind, request):
         work = Path(tmp).resolve()
         if kind == "image":
             data, metadata = image(request, work)
+        elif kind == "model":
+            from model import build
+            data, metadata = build(request, work)
         elif kind == "json":
             data = (json.dumps(request["data"], separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n").encode()
             metadata = {}

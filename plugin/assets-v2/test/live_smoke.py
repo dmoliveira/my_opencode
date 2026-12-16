@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -23,6 +25,12 @@ IMAGE = 'return tools.assets.image({path:"assets/hero.png",prompt:"' + PROMPT + 
 SEARCH = 'return search({namespace:"assets"})'
 LOOKUP = 'return search("assets.image")'
 SHELL = f"codex-image generate --provider codex --prompt '{PROMPT}' --output-dir assets --name hero --size 1536x1024 --json"
+LAMP = """base=cyl(.36,.1,at=(0,0,.05)) | color(.1,.28,.43)
+stem=cyl(.04,.8,at=(0,0,.5)) | color(.7,.4,.1)
+shade=cone(.4,.2,.4,at=(0,0,1.1)) | color(1,.63,.16)"""
+MODEL = 'return tools.assets.model({path:"assets/lamp.glb",scene:`' + LAMP + '`})'
+MODEL_LOOKUP = 'return search("assets.model")'
+MODEL_SHELL = f"sculta eval --strict --no-fs --scene --out assets/lamp.glb - <<'SCENE'\n{LAMP}\nSCENE"
 
 # The same fixture accepts the real Rust CLI's private request, or stands
 # in for the CLI in CI. Neither mode can reach a real Codex login.
@@ -61,7 +69,7 @@ def respond(index, command):
         item.update(id="msg_done", type="message", role="assistant",
                     content=[{"type": "output_text", "text": "Done.", "annotations": []}])
         field, delta, kind = "content", "Done.", "output_text"
-    elif command.startswith("codex-image"):
+    elif command.startswith(("codex-image", "sculta ")):
         item.update(id=f"fc_{index}", type="function_call", name="shell", call_id=call,
                     arguments=encode({"command": command}))
         field, delta, kind = "arguments", item["arguments"], "function_call_arguments"
@@ -79,11 +87,26 @@ def respond(index, command):
     return "".join(f"event: {e['type']}\ndata: {encode(e)}\n\n" for e in events).encode()
 
 
-def replay(root, cli, commands, *, options=None, deny=None, local_only=False):
+def check_lamp(file):
+    data = file.read_bytes()
+    assert data[:8] == b"glTF\x02\0\0\0"
+    doc = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+    nodes = {node["name"]: node for node in doc["nodes"]}
+    assert set(nodes) == {"base", "stem", "shade"}
+    shade = doc["meshes"][nodes["shade"]["mesh"]]["primitives"][0]
+    color = doc["materials"][shade["material"]]["pbrMetallicRoughness"]["baseColorFactor"]
+    assert math.dist(color, [1, 0.35469, 0.02198, 1]) < 0.001, color
+    positions = doc["accessors"][shade["attributes"]["POSITION"]]
+    assert math.isclose(positions["max"][0] - positions["min"][0], 0.8, abs_tol=0.0001)
+
+
+def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sculta=None, blender=None):
     project = root / "project"
     for name in ("bin", "home", "tmp", "project/assets"):
         (root / name).mkdir(parents=True)
     (root / "bin/python3").symlink_to(sys.executable)
+    if sculta:
+        (root / "bin/sculta").symlink_to(sculta)
     for name in ("codex-image", "codex"):
         file = root / "bin" / name
         if name == "codex-image" and cli:
@@ -103,7 +126,7 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False):
         config = {
             "update": "disable", "snapshots": False,
             "plugins": [] if options is None else [{"package": str(PLUGIN), "options": options}],
-            "permissions": [{"action": deny, "resource": "assets/*" if deny == "edit" else "*",
+            "permissions": [{"action": deny, "resource": "assets/*" if deny in ("edit", "assets_model") else "*",
                              "effect": "deny"}] if deny else [],
             "providers": {"openai": {
                 "package": "@opencode/ai/providers/openai/responses",
@@ -111,10 +134,18 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False):
             }},
         }
         (project / "opencode.json").write_text(encode(config))
-        prompt = ("Reply Done." if not commands else
-                  "Make a short chime and a JSON playlist." if "sound" in commands[-1]
-                  else f"Create assets/hero.png with Codex, 1536x1024. {PROMPT}")
-        env = dict(child_env(root), CODEX_CLI_PATH=str(root / "bin/codex"))
+        model = bool(commands and "assets/lamp." in commands[-1])
+        if not commands:
+            prompt = "Reply Done."
+        elif model:
+            suffix = "sculta" if ".sculta" in commands[-1] else "png" if ".png" in commands[-1] else "glb"
+            prompt = f"Make a three-part desk lamp with an orange shade at assets/lamp.{suffix}."
+        elif "sound" in commands[-1]:
+            prompt = "Make a short chime and a JSON playlist."
+        else:
+            prompt = f"Create assets/hero.png with Codex, 1536x1024. {PROMPT}"
+        env = dict(child_env(root), CODEX_CLI_PATH=str(root / "bin/codex"),
+                   BLENDER_BIN=str(blender or root / "bin/missing"), SCULTA_BIN=str(root / "bin/sculta"))
         if local_only:
             env["CODEX_IMAGE_PATH"] = str(root / "bin/missing")
         if options is not None:
@@ -134,6 +165,8 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False):
         assert ("Codex images" in catalog) == (not local_only)
         assert ("tools.assets.image(" in catalog) == (not local_only and "image" in options.get("pin", ["image"]))
         assert "tools.assets.sound(" not in catalog
+        assert "3D" in catalog and ("3D source" in catalog) == (not sculta and not blender)
+        assert ("tools.assets.model(" in catalog) == ("model" in options.get("pin", []))
     else:
         assert "tools.assets.image(" not in catalog
     calls = root / "home/calls"
@@ -142,12 +175,28 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False):
         return inputs, outputs, 0
     if commands[0] == SEARCH:
         assert ("tools.assets.image" in outputs[0]) == (not local_only)
-        assert all("tools.assets." + name in outputs[0] for name in ("sound", "json")), outputs[0][:500]
+        assert all("tools.assets." + name in outputs[0] for name in ("sound", "json", "model")), outputs[0][:500]
+    if commands[0] == MODEL_LOOKUP:
+        assert "tools.assets.model(" in outputs[0] and "Sculta-Pipe" in outputs[0], outputs[0][:500]
+        assert ("Blender:" in outputs[0]) == bool(blender)
+        assert ("Sculta:" in outputs[0]) == bool(sculta)
     if commands[0] == LOOKUP:
         assert "tools.assets.image(" in outputs[0]
     if deny:
         assert not calls.exists() and not list((project / "assets").iterdir()), outputs[-1][:400]
         assert "den" in outputs[-1].lower(), outputs[-1][:400]
+    elif model:
+        assert not calls.exists(), "a local model must not use Codex"
+        if ".sculta" in commands[-1]:
+            assert (project / "assets/lamp.sculta").read_text() == LAMP + "\n", outputs[-1][:300]
+            assert outputs[-1].strip('"') == "assets/lamp.sculta"
+        else:
+            assert (project / "assets/lamp.glb").exists(), outputs[-1][:300]
+            check_lamp(project / "assets/lamp.glb")
+            if options is not None:
+                assert outputs[-1].strip('"') == "assets/lamp.glb"
+            if ".blend" in commands[-1]:
+                assert (project / "assets/lamp.blend").read_bytes().startswith(b"BLENDER")
     elif "sound" in commands[-1]:
         listing = project / "assets/list.json"
         assert listing.exists(), outputs[-1][:500]
@@ -164,13 +213,17 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False):
     return inputs, outputs, times[-1] - times[0]
 
 
-def benchmark(parent, cli, destination):
+def benchmark(parent, cli, destination, sculta=None, blender=None, *, models=False):
     import tiktoken
     codec = tiktoken.get_encoding("o200k_base")
-    destination.mkdir()
-    rows = {"shell": [], "default": [], "lazy": []}
+    alternative = "pinned" if models else "lazy"
+    rows = {"shell": [], "default": [], alternative: []}
     for task in ("idle", "known", "cold"):
         variants = [
+            ("shell", None, ["sculta spec", MODEL_SHELL] if task == "cold" else [MODEL_SHELL]),
+            ("default", {}, [MODEL_LOOKUP, MODEL]),
+            ("pinned", {"pin": ["image", "model"]}, [MODEL]),
+        ] if models else [
             ("shell", None, ["codex-image ai-help --json", SHELL] if task == "cold" else [SHELL]),
             ("default", {}, [IMAGE]),
             ("lazy", {"pin": []}, [LOOKUP, IMAGE]),
@@ -179,7 +232,8 @@ def benchmark(parent, cli, destination):
             if task == "idle":
                 calls = []
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                requests, results, elapsed = replay(Path(tmp), cli, calls, options=options)
+                requests, results, elapsed = replay(Path(tmp), cli, calls, options=options,
+                                                    sculta=sculta, blender=blender)
             def tokens(value):
                 text = value if isinstance(value, str) else encode(value)
                 return len(codec.encode_ordinary(text.replace(tmp, "/fixture")))
@@ -191,22 +245,30 @@ def benchmark(parent, cli, destination):
                                    cached_prompt_tokens=0, initial_cached_prompt_tokens=0, cost_usd=None,
                                    elapsed_seconds=round(elapsed, 3), tool_calls=len(calls)))
             print(f"{task}/{name}: input={inputs} calls={outputs} results={list(map(tokens, results))} {elapsed:.3f}s")
-    for mode in ("default", "lazy"):
-        (destination / f"{mode}.json").write_text(encode({"baseline": rows["shell"], "candidate": rows[mode]}))
+    for mode in ("default", alternative):
+        prefix = "model-" if models else ""
+        (destination / f"{prefix}{mode}.json").write_text(encode({"baseline": rows["shell"], "candidate": rows[mode]}))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, help="Use this real codex-image executable with a fake codex")
+    parser.add_argument("--sculta", type=Path, help="Also verify local GLB generation using this native Sculta")
+    parser.add_argument("--blender", type=Path, help="Also verify Blender-only GLB and .blend exports")
     parser.add_argument("--benchmark", type=Path, help="Write matched replay counts to a new directory")
     args = parser.parse_args()
     parent = Path(tempfile.gettempdir()).resolve()
     preflight(parent)
     cli = args.cli.resolve(strict=True) if args.cli else None
+    sculta = args.sculta.resolve(strict=True) if args.sculta else None
+    blender = args.blender.resolve(strict=True) if args.blender else None
     if args.benchmark:
         if not cli:
             parser.error("--benchmark requires --cli")
-        benchmark(parent, cli, args.benchmark)
+        args.benchmark.mkdir()
+        benchmark(parent, cli, args.benchmark, sculta, blender)
+        if sculta:
+            benchmark(parent, cli, args.benchmark, sculta, blender, models=True)
     else:
         for deny in (None, "edit", "generate_image"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
@@ -215,4 +277,17 @@ if __name__ == "__main__":
                          'return tools.assets.json({path:"assets/list.json",data:[path]})']
         with tempfile.TemporaryDirectory(dir=parent) as tmp:
             replay(Path(tmp), cli, calls, options={}, local_only=True)
-        print("PASS: V2 catalog, Codex PNG, edit and generation denials, WAV → JSON with no image CLI")
+        for suffix, deny in (("sculta", None), ("glb", "assets_model"), ("png", "generate_image")):
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                replay(Path(tmp), cli, [MODEL_LOOKUP, MODEL.replace(".glb", "." + suffix)],
+                       options={}, local_only=True, deny=deny)
+        print("PASS: V2 discovery, Codex PNG, permission denials, local WAV → JSON, engine-free 3D source")
+        if sculta:
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                replay(Path(tmp), cli, [MODEL_LOOKUP, MODEL], options={}, sculta=sculta)
+            print("PASS: Sculta-only GLB geometry and material")
+        if blender:
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                edit = MODEL.replace("return ", "await ").replace(".glb", ".blend")
+                replay(Path(tmp), cli, [MODEL_LOOKUP, edit + ";\n" + MODEL], options={}, blender=blender)
+            print("PASS: Blender-only .blend, GLB geometry and material")
