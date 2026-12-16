@@ -16,9 +16,10 @@ import time
 
 
 def model_runs(root, flows, baseline, candidate, model, task, ready, session):
-    from benchmark_lean_v2 import measure, render
+    from benchmark_lean_v2 import measure
+    from lean_context import load_profile
 
-    template = render()["commands"]["pickup"]["template"]
+    template = load_profile()["commands"]["pickup"]["template"]
     cases = {
         "recover": (task, [task, "finalize fixture", "doing", session]),
         "discover": ("next", [ready, "review fixture"]),

@@ -27,7 +27,7 @@ check-changed: ## Run checks for the local diff, including untracked files (CHEC
 	@$(PYTHON) scripts/check_changed.py
 
 lean-v2-config: ## Print the native V2 profile as JSON without expanding environment variables
-	@$(PYTHON) scripts/render_lean_v2.py
+	@cat opencode.json
 
 lean-refresh: ## Preview workflow updates from the installed commit (BASE=sha)
 	@$(PYTHON) -B scripts/lean_refresh.py --base "$${BASE:?set BASE to the original workflow commit}"

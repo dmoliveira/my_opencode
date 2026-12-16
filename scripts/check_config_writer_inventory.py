@@ -17,22 +17,16 @@ GLOBAL_SINK_CLASSIFICATIONS = {
     "checked_config_writer_exemption",
     "runtime_or_artifact_exemption",
     "isolated_fixture_exemption",
-    "serialized_provisioner",
     "shell_non_config_exemption",
     "supply_chain_installer",
 }
 HELPER_SINK_APIS = {
     "append_exempt_text_line",
-    "provision_config_json",
-    "provision_config_move",
-    "provision_config_symlink",
-    "save_config",
 }
 
 TRANSACTIONAL_WRITERS = {
     "budget_command.py",
     "codememory_tui_config.py",
-    "config_command.py",
     "hooks_command.py",
     "keyword_mode_command.py",
     "model_routing_command.py",
@@ -50,8 +44,6 @@ EXPECTED_TRANSACTION_CALLS = Counter(
         ("budget_command.py", "command_profile", "edit_layered_config", "mutate"): 1,
         ("budget_command.py", "command_override", "edit_layered_config", "mutate"): 1,
         ("codememory_tui_config.py", "add_dashboard_plugin", "edit_config_batch", "(ConfigFileParticipant(_absolute_lexical_path(cli_config_path), mutate),)"): 1,
-        ("config_command.py", "command_sanitize", "edit_config_batch", "tuple(participants)"): 1,
-        ("config_command.py", "command_restore", "edit_config_batch", "tuple(participants)"): 1,
         ("hooks_command.py", "edit_hook_settings", "edit_layered_config", "mutate"): 1,
         ("keyword_mode_command.py", "edit_state", "edit_layered_config", "mutate"): 1,
         ("model_routing_command.py", "_write_json_atomic", "edit_layered_config", "lambda _config: None"): 1,
@@ -65,8 +57,6 @@ EXPECTED_TRANSACTION_CALLS = Counter(
 
 EXPECTED_PARTICIPANTS = Counter(
     {
-        ("config_command.py", "command_sanitize", "file_path"): 1,
-        ("config_command.py", "command_restore", "dst"): 1,
         ("codememory_tui_config.py", "add_dashboard_plugin", "_absolute_lexical_path(cli_config_path)"): 1,
         ("model_routing_command.py", "_write_json_atomic", "path"): 1,
         ("model_routing_command.py", "edit_state", "CONFIG_PATH"): 1,
@@ -74,15 +64,10 @@ EXPECTED_PARTICIPANTS = Counter(
     }
 )
 
-# Exact non-candidate state, cache, backup, plugin, and LaunchAgent operations.
+# Exact non-candidate operations.
 # A new primitive sink in a production config writer must be classified here.
 EXEMPT_PRIMITIVE_SINKS = Counter(
     {
-        ("config_command.py", "ensure_manifest", "path.mkdir", "BACKUP_DIR"): 1,
-        ("config_command.py", "ensure_manifest", "path.write_text", "MANIFEST_PATH"): 1,
-        ("config_command.py", "save_manifest", "path.write_text", "MANIFEST_PATH"): 1,
-        ("config_command.py", "command_backup", "path.mkdir", "target_dir"): 1,
-        ("config_command.py", "command_backup", "shutil.copy2", "dst"): 1,
         ("hooks_command.py", "write_audit_log", "helper.append_exempt_text_line", "HOOK_LOG_PATH"): 1,
     }
 )

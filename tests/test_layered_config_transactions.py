@@ -21,15 +21,14 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import config_layering as layering  # noqa: E402
+from config_reader import MAX_SAFE_INTEGER, _load_json_or_jsonc, load_layered_config, resolve_write_path  # noqa: E402
 from config_layering import (  # noqa: E402
     LOCK_OWNER_TOKEN,
-    MAX_SAFE_INTEGER,
     PRIVATE_DIRECTORY_MODE,
     PRIVATE_FILE_MODE,
     STAGE_PREFIX,
     ConfigFileParticipant,
     ConfigTransactionError,
-    _load_json_or_jsonc,
     _acquire_lock,
     _inspect_lock,
     _lock_name,
@@ -38,9 +37,6 @@ from config_layering import (  # noqa: E402
     append_exempt_text_line,
     edit_config_batch,
     edit_layered_config,
-    load_layered_config,
-    provision_config_move,
-    provision_config_json,
 )
 from check_config_writer_inventory import inventory  # noqa: E402
 from plan_execution_runtime import save_plan_execution_state  # noqa: E402
@@ -119,9 +115,8 @@ class LayeredConfigTransactionTest(unittest.TestCase):
 
         with self.isolated() as (_, home, project):
             os.environ.pop("OPENCODE_CONFIG_PATH", None)
-            fallback = home / ".config/opencode/opencode.json"
-            self.assertEqual(fallback, load_layered_config()[1])
             user = home / ".config/opencode/my_opencode.json"
+            self.assertEqual(({}, user), load_layered_config())
             local = project.resolve() / ".opencode/my_opencode.jsonc"
             _write_config(user, {"fixture": "user"})
             _write_config(local, {"fixture": "project"})
@@ -184,12 +179,10 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                 _write_config(
                     path,
                     {
-                        "command": {"fixture": {"description": mode}},
                         "resilience": {"truncation_mode": mode},
                     },
                 )
             for name in (
-                "command_completion_command",
                 "context_resilience_command",
                 "learn_command",
                 "lsp_command",
@@ -541,22 +534,45 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                         token_path.unlink()
                     lock_path.rmdir()
 
+    def test_native_profile_is_neither_a_settings_source_nor_a_write_destination(self) -> None:
+        with self.isolated() as (_, home, _):
+            os.environ.pop("OPENCODE_CONFIG_PATH", None)
+            directory = home / ".config/opencode"
+            native = directory / "lean-v2.json"
+            _write_config(native, {"providers": {"private": {}}})
+            link = directory / "opencode.json"
+            link.symlink_to(native.name)
+            original = native.read_bytes()
+            user = directory / "my_opencode.json"
+            self.assertEqual(({}, user), load_layered_config())
+            self.assertEqual(user, resolve_write_path())
+            edit_layered_config(lambda data: data.update({"quality": {"profile": "strict"}}))
+            self.assertEqual({"quality": {"profile": "strict"}}, json.loads(user.read_bytes()))
+            self.assertEqual(original, native.read_bytes())
+            self.assertTrue(link.is_symlink())
+
+            user.unlink()
+            user.symlink_to(link)
+            with self.assertRaises(ConfigTransactionError) as failure:
+                edit_layered_config(lambda data: data.clear())
+            self.assertEqual("config_alias_collision", failure.exception.reason_code)
+            self.assertEqual(original, native.read_bytes())
+
     def test_parent_and_final_symlinks_are_preserved(self) -> None:
         with self.isolated() as (root, home, project):
             repo = root / "repo"
             repo.mkdir(mode=PRIVATE_DIRECTORY_MODE)
-            target = repo / "opencode.json"
+            target = repo / "settings.json"
             _write_config(target, {"value": 1, "unknown": "keep"})
             config_dir = home / ".config" / "opencode"
             config_dir.mkdir(parents=True, mode=PRIVATE_DIRECTORY_MODE)
             link_parent = config_dir / "my_opencode"
             link_parent.symlink_to(repo, target_is_directory=True)
-            link = config_dir / "opencode.json"
-            link.symlink_to(link_parent / "opencode.json")
+            link = config_dir / "my_opencode.json"
+            link.symlink_to(link_parent / "settings.json")
             os.environ.pop("OPENCODE_CONFIG_PATH", None)
 
-            with mock.patch("config_layering._base_config_path", return_value=target):
-                result = edit_layered_config(lambda data: data.update({"value": 2}))
+            result = edit_layered_config(lambda data: data.update({"value": 2}))
 
             self.assertTrue(result.committed)
             self.assertTrue(link.is_symlink())
@@ -1061,15 +1077,8 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                 )
             self.assertEqual(list(reversed(acquired)), released)
 
-    def test_serialized_move_and_exempt_append_reject_candidate_alias(self) -> None:
+    def test_exempt_append_rejects_candidate_alias(self) -> None:
         with self.isolated() as (root, _home, _project):
-            source = root / "source.json"
-            target = root / "nested" / "target.json"
-            _write_config(source, {"value": 1})
-            self.assertTrue(provision_config_move(source, target))
-            self.assertFalse(source.exists())
-            self.assertEqual({"value": 1}, json.loads(target.read_text()))
-
             config = root / "config.json"
             _write_config(config, {"value": 1})
             os.environ["OPENCODE_CONFIG_PATH"] = str(config)
@@ -1080,63 +1089,7 @@ class LayeredConfigTransactionTest(unittest.TestCase):
 
             audit = root / "audit.jsonl"
             self.assertTrue(append_exempt_text_line(audit, '{"event":1}'))
-            self.assertFalse(
-                append_exempt_text_line(audit, '{"event":1}', if_missing=True)
-            )
             self.assertEqual(['{"event":1}'], audit.read_text().splitlines())
-
-    def test_provision_helpers_reject_all_candidate_aliases_and_move_swap(self) -> None:
-        with self.isolated() as (root, _home, project):
-            base = root / "base" / "opencode.json"
-            override = project / ".opencode" / "my_opencode.json"
-            _write_config(base, {"base": True})
-            _write_config(override, {"override": True})
-            os.environ.pop("OPENCODE_CONFIG_PATH", None)
-            alias = root / "alias.json"
-            alias.symlink_to(base)
-            base_before = base.read_bytes()
-
-            with mock.patch("config_layering._base_config_path", return_value=base):
-                with self.assertRaises(ConfigTransactionError) as raised:
-                    provision_config_json(alias, {"victim": True})
-                self.assertEqual("config_alias_collision", raised.exception.reason_code)
-                self.assertEqual(base_before, base.read_bytes())
-
-                source = root / "runtime.json"
-                _write_config(source, {"runtime": True})
-                with self.assertRaises(ConfigTransactionError) as raised:
-                    provision_config_move(source, alias)
-                self.assertEqual("config_alias_collision", raised.exception.reason_code)
-                self.assertTrue(source.exists())
-                self.assertEqual(base_before, base.read_bytes())
-
-                move_target = root / "moved.json"
-                with self.assertRaises(ConfigTransactionError) as raised:
-                    provision_config_move(base, move_target)
-                self.assertEqual("config_alias_collision", raised.exception.reason_code)
-                self.assertEqual(base_before, base.read_bytes())
-
-            target = root / "target.json"
-            _write_config(target, {"target": 1})
-            injected = False
-
-            def swap_target(phase: str) -> None:
-                nonlocal injected
-                if phase == "before_provision_move" and not injected:
-                    replacement = root / "attacker.json"
-                    _write_config(replacement, {"attacker": True})
-                    os.replace(replacement, target)
-                    injected = True
-
-            with self.assertRaises(ConfigTransactionError) as raised:
-                provision_config_move(
-                    source,
-                    target,
-                    _failure_injector=swap_target,
-                )
-            self.assertEqual("config_snapshot_changed", raised.exception.reason_code)
-            self.assertTrue(source.exists())
-            self.assertEqual({"attacker": True}, json.loads(target.read_text()))
 
     def test_exempt_append_reports_partial_and_release_commit_metadata(self) -> None:
         with self.isolated() as (root, _home, _project):

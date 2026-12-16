@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 
+import argparse
 import json
 import os
-import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,7 +12,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from bounded_subprocess import BoundedCommandError, run_bounded  # type: ignore
-from config_reader import _load_json_or_jsonc, load_layered_config  # type: ignore
+from config_reader import load_layered_config  # type: ignore
 from plan_execution_runtime import load_plan_execution_state  # type: ignore
 from recovery_engine import (  # type: ignore
     build_resume_hints,
@@ -43,14 +43,7 @@ DEFAULT_DIGEST_PATH = Path(
     )
 ).expanduser()
 
-SESSION_CONFIG_PATH = Path(
-    os.environ.get(
-        "MY_OPENCODE_SESSION_CONFIG_PATH", "~/.config/opencode/opencode-session.json"
-    )
-).expanduser()
-SESSION_ENV_SET = "MY_OPENCODE_SESSION_CONFIG_PATH" in os.environ
 DIGEST_MAX_BYTES = 1024 * 1024
-_EXPECTED_SNAPSHOT_UNSET = object()
 
 
 def now_iso() -> str:
@@ -270,34 +263,12 @@ def _read_digest(path: Path, *, allow_missing: bool) -> tuple[dict, SidecarSnaps
     return loaded.payload, loaded.snapshot
 
 
-def _revalidate_after_hook(
-    path: Path,
-    *,
-    required: bool,
-) -> tuple[dict, SidecarSnapshot] | None:
-    _preflight_digest_transaction(path)
-    loaded = _read_digest(path, allow_missing=not required)
-    if required and loaded is None:
-        raise SidecarSecurityError(
-            "session_sidecar_unsafe_target",
-            "digest disappeared after external hook",
-            phase="hook_revalidation",
-        )
-    return loaded
-
-
 def write_digest(
     path: Path,
     digest: dict,
     *,
-    expected_snapshot: SidecarSnapshot | None | object = _EXPECTED_SNAPSHOT_UNSET,
+    expected_snapshot: SidecarSnapshot | None,
 ) -> PublicationResult:
-    if expected_snapshot is _EXPECTED_SNAPSHOT_UNSET:
-        return atomic_write_private_json(
-            path,
-            digest,
-            max_bytes=DIGEST_MAX_BYTES,
-        )
     return atomic_write_private_json(
         path,
         digest,
@@ -329,129 +300,6 @@ def _print_sidecar_failure(
     return 1
 
 
-def run_hook(command: str, digest_path: Path) -> int:
-    env = os.environ.copy()
-    env["MY_OPENCODE_DIGEST_PATH"] = str(digest_path)
-    result = subprocess.run(command, shell=True, env=env, check=False)
-    return result.returncode
-
-
-def trusted_post_session_paths() -> list[Path]:
-    home = Path("~").expanduser()
-    candidates = [
-        home / ".config" / "opencode" / "my_opencode.jsonc",
-        home / ".config" / "opencode" / "my_opencode.json",
-        home / ".config" / "opencode" / "opencode.jsonc",
-        home / ".config" / "opencode" / "opencode.json",
-    ]
-    unique: list[Path] = []
-    seen: set[str] = set()
-    for path in candidates:
-        key = str(path.expanduser())
-        if key in seen:
-            continue
-        seen.add(key)
-        unique.append(path.expanduser())
-    return unique
-
-
-def load_trusted_post_session_block() -> dict | None:
-    for path in trusted_post_session_paths():
-        if not path.exists():
-            continue
-        try:
-            data = _load_json_or_jsonc(path)
-        except Exception:
-            continue
-        post = data.get("post_session")
-        if isinstance(post, dict):
-            return post
-    return None
-
-
-def load_post_session_config() -> dict:
-    config = {
-        "enabled": False,
-        "command": "",
-        "timeout_ms": 120000,
-        "run_on": ["exit"],
-    }
-
-    post = None
-
-    if SESSION_ENV_SET:
-        if not SESSION_CONFIG_PATH.exists():
-            return config
-        data = json.loads(SESSION_CONFIG_PATH.read_text(encoding="utf-8"))
-        post = data.get("post_session")
-    else:
-        post = load_trusted_post_session_block()
-        if post is None and SESSION_CONFIG_PATH.exists():
-            legacy_data = json.loads(SESSION_CONFIG_PATH.read_text(encoding="utf-8"))
-            post = legacy_data.get("post_session")
-
-    if not isinstance(post, dict):
-        return config
-
-    if isinstance(post.get("enabled"), bool):
-        config["enabled"] = post["enabled"]
-    if isinstance(post.get("command"), str):
-        config["command"] = post["command"]
-    if isinstance(post.get("timeout_ms"), int) and post["timeout_ms"] > 0:
-        config["timeout_ms"] = post["timeout_ms"]
-    if isinstance(post.get("run_on"), list):
-        values = [x for x in post["run_on"] if isinstance(x, str)]
-        if values:
-            config["run_on"] = values
-
-    return config
-
-
-def run_post_session(config: dict, reason: str, digest_path: Path) -> dict:
-    if not config["enabled"]:
-        return {"attempted": False, "reason": "disabled"}
-
-    if reason not in config["run_on"]:
-        return {
-            "attempted": False,
-            "reason": f"reason {reason} not in run_on",
-            "run_on": config["run_on"],
-        }
-
-    command = (config.get("command") or "").strip()
-    if not command:
-        return {"attempted": False, "reason": "command is unset"}
-
-    env = os.environ.copy()
-    env["MY_OPENCODE_DIGEST_PATH"] = str(digest_path)
-    env["MY_OPENCODE_POST_REASON"] = reason
-
-    timeout_seconds = max(config["timeout_ms"] / 1000.0, 0.2)
-    try:
-        result = subprocess.run(
-            command,
-            shell=True,
-            env=env,
-            check=False,
-            timeout=timeout_seconds,
-        )
-        return {
-            "attempted": True,
-            "command": command,
-            "exit_code": result.returncode,
-            "timed_out": False,
-            "timeout_ms": config["timeout_ms"],
-        }
-    except subprocess.TimeoutExpired:
-        return {
-            "attempted": True,
-            "command": command,
-            "exit_code": None,
-            "timed_out": True,
-            "timeout_ms": config["timeout_ms"],
-        }
-
-
 def print_summary(path: Path, digest: dict) -> None:
     print(f"digest: {path}")
     print(f"timestamp: {digest.get('timestamp')}")
@@ -460,10 +308,6 @@ def print_summary(path: Path, digest: dict) -> None:
     git = digest.get("git", {}) if isinstance(digest.get("git"), dict) else {}
     print(f"branch: {git.get('branch')}")
     print(f"changes: {git.get('status_count')}")
-    post = digest.get("post_session")
-    if isinstance(post, dict) and post.get("attempted"):
-        status = "timeout" if post.get("timed_out") else f"exit {post.get('exit_code')}"
-        print(f"post_session: {status}")
     plan_exec = (
         digest.get("plan_execution")
         if isinstance(digest.get("plan_execution"), dict)
@@ -502,36 +346,11 @@ def print_summary(path: Path, digest: dict) -> None:
             print(f"session_index_sha256: {quarantine.get('sha256')}")
 
 
-def usage() -> int:
-    print(
-        'usage: /digest run [--reason <idle|exit|manual>] [--path <digest.json>] [--hook "command"] [--run-post] | /digest show [--path <digest.json>] | /digest doctor [--path <digest.json>] [--json]'
-    )
-    return 2
-
-
-def parse_option(argv: list[str], name: str) -> str | None:
-    if name not in argv:
-        return None
-    index = argv.index(name)
-    if index + 1 >= len(argv):
-        return None
-    return argv[index + 1]
-
-
-def command_run(argv: list[str]) -> int:
-    reason = parse_option(argv, "--reason") or "manual"
-    path_value = parse_option(argv, "--path")
-    hook_value = parse_option(argv, "--hook")
-    run_post = "--run-post" in argv
-
-    path = Path(path_value).expanduser() if path_value else DEFAULT_DIGEST_PATH
-    cwd = Path.cwd()
-
-    post_result = None
+def command_run(path: Path, reason: str) -> int:
     try:
-        digest_existed_before_post = _preflight_digest_transaction(path)
+        digest_existed = _preflight_digest_transaction(path)
         before = _read_digest(path, allow_missing=True)
-        if (before is not None) != digest_existed_before_post:
+        if (before is not None) != digest_existed:
             raise SidecarSecurityError(
                 "session_sidecar_snapshot_changed",
                 "digest existence changed after preflight",
@@ -539,19 +358,7 @@ def command_run(argv: list[str]) -> int:
             )
         before_snapshot = before[1] if before is not None else None
         del before
-        digest = build_digest(reason=reason, cwd=cwd)
-        if run_post:
-            post_config = load_post_session_config()
-            post_result = run_post_session(post_config, reason=reason, digest_path=path)
-            digest["post_session"] = post_result
-            observed = _revalidate_after_hook(path, required=digest_existed_before_post)
-            observed_snapshot = observed[1] if observed is not None else None
-            if observed_snapshot != before_snapshot:
-                raise SidecarSecurityError(
-                    "session_sidecar_snapshot_changed",
-                    "digest changed during post-session hook",
-                    phase="hook_revalidation",
-                )
+        digest = build_digest(reason=reason, cwd=Path.cwd())
     except SidecarSecurityError as exc:
         return _print_sidecar_failure(path, exc, generation="preflight")
 
@@ -604,54 +411,10 @@ def command_run(argv: list[str]) -> int:
     print(f"digest_initial_durability: {initial_publication.durability}")
     print(f"digest_final_durability: {final_publication.durability}")
 
-    post_exit = 0
-    if isinstance(post_result, dict) and post_result.get("attempted"):
-        if post_result.get("timed_out"):
-            post_exit = 124
-        else:
-            post_exit = int(post_result.get("exit_code", 0) or 0)
-
-    if hook_value:
-        code = run_hook(hook_value, path)
-        print(f"hook: exited with code {code}")
-        try:
-            observed = _revalidate_after_hook(path, required=True)
-        except SidecarSecurityError as exc:
-            return _print_sidecar_failure(
-                path,
-                exc,
-                generation="post_hook",
-                digest_committed=True,
-                session_index=session_index,
-            )
-        assert observed is not None
-        observed_digest, observed_snapshot = observed
-        if observed_snapshot != final_publication.snapshot:
-            print("hook_digest_superseded: yes")
-            print_summary(path, observed_digest)
-        if code != 0:
-            return code
-        if post_exit != 0:
-            return post_exit
-        observed_session_index = observed_digest.get("session_index")
-        if not isinstance(observed_session_index, dict):
-            print("result: FAIL")
-            print("reason_code: session_sidecar_malformed_json")
-            return 1
-        return (
-            0
-            if observed_session_index.get("result") == "PASS"
-            else 1
-        )
-
-    if post_exit != 0:
-        return post_exit
     return 0 if digest.get("session_index", {}).get("result") == "PASS" else 1
 
 
-def command_show(argv: list[str]) -> int:
-    path_value = parse_option(argv, "--path")
-    path = Path(path_value).expanduser() if path_value else DEFAULT_DIGEST_PATH
+def command_show(path: Path) -> int:
     try:
         loaded = _read_digest(path, allow_missing=True)
     except SidecarSecurityError as exc:
@@ -685,7 +448,7 @@ def collect_doctor(path: Path) -> dict:
             "reason_code": exc.reason_code,
             "warnings": warnings,
             "problems": ["digest sidecar safety check failed"],
-            "quick_fixes": ["run /session repair-sidecars --json"],
+            "quick_fixes": ["python3 scripts/session_command.py repair-sidecars --json"],
         }
 
     if not inspection.exists:
@@ -696,7 +459,7 @@ def collect_doctor(path: Path) -> dict:
             "exists": False,
             "warnings": warnings,
             "problems": problems,
-            "quick_fixes": ["run /digest run --reason manual"],
+            "quick_fixes": ["python3 scripts/session_digest.py run --reason manual"],
             "sidecar": inspection.to_payload(),
         }
 
@@ -711,7 +474,7 @@ def collect_doctor(path: Path) -> dict:
             "warnings": warnings,
             "problems": problems,
             "sidecar": inspection.to_payload(),
-            "quick_fixes": ["run /session repair-sidecars --json"],
+            "quick_fixes": ["python3 scripts/session_command.py repair-sidecars --json"],
         }
 
     try:
@@ -754,7 +517,7 @@ def collect_doctor(path: Path) -> dict:
         reason_code = str(session_index.get("reason_code") or "session_index_unknown_failure")
         problems.append(f"session index update failed: {reason_code}")
 
-    quick_fixes = ["run /digest run --reason manual"] if warnings or problems else []
+    quick_fixes = ["python3 scripts/session_digest.py run --reason manual"] if warnings or problems else []
     if (
         session_index.get("result") != "PASS"
         and session_index.get("reason_code") == "session_index_duplicate_id"
@@ -778,13 +541,7 @@ def collect_doctor(path: Path) -> dict:
     }
 
 
-def command_doctor(argv: list[str]) -> int:
-    path_value = parse_option(argv, "--path")
-    json_output = "--json" in argv
-    if len([x for x in argv if x == "--json"]) > 1:
-        return usage()
-
-    path = Path(path_value).expanduser() if path_value else DEFAULT_DIGEST_PATH
+def command_doctor(path: Path, json_output: bool) -> int:
     report = collect_doctor(path)
 
     if json_output:
@@ -813,21 +570,22 @@ def command_doctor(argv: list[str]) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if not argv:
-        return usage()
-
-    command = argv[0]
-    rest = argv[1:]
-
-    if command == "help":
-        return usage()
-    if command == "run":
-        return command_run(rest)
-    if command == "show":
-        return command_show(rest)
-    if command == "doctor":
-        return command_doctor(rest)
-    return usage()
+    parser = argparse.ArgumentParser(description="Manage the local session digest.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for command in ("run", "show", "doctor"):
+        options = commands.add_parser(command, allow_abbrev=False)
+        options.add_argument("--path", type=Path, default=DEFAULT_DIGEST_PATH)
+        if command == "run":
+            options.add_argument("--reason", default="manual")
+        elif command == "doctor":
+            options.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    path = args.path.expanduser()
+    if args.command == "run":
+        return command_run(path, args.reason)
+    if args.command == "show":
+        return command_show(path)
+    return command_doctor(path, args.json)
 
 
 if __name__ == "__main__":

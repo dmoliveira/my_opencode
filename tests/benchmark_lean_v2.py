@@ -19,7 +19,7 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from render_lean_v2 import render
+from lean_context import load_profile
 
 TASKS = {
     "bug": "Fix _run_git in scripts/changes_command.py so nonzero exits are returned instead of raising. Change only the incorrect boolean.",
@@ -78,7 +78,7 @@ def profile(revision: str | None = None) -> Profile:
     """Freeze config and instructions once. Only disposable homes vary by run."""
     if revision is None:
         name = "lean"
-        config = render()
+        config = load_profile()
         files = {"lean-shell.md": (ROOT / "instructions/shell_strategy.md").read_bytes()}
     else:
         name = git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}").decode().strip()

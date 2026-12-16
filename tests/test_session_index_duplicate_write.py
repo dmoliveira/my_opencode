@@ -230,7 +230,7 @@ class SessionIndexDuplicateWriteTest(unittest.TestCase):
         self.assertEqual(
             saved["session_index"]["recovery_steps"], report["quick_fixes"]
         )
-        self.assertNotIn("run /digest run --reason manual", report["quick_fixes"])
+        self.assertNotIn("python3 scripts/session_digest.py run --reason manual", report["quick_fixes"])
         self.assertEqual(before, self._index_snapshot())
 
     def test_unindexed_handoff_does_not_recommend_blind_digest_retry(self) -> None:
