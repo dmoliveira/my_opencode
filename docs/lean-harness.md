@@ -826,7 +826,7 @@ shrank. The ordinary excerpts stayed byte-identical to the old CLI.
 | Scope and literal | Matching lines | Owners | Pages | Output bytes |
 | --- | ---: | ---: | ---: | ---: |
 | `scripts/lean_context.py` · `cache` | 55 | 11 | 3 → 1 | 4,135 → 343 |
-| `scripts/gateway_command.py` · `usage()` | 51 | 4 | 3 → 1 | 1,939 → 166 |
+| [V1 `gateway_command.py`](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/scripts/gateway_command.py) · `usage()` | 51 | 4 | 3 → 1 | 1,939 → 166 |
 | `tests/test_lean_context.py` · `cacheRead` | 71 | 16 | 3 → 1 | 7,045 → 1,639 |
 | All ten lookups | 310 | 88 | 18 → 10 | 28,419 → 7,590 |
 
@@ -1999,10 +1999,8 @@ was excluded; its replacement used three concurrent processes.
 
 ### Reusing the version stub
 
-```sh
-python3 -B scripts/isolated_unittest.py -v --durations 0 \
-  tests/test_install_v2_safety.py tests/test_setup_v2_safety.py tests/test_tui_config.py
-```
+This historical run used the [installer, setup and TUI tests at v1.0.0](https://github.com/dmoliveira/my_opencode/tree/v1.0.0/tests).
+For the current V2 profile use `make install-test`.
 
 Each temporary `opencode` links to [one shell launcher](../tests/fixtures/fake_opencode.sh).
 The launcher reads the test's private `opencode.fixture` next to the
@@ -2124,12 +2122,9 @@ gateway checks, with inconsistent end-to-end timing.
 
 ### Gateway command startup
 
-Install `scripts/gateway_command.py` and `scripts/gateway_runtime.py` together.
-The launcher keeps the installer and Autopilot imports and the public path
-used by recovery watchers. Python can reuse the compiled runtime between
-commands. Gateway still reads current settings and state. The version probe
-loads its subprocess runner only after selecting an executable. Doctor
-fingerprints both Python sources before reusing a successful loader check.
+The [V1 launcher](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/scripts/gateway_command.py)
+and its runtime were installed together. Python could reuse the compiled runtime
+between commands. Doctor checked both sources before reusing a loader result.
 
 On macOS against `f7722436`, 600 paired CLI calls used fresh Python 3.11,
 3.12 and 3.14 interpreters, both execution orders, matching paths and reset
@@ -2205,21 +2200,10 @@ to the alias-reported version or same-size, same-mtime replacements.
 
 ### Gateway loader scratch
 
-`/gateway doctor` runs its direct loader probe in a disposable private
-home. A cache miss or `--fresh` still checks the normal hook configuration.
-Only the sanitized success summary can enter the smoke cache. `--deep`
-uses the separate uncached direct-and-tuple contract.
-
-To keep the private logs for debugging, run:
-
-```sh
-python3 scripts/gateway_local_plugin_runtime_smoke.py --mode direct --output json
-```
-
-Add `--ephemeral` to discard the files as Doctor does. Direct and tuple
-probes do not need `.opencode/runtime-plugin-smoke` in the checkout. The
-attached server probes (`path` and `tarball`) still share a workspace
-there. `--mode all` checks that workspace before starting any probe.
+The [V1 loader probe](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/scripts/gateway_local_plugin_runtime_smoke.py)
+used a disposable private home for direct and tuple checks. Only the sanitized
+success summary entered the smoke cache. Attached server probes still shared
+`.opencode/runtime-plugin-smoke` in the checkout.
 
 On macOS, 66 matched pairs against `15211f91` used OpenCode 1.18.18,
 Python 3.11, 3.12 and 3.14, both execution orders and fresh private homes.
@@ -2601,7 +2585,7 @@ interpreter. These fixtures used private directories under the
 
 Linux can confirm a live process group from its leader's `/proc` record.
 An absent, unreadable, unrelated or zombie leader still requires the
-group scan. [Cancellation](command-handbook.md#claims-and-workflow-coordination-)
+group scan. [Cancellation](command-handbook.md#background-restrictions)
 checks again for a concurrent exit when identity verification fails,
 before either signal.
 
@@ -2950,7 +2934,7 @@ dashboard still reports four stores in a fixed order.
 
 On macOS, `f6d29afb` failed before opening shared memory because the
 kernel rejected its address-space limit. To isolate scheduling time,
-the serial control used the same [worker limits](runtime-db-schema.md#operator-dashboard-fields)
+the serial control used the same [worker limits](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/runtime-db-schema.md#operator-dashboard-fields)
 as the concurrent version. Fresh processes ran all six orders of the
 released, fixed serial and concurrent commands on Python 3.11, 3.12
 and 3.14. Fixtures covered absent stores and private 400- and 75,000-row

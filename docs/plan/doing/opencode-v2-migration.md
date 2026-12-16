@@ -2,10 +2,11 @@
 
 > **Historical migration inventory.** After `v1.0.0`, `main` dropped OpenCode
 > 1.x support. See the [upgrade guide](../../upgrade.md) for the current
-> configuration. The V2 probes below remain experimental.
+> configuration and [sidebar guide](../../execution-status-sidebar.md) for
+> current host versions. The V2 probes below remain experimental.
 
-Status: in progress. This inventory records known gaps and version-scoped evidence; it is not a compatibility
-certification.
+Status at the checkpoint: in progress. Paths, versions and gaps below describe
+the baseline at the time of the investigation.
 
 ## Review checkpoint (2026-12-02; repository baseline `f7a6ebc8`)
 
@@ -14,8 +15,8 @@ not been qualified on `2.4.3`. CI currently pins gateway V2 probes to `2.2.5` an
 sidebar to `2.2.6` and `2.3.2`. Treat every probe result below as specific to its stated version, not as evidence for
 `2.4.3` or for full repository compatibility.
 
-The current upstream [V1-to-V2 migration guide](https://opencode.ai/v2/docs/migrate-v1) and
-[plugin migration guide](https://opencode.ai/v2/docs/build/plugins/migrate-v1) identify plugins, server APIs/clients,
+The upstream [V1-to-V2 migration guide](https://opencode.ai/docs/migrate-v1) and
+[plugin guide](https://opencode.ai/docs/build/plugins) identify plugins, server APIs/clients,
 and terminal-client configuration as migration surfaces. Supported legacy config is normalized without requiring a
 format conversion, but normalization does not port V1 plugin implementations. V2 local plugin paths must name
 directories. The initial `tui.json` migration only carries supported global settings into `cli.json`; project-local TUI
@@ -63,6 +64,8 @@ version-specific compatibility result, but does not change `task_161` or permit
 gateway/sidebar activation.
 
 ## Confirmed incompatibilities
+
+The paths and configuration in this table describe the OpenCode 1.x baseline.
 
 | Surface | Evidence | Required work |
 | --- | --- | --- |
@@ -230,4 +233,5 @@ The legacy `/plugin` helper similarly refuses an observed native or ambiguous `p
 
 The [auxiliary redaction probe](../../specs/opencode-v2-auxiliary-redaction-probe.md) exercises native context, title, generate and compaction request hooks against an owned localhost provider, with unprotected controls and separate system/message canaries. It measures those synthetic requests only; it does not verify compaction completion, other transports, later-hook ordering or gateway protection.
 
-Reference: <https://opencode.ai/v2/docs/migrate-v1> and <https://opencode.ai/v2/docs/build/plugins/migrate-v1>.
+For current setup, use the [V2 quickstart](../../quickstart.md) and
+[execution sidebar compatibility matrix](../../execution-status-sidebar.md).

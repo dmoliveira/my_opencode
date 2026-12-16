@@ -201,7 +201,7 @@ Acceptance:
 
 ## Delivery — realistic project proof (`task_6`)
 
-Files: this plan (moved to `docs/plan/done/`), new `docs/harness-optimization-wave-6-audit-2026-07-27.md`, and sanitized ignored evidence under `runtime/harness-wave-6/`.
+Files: this plan (moved to `docs/plan/done/`), the [wave 6 audit](../audits/harness-optimization-wave-6-audit-2026-07-27.md), and sanitized ignored evidence under `runtime/harness-wave-6/`.
 
 1. Commit each validated slice separately with runtime session `ses_067d2e945ffe5mebe04ifDBZTc` in telemetry.
 2. Build the committed gateway candidate and prove source/dist/package parity.
