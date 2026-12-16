@@ -17,6 +17,9 @@ Repository tags and OpenCode CLI versions are independent.
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
+- **Improved:** The [WAV mixer](docs/asset-tools.md#mixing-a-soundtrack)
+  now applies volume changes once per clip in a sequence, making long
+  repeats faster while preserving the balance between tracks.
 - **Improved:** Find [audio tools](docs/asset-tools.md#what-the-model-can-use)
   in Code Mode by searching for `jingle`, `ambient`, `sequence` or, on
   macOS, `speak`.
