@@ -11,7 +11,7 @@ Use this path only when the blocker is owned by browser state rather than shell-
 
 ## Default path
 
-1. Run `/browser ensure --json`.
+1. Confirm which browser backend is available in the active V2 session.
 2. If browser tooling is not ready, fix that first instead of guessing.
 3. Prefer Playwright/browser MCP for deterministic checks.
 4. Keep shell validation for code, config, and build gates.
@@ -27,7 +27,7 @@ Use this path only when the blocker is owned by browser state rather than shell-
 
 Capture:
 
-- browser readiness command used
+- browser backend used
 - target path or flow checked
 - blocker or confirmation observed in UI
 - follow-up shell command or validation gate that became unblocked

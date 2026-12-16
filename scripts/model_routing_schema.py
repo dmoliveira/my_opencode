@@ -7,12 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-ROUTING_PROFILES_DATA_PATH = (
-    Path(__file__).resolve().parent.parent
-    / "plugin"
-    / "gateway-core"
-    / "routing-profiles.data.json"
-)
+ROUTING_PROFILES_DATA_PATH = Path(__file__).with_name("routing-profiles.data.json")
 
 
 def _provider_from_model(model: Any) -> str:

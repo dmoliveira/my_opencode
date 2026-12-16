@@ -179,7 +179,7 @@ def command_safe_start(argv: list[str]) -> int:
         return sanitize_code
     print("safe_start: ready")
     print("next: start or continue opencode session")
-    print("next: run /gateway status --json when debugging runtime hooks")
+    print("next: run opencode debug agents --standalone to verify the active profile")
     return 0
 
 

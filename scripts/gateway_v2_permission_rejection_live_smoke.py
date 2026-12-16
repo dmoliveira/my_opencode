@@ -17,7 +17,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from gateway_secret_redaction_live_smoke import CaptureState, isolated_env
+from gateway_v2_capture import CaptureState, isolated_env
 from gateway_v2_tool_error_live_smoke import ErrorHandler, persisted_markers
 
 ROOT = Path(__file__).resolve().parent.parent

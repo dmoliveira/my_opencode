@@ -17,7 +17,6 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import hotfix_command
-import hygiene_drift_check
 import knowledge_capture_pipeline
 import pages_readiness_check
 import session_digest
@@ -227,19 +226,6 @@ class GitMetadataTimeoutTest(unittest.TestCase):
             self.assertFalse(output.exists())
         self.assertEqual(1, code)
         self.assertEqual(["wave_github_pr_metadata_timeout"], payload["reason_codes"])
-
-    def test_hygiene_metadata_timeout_remains_a_warning(self) -> None:
-        with patch.object(
-            hygiene_drift_check,
-            "run_bounded",
-            side_effect=bounded_error("hygiene_github_merged_pr_metadata"),
-        ):
-            labels, titles, warning = hygiene_drift_check._fetch_recent_pr_metadata(
-                Path("/tmp/repo")
-            )
-        self.assertEqual(set(), labels)
-        self.assertEqual([], titles)
-        self.assertIn("hygiene_github_merged_pr_metadata_timeout", warning or "")
 
     def test_nonzero_metadata_commands_preserve_existing_fallbacks(self) -> None:
         nonzero = subprocess.CompletedProcess(["gh"], 1, "", "failed")

@@ -75,7 +75,6 @@ const allowedCommands = [
   "python3 scripts/session_command.py doctor --json",
   "python3 scripts/session_command.py repair-sidecars --apply --json",
   "python3 scripts/session_command.py repair-runtime-permissions --apply --json",
-  "python3 scripts/session_command.py repair-stale --stale-seconds 300 --apply --json",
 ]
 
 const blockedCommands = [
@@ -118,7 +117,7 @@ const blockedCommands = [
 ]
 
 test("protected shell policy allows the complete guard command inventory", () => {
-  assert.equal(allowedCommands.length, 72)
+  assert.equal(allowedCommands.length, 71)
   assert.equal(new Set(allowedCommands).size, allowedCommands.length)
   for (const command of allowedCommands) {
     assert.equal(isAllowedProtectedShellCommand(command), true, `expected allowed: ${command}`)

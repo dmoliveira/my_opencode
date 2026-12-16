@@ -18,16 +18,7 @@ Epic 5 Task 5.2 implements deterministic settings resolution and integration poi
 - `user_override`
 - `availability_fallback` (when needed)
 
-## Integrations
-
-- `stack_profile_command.py`
-  - `focus` -> `set-category deep`
-  - `research` -> `set-category deep`
-  - `quiet-ci` -> `set-category quick`
-- `install_wizard.py`
-  - new `--model-profile <quick|balanced|deep|critical|visual|writing>` option
-
-## Command wrapper
+## Standalone routing
 
 `scripts/model_routing_command.py` provides:
 
@@ -35,13 +26,7 @@ Epic 5 Task 5.2 implements deterministic settings resolution and integration poi
 - `set-category <category>`
 - `resolve [overrides] [--json]`
 
-Task 5.3 command aliases in `opencode.json`:
-
-- `/model-profile status`
-- `/model-profile set <category>`
-- `/model-profile resolve ...`
-
-Doctor integration:
-
-- `scripts/doctor_command.py` includes optional `model-routing` check using
-  `model_routing_command.py resolve --json`.
+The Python workflows read category defaults from `scripts/routing-profiles.data.json`.
+The optional `model-routing` check in `scripts/doctor_command.py` runs
+`model_routing_command.py doctor --json`. Select native V2 agent models in
+`opencode.json`.

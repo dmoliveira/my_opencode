@@ -23,7 +23,7 @@ PROFILE = CONFIG / "lean-v2.json"
 SHELL = CONFIG / "lean-shell.md"
 HELPER = Path(".local/bin/opencode-review")
 SOURCES = {
-    PROFILE: "profiles/lean-v2.json",
+    PROFILE: "opencode.json",
     SHELL: "instructions/shell_strategy.md",
     HELPER: "scripts/lean_review.py",
 }
@@ -37,10 +37,15 @@ def baseline(revision: str) -> dict[Path, bytes]:
     commit = git(*repo, "rev-parse", "--verify", "--end-of-options", revision + "^{commit}").decode().strip()
     if not commit.startswith(revision.lower()):
         raise ValueError
-    data = git(*repo, "archive", "--format=tar", commit, "--", *SOURCES.values())
+    sources = SOURCES.copy()
+    # Older V2 installs split the workflow from the provider catalog.
+    workflow = "profiles/lean-v2.json"
+    if git(*repo, "ls-tree", "--name-only", commit, "--", workflow):
+        sources[PROFILE] = workflow
+    data = git(*repo, "archive", "--format=tar", commit, "--", *sources.values())
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
         files = {}
-        for target, name in SOURCES.items():
+        for target, name in sources.items():
             member = archive.getmember(name)
             if not member.isreg():
                 raise ValueError

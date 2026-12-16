@@ -1,5 +1,9 @@
 # OpenCode V2 migration inventory
 
+> **Historical migration inventory.** After `v1.0.0`, `main` dropped OpenCode
+> 1.x support. See the [upgrade guide](../../upgrade.md) for the current
+> configuration. The V2 probes below remain experimental.
+
 Status: in progress. This inventory records known gaps and version-scoped evidence; it is not a compatibility
 certification.
 

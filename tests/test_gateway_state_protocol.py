@@ -36,8 +36,7 @@ from gateway_state_protocol import (  # noqa: E402
     mutate_gateway_state_domain,
     update_gateway_state_domain,
 )
-from concise_mode_runtime import set_active_mode  # noqa: E402
-from gateway_plugin_bridge import (  # noqa: E402
+from autopilot_loop import (  # noqa: E402
     bridge_start_loop,
     bridge_stop_loop,
     cleanup_orphan_loop,
@@ -135,7 +134,7 @@ def _seed_state(root: Path) -> None:
 
 
 class GatewayStateProtocolTest(unittest.TestCase):
-    def test_python_bridge_and_concise_writers_preserve_sibling_domains(self) -> None:
+    def test_loop_updates_preserve_sibling_domains(self) -> None:
         with tempfile.TemporaryDirectory() as raw_tmp:
             root = Path(raw_tmp)
             _seed_state(root)
@@ -163,23 +162,11 @@ class GatewayStateProtocolTest(unittest.TestCase):
             )
             self.assertEqual("root", after_bridge["unknownRoot"]["sentinel"])
 
-            set_active_mode(
-                root,
-                "full",
-                source="test",
-                session_id="concise-session",
-            )
-            after_concise = load_gateway_state(root)
-            self.assertEqual("bridge-session", after_concise["activeLoop"]["sessionId"])
-            self.assertEqual("full", after_concise["conciseMode"]["mode"])
-            self.assertEqual(
-                "concise",
-                after_concise["conciseMode"]["unknownConcise"]["sentinel"],
-            )
-            self.assertEqual("root", after_concise["unknownRoot"]["sentinel"])
-
             self.assertIsNotNone(bridge_stop_loop(root))
-            self.assertFalse(load_gateway_state(root)["activeLoop"]["active"])
+            stopped = load_gateway_state(root)
+            self.assertFalse(stopped["activeLoop"]["active"])
+            self.assertEqual(after_bridge["conciseMode"], stopped["conciseMode"])
+            self.assertEqual(after_bridge["unknownRoot"], stopped["unknownRoot"])
 
     def test_orphan_cleanup_rechecks_predicate_inside_transaction(self) -> None:
         with tempfile.TemporaryDirectory() as raw_tmp:
@@ -195,6 +182,8 @@ class GatewayStateProtocolTest(unittest.TestCase):
         node = shutil.which("node")
         if node is None:
             self.skipTest("node is unavailable")
+        if not (Path(__file__).resolve().parents[1] / "plugin/gateway-core/dist/state/storage.js").is_file():
+            self.skipTest("build gateway-core to check Node/Python protocol parity")
         script = """
 import * as storage from './plugin/gateway-core/dist/state/storage.js';
 process.stdout.write(JSON.stringify({
@@ -373,39 +362,6 @@ process.stdout.write(JSON.stringify({
                 self.assertEqual(reason, raised.exception.reason_code)
                 self.assertEqual(before, path.read_bytes())
                 self.assertFalse(gateway_state_lock_path(root).exists())
-
-    def test_gateway_status_reports_malformed_state_without_crashing(self) -> None:
-        from gateway_runtime import status_payload
-        from selftest_gateway import gateway_pressure_path
-
-        with tempfile.TemporaryDirectory() as raw_tmp:
-            root = Path(raw_tmp)
-            directory = root / ".opencode"
-            directory.mkdir(mode=PRIVATE_DIRECTORY_MODE)
-            path = directory / STATE_FILE_NAME
-            path.write_text("{not-json}\n", encoding="utf-8")
-            path.chmod(PRIVATE_FILE_MODE)
-            with patch.dict(os.environ, PATH=gateway_pressure_path(root, os.environ["PATH"])):
-                payload = status_payload({}, root, root, cleanup_orphans=True)
-            if os.name == "posix":
-                session = payload["process_pressure"]["self_session"]
-                self.assertEqual(session["cwd"], "/fixture/project")
-                self.assertEqual(session["elapsed_seconds"], 3723)
-                self.assertEqual(session["rss_mb"], 512)
-            self.assertEqual("PASS", payload["result"])
-            self.assertEqual(
-                "gateway_state_malformed_json",
-                payload["orphan_cleanup"]["reason"],
-            )
-            self.assertTrue(
-                any(
-                    item.get("reason_code") == "gateway_state_malformed_json"
-                    for item in payload["state_protocol_errors"]
-                )
-            )
-            self.assertTrue(payload["gateway_state_lock"]["safe"])
-            self.assertEqual("missing", payload["gateway_state_lock"]["state"])
-            self.assertEqual("{not-json}\n", path.read_text(encoding="utf-8"))
 
     def test_oversized_input_and_output_fail_without_replacing_state(self) -> None:
         with tempfile.TemporaryDirectory() as raw_tmp:

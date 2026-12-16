@@ -5,26 +5,29 @@
 **OpenCode V2** is the app. **`my_opencode`** is this repository of
 profiles, plugins and scripts. Updating one doesn’t update the other.
 The first tag with the native V2 profile is [v1.0.0](plan/release-notes-2026-12-16-v1-0-0.md).
-Use that tag for a fixed snapshot or `main` to follow development.
+**`main` now requires OpenCode 2.x.** The last snapshot with OpenCode 1.x
+support is [the `v1.0.0` tag](https://github.com/dmoliveira/my_opencode/tree/v1.0.0).
 
 ## From v0.4.x to v1.0.0
 
-Before updating a linked checkout, check where `~/.config/opencode/my_opencode`
-and `~/.config/opencode/opencode.json` point. Back up local settings and their
-link targets. Updating the checkout can change the commands in your next session.
+The `v1.0.0` release introduced the native profile and stopped loading
+the old command catalog by default. Current development also removes the
+V1 installer, gateway, sidebar, agent pack, templates and session repair tools.
 
-- **Staying on OpenCode V1?** The default config no longer registers the old
-  command catalog or the five inline agent definitions. All 60 commands from
-  v0.4.22 are in [optional/commands.json](../optional/commands.json). Review the
-  [V1 handbook](command-handbook.md) and copy only the entries you use into
-  your V1 `command` map, or run the corresponding scripts directly.
-- **Moving to OpenCode V2?** Keep the V1 checkout while trying the new profile.
-  In a separate checkout, run `make lean-v2-config` to preview the configuration,
-  then follow the [V2 quickstart](quickstart.md#native-v2-profile). The four
-  shortcuts have their own meanings: `/review` requests a read-only review,
-  `/check` runs selected checks, `/handoff` summarizes the chat and `/pickup`
-  reads a task from Codememory.
-  The V1 installer and gateway do not run on V2.
+1. Before updating a linked checkout, inspect `~/.config/opencode/my_opencode`
+   and `~/.config/opencode/opencode.json`. Back up your settings **and the
+   link targets**. Keep the old checkout pinned if it still serves a V1 install.
+2. Install OpenCode 2.x and try `make install-test` in a separate checkout
+   of `main`. Review the [native configuration](../opencode.json), especially
+   permissions, model choices and provider environment variables.
+3. For a new home, follow the [quickstart](quickstart.md#native-v2-profile).
+   For a customized home, merge manually. Retire old links to the gateway
+   build, sidebar and specialist agents before switching. The experimental
+   V2 adapters are opt-in and do not replace the old gateway's protections.
+
+Already using V2 from `v1.0.0`? The installed layout still works. Use
+`make lean-refresh BASE=cb0307d7` to preview the workflow in your local
+checkout; the refresh understands the earlier split profile.
 
 ## Check your setup
 
@@ -47,11 +50,11 @@ git tag --points-at HEAD
 
 | You have… | Next step |
 | --- | --- |
-| OpenCode V2 and no existing setup | [Install the lean profile](quickstart.md#native-v2-profile) from `v1.0.0` or `main`. The four shortcuts work without plugins. `/pickup` also needs Codememory. |
-| An older pinned release and you want to try V2 | [Clone v1.0.0](quickstart.md#default-workflow) in a separate directory and run `make lean-v2-config` there to preview the profile. |
+| OpenCode V2 and no existing setup | [Install the lean profile](quickstart.md#native-v2-profile) from `main`. The four shortcuts work without plugins. `/pickup` also needs Codememory. |
+| An older pinned release and you want to try V2 | [Clone `main`](quickstart.md#default-workflow) in a separate directory and run `make lean-v2-config` there to preview the profile. |
 | An existing lean V2 installation | [Preview a refresh](quickstart.md#preview-a-workflow-refresh) using the commit you originally installed. Review the staged copy before replacing any files. |
 | Custom V2 settings | Render the profile to a separate file and merge the settings you need. Check the [model choices](lean-tools.md#subagent-models) and your project permissions. |
-| A V1 installation that uses the gateway | Follow the [V1 guide](quickstart.md#v1-installation). Read the [migration inventory](plan/doing/opencode-v2-migration.md) before switching. V2 does not run the V1 gateway. |
+| An existing V1 checkout | [Prepare the switch](#from-v04x-to-v100) before updating any linked files. |
 
 **Verify V2:** run `opencode debug agents --standalone` in a neutral
 directory and in your project. Look for `build` and `reviewer`. Then

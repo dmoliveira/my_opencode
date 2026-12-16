@@ -5,7 +5,6 @@ This does not validate the complete gateway or provider boundary.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 import subprocess
@@ -14,12 +13,11 @@ import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from gateway_secret_redaction_live_smoke import (
+from gateway_v2_capture import (
     CaptureHandler,
     CaptureState,
     isolated_env,
 )
-from session_runtime import _repair_runtime_stuck_sessions, _scan_runtime_stuck_sessions
 
 ROOT = Path(__file__).resolve().parent.parent
 CANARY = "V2SyntheticSecret_123456789"
@@ -172,27 +170,6 @@ def main() -> int:
                         connection.close()
                 except sqlite3.Error:
                     database_tables[str(database.relative_to(home))] = ["unreadable"]
-            runtime_db = home / ".local" / "share" / "opencode" / "opencode.db"
-            runtime_probe_safe = False
-            if runtime_db.is_file():
-                before_digest = hashlib.sha256(runtime_db.read_bytes()).hexdigest()
-                scan = _scan_runtime_stuck_sessions(runtime_db, 300)
-                repair = _repair_runtime_stuck_sessions(
-                    runtime_db,
-                    300,
-                    apply_changes=True,
-                    include_generic=True,
-                    scope_session_id="synthetic-v2",
-                )
-                runtime_probe_safe = (
-                    scan.get("runtime_db_v2_detected") is True
-                    and scan.get("runtime_db_scan_mode") == "incompatible"
-                    and bool(repair.get("problems"))
-                    and repair.get("repaired_count") == 0
-                    and repair.get("backup_path") is None
-                    and hashlib.sha256(runtime_db.read_bytes()).hexdigest()
-                    == before_digest
-                )
             passed = (
                 result.returncode == 0
                 and request_count > 0
@@ -202,7 +179,6 @@ def main() -> int:
                 and "late-marker [REDACTED]" in captured
                 and negative_failed_closed
                 and aisdk_protected
-                and runtime_probe_safe
             )
             print(
                 json.dumps(
@@ -220,7 +196,6 @@ def main() -> int:
                         "aisdk_request_count": len(aisdk_requests),
                         "isolated_databases": database_tables,
                         "isolated_v2_columns": v2_columns,
-                        "v2_legacy_repair_refused": runtime_probe_safe,
                     }
                 )
             )

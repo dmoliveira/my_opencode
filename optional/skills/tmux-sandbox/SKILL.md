@@ -18,8 +18,8 @@ Use tmux as a persistent sandbox for live-state validation, service inspection, 
 - browser-first validation is the real need
 
 ## First Steps
-- `/tmux doctor --json`
-- `/tmux status --json`
+- `python3 scripts/tmux_command.py doctor --json`
+- `python3 scripts/tmux_command.py status --json`
 - Use a clear session name such as `ai-oc-<task>`.
 
 ## Working Rules
@@ -38,6 +38,6 @@ Use tmux as a persistent sandbox for live-state validation, service inspection, 
 ## References
 - `docs/iterative-testing-workflow.md`
 - `docs/quickstart.md`
-- `docs/readme-deep-notes.md`
+- `docs/parallel-wt-playbook.md`
 - https://man.openbsd.org/tmux
 - https://raw.githubusercontent.com/wiki/tmux/tmux/Advanced-Use.md

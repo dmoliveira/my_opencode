@@ -63,8 +63,6 @@ class ShellStrategyContractTest(unittest.TestCase):
             ["{env:HOME}/.config/opencode/lean-shell.md"],
             config["instructions"],
         )
-        native = json.loads((REPO_ROOT / "profiles/lean-v2.json").read_text(encoding="utf-8"))
-        self.assertEqual(config["instructions"], native["instructions"])
 
     def test_canonical_strategy_satisfies_static_contract(self) -> None:
         self.assertEqual([], validate_strategy(self.strategy))

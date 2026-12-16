@@ -10,7 +10,7 @@ Add plugins for longer jobs, a task browser or project assets.
 > **Upgrading from v0.4.x?** This is a breaking change for linked V1 setups.
 > The default config no longer loads the command catalog or the five inline
 > agent definitions. All 60 previous command names
-> are available in [the optional V1 templates](../../optional/commands.json).
+> are available in [the optional V1 templates](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/optional/commands.json).
 > Review your links and [choose an upgrade path](../upgrade.md) before switching.
 > The V1 installer and gateway are for OpenCode 1.x only.
 
@@ -38,7 +38,7 @@ Add plugins for longer jobs, a task browser or project assets.
 
 - The V2 profile keeps review and validation separate. Check results include the
   selected commands on failure, and you can reopen one failed check from a saved log.
-- The V1 wrapper now makes exit digests and gateway event logs opt-in. The [V1 handbook](../command-handbook.md)
+- The V1 wrapper now makes exit digests and gateway event logs opt-in. The [V1 handbook](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/command-handbook.md)
   covers both settings and session snapshots.
 - Codememory can show which tasks are ready and reserve a task for one worker.
   The intake planner can propose a task list before saving it.

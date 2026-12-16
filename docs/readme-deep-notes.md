@@ -1,5 +1,9 @@
 # README Deep Notes
 
+> **Historical notes for [v1.0.0](https://github.com/dmoliveira/my_opencode/tree/v1.0.0).**
+> For OpenCode V2 use the [command handbook](command-handbook.md) and
+> [project assets](asset-tools.md).
+
 > [!NOTE]
 > **Historical archive.** Some installation and command examples below are
 > obsolete. Use the [quickstart](quickstart.md), [V2 reference](tooling-quick-ref.md)

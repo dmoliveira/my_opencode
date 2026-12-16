@@ -18,13 +18,15 @@ Epic 4 Task 4.3 defines operational controls for the initial safety hooks.
 - `hooks.enabled`: global switch for hook execution
 - `hooks.disabled`: per-hook opt-out list
 
-## Runtime controls via `/hooks`
+## Standalone hook controls
 
-- `/hooks enable`
-- `/hooks disable`
-- `/hooks disable-hook <hook-id>`
-- `/hooks enable-hook <hook-id>`
-- `/hooks status`
+Run `python3 scripts/hooks_command.py` with one of these subcommands:
+
+- `enable`
+- `disable`
+- `disable-hook <hook-id>`
+- `enable-hook <hook-id>`
+- `status`
 
 ## Telemetry-safe audit logging
 
@@ -38,5 +40,5 @@ Raw `stdout`/`stderr`/payload text are intentionally excluded.
 
 ## Health checks
 
-- `/hooks doctor --json` validates config, audit log shape, and raw-output safety.
-- Unified `/doctor` now includes an optional `hooks` check when `hooks_command.py` is present.
+- `python3 scripts/hooks_command.py doctor --json` validates config, audit log shape, and raw-output safety.
+- `make doctor` includes an optional `hooks` check when `hooks_command.py` is present.

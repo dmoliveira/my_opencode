@@ -3,18 +3,11 @@
   "version": "0.1.1",
   "private": true,
   "type": "module",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
-  "files": [
-    "config",
-    "dist",
-    "routing-profiles.data.json"
-  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "lint": "eslint src --ext .ts",
     "format": "prettier --write \"src/**/*.ts\"",
-    "test": "npm run build && node --test test/*.test.mjs test/**/*.test.mjs"
+    "test": "npm run build && node --test test/*.test.mjs test/v2/*.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

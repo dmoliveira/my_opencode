@@ -307,13 +307,17 @@ class RuntimeArtifactPermissionsTest(unittest.TestCase):
             self.assertEqual("failed", db_finding["state"])
             self.assertEqual(0o600, db_path.stat().st_mode & 0o777)
 
-    def test_doctor_and_gateway_share_permission_projection_without_mutation(self) -> None:
+    def test_doctor_reports_permission_projection_without_mutation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             runtime_dir = root / "runtime"
             runtime_dir.mkdir(mode=0o755)
             db_path = runtime_dir / "opencode.db"
-            sqlite3.connect(db_path).close()
+            with sqlite3.connect(db_path) as db:
+                db.execute("CREATE TABLE session_v2 (id TEXT PRIMARY KEY)")
+                db.execute("INSERT INTO session_v2 VALUES ('preserved')")
+            db.close()
+            original = db_path.read_bytes()
             db_path.chmod(0o644)
             index_path = root / "sessions" / "index.json"
             digest_path = root / "digests" / "last-session.json"
@@ -334,6 +338,8 @@ class RuntimeArtifactPermissionsTest(unittest.TestCase):
                 },
             ):
                 module = self._module()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(2, module.main(["repair-stale", "--apply"]))
                 code, doctor = self._run_json(
                     lambda argv: module._command_doctor(argv, index_path),
                     ["--db-path", str(db_path), "--json"],
@@ -355,23 +361,6 @@ class RuntimeArtifactPermissionsTest(unittest.TestCase):
                     )
                 )
 
-                gateway = importlib.reload(importlib.import_module("gateway_runtime"))
-                summary = gateway.runtime_session_health_summary(db_path=db_path)
-                self.assertEqual(
-                    doctor["runtime_permission_status"],
-                    summary["runtime_permission_status"],
-                )
-                self.assertEqual(
-                    doctor["runtime_permission_findings"],
-                    summary["runtime_permission_findings"],
-                )
-                self.assertTrue(
-                    any(
-                        "repair-runtime-permissions" in item
-                        for item in summary["repair_commands"]
-                    )
-                )
-
                 index_path.write_text("{malformed", encoding="utf-8")
                 index_path.chmod(0o600)
                 code, malformed = self._run_json(
@@ -386,6 +375,7 @@ class RuntimeArtifactPermissionsTest(unittest.TestCase):
 
             self.assertEqual(0o755, runtime_dir.stat().st_mode & 0o777)
             self.assertEqual(0o644, db_path.stat().st_mode & 0o777)
+            self.assertEqual(original, db_path.read_bytes())
 
 
 if __name__ == "__main__":

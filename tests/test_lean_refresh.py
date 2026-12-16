@@ -52,9 +52,24 @@ class RefreshTest(unittest.TestCase):
         git("add", "--", *refresh.SOURCES.values())
         git("commit", "-qm", "original workflow")
         self.args = ["--base", git("rev-parse", "HEAD").decode().strip()[:12]]
+        self.git = git
         (self.repo / refresh.SOURCES[PROFILE]).write_text(json.dumps(self.desired))
         (self.repo / refresh.SOURCES[HELPER]).write_text("new helper")
         self.local = old
+
+    def test_refresh_from_split_profile_uses_workflow_instead_of_catalog(self):
+        old_path = self.repo / "profiles/lean-v2.json"
+        old_path.parent.mkdir()
+        old_path.write_text(json.dumps(self.local))
+        current = self.repo / "opencode.json"
+        current.write_text('{"provider": {}}')
+        self.git("add", "--", "opencode.json", "profiles/lean-v2.json")
+        self.git("commit", "-qm", "split V2 profile")
+        self.args = ["--base", self.git("rev-parse", "HEAD").decode().strip()]
+        current.write_text(json.dumps(self.desired))
+        self.assertIn("/check, reviewer, handoff-reader, permissions", self.run_cli("--stage"))
+        staged, = self.root.glob("opencode-lean-stage-*")
+        self.assertEqual(json.loads((staged / PROFILE).read_text()), self.desired)
 
     def run_cli(self, *extra, status=0):
         output = io.StringIO()

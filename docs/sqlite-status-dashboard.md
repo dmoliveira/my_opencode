@@ -1,16 +1,12 @@
 # SQLite Location and Retention Status
 
-```text
-/doctor sqlite status
-/doctor sqlite status --json
-/doctor sqlite status --json --redact
+```sh
+python3 scripts/doctor_command.py sqlite status
+python3 scripts/doctor_command.py sqlite status --json --redact
 ```
 
-Outside the OpenCode command surface, run
-`python3 scripts/doctor_command.py sqlite status --json`. This is a concise
-operator view over the existing four-store `/doctor sqlite` diagnostic. Existing
-`/doctor sqlite` and `/doctor sqlite --json` behavior is unchanged; use them for
-full warnings, findings and owner-specific repair guidance.
+Run `make sqlite-doctor` or `make sqlite-doctor-json` for the full
+four-store report with warnings and owner-specific repair guidance.
 
 ## Fields
 
@@ -66,5 +62,6 @@ Default output contains absolute local paths and storage metadata and is
 it does not make sizes, permissions, health or retention metadata automatically
 safe to share. No session IDs, prompts, messages, SQL rows, owner error text,
 database URLs or secret values are included in this concise view. Inspect any
-support artifact locally before sharing. The separate `/session search --redact`
-and `/session handoff --redact` contracts remain the supported share-safe paths.
+support artifact locally before sharing. For session details use the redacted
+reports from `python3 scripts/session_command.py search --redact` or
+`python3 scripts/session_command.py handoff --redact`.

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { isProxy } from "node:util/types"
 import { Worker } from "node:worker_threads"
 
-import { DEFAULT_GATEWAY_CONFIG } from "../../config/schema.js"
+import { SECRET_REDACTION_DEFAULTS } from "../../config/schema.js"
 import { parseCanonicalProviderAttachmentDataUrl } from "./provider-attachment-data-url.js"
 import {
   SECRET_REDACTION_WORKER_PROTOCOL_VERSION,
@@ -340,7 +340,7 @@ function compilePattern(rawPattern: string, index: number): CompiledPattern {
 }
 
 const DEFAULT_COMPILED_PATTERN_PROFILE =
-  DEFAULT_GATEWAY_CONFIG.secretLeakGuard.patterns.map(compilePattern)
+  SECRET_REDACTION_DEFAULTS.patterns.map(compilePattern)
 
 function matchesDefaultPatternProfile(patterns: CompiledPattern[]): boolean {
   return (

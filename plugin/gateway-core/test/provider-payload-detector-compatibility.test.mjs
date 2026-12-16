@@ -1,18 +1,13 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import test from "node:test"
 
-import { DEFAULT_GATEWAY_CONFIG } from "../dist/config/schema.js"
-import GatewayCorePlugin from "../dist/index.js"
+import { SECRET_REDACTION_DEFAULTS } from "../dist/config/schema.js"
 import { createSecretRedactor } from "../dist/hooks/shared/secret-redaction.js"
 import { MAX_OPAQUE_ATTACHMENT_DATA_URL_CHARS } from "../dist/hooks/shared/provider-attachment-data-url.js"
 import {
   attachmentCollisionFixtures,
   collisionBase64Payload,
   GOOGLE_KEY_COLLISION,
-  pngDataUrl,
 } from "./fixtures/provider-boundary-fixtures.mjs"
 
 const DEFAULT_DETECTOR_MANIFEST = [
@@ -72,30 +67,6 @@ function assertDefaultDetectorManifest(patterns) {
     for (const candidate of entry.nonMatches ?? []) {
       assert.doesNotMatch(candidate, compilePattern(entry.source))
     }
-  }
-}
-
-function reasoningMessage(ciphertext, includeItemId = true) {
-  const openai = { reasoningEncryptedContent: ciphertext }
-  if (includeItemId) openai.itemId = "rs_detector_compatibility"
-  return {
-    info: {
-      id: "msg_detector_reasoning",
-      sessionID: "ses_detector_compatibility",
-      role: "assistant",
-      providerID: "openai",
-      modelID: "mock",
-    },
-    parts: [
-      {
-        id: "prt_detector_reasoning",
-        sessionID: "ses_detector_compatibility",
-        messageID: "msg_detector_reasoning",
-        type: "reasoning",
-        text: "safe",
-        metadata: { openai },
-      },
-    ],
   }
 }
 
@@ -202,47 +173,6 @@ function deterministicBytes(length, seed) {
   return bytes
 }
 
-function toolPathMessage(path) {
-  const sessionID = "ses_detector_compatibility"
-  const messageID = "msg_detector_tool_path"
-  return {
-    info: {
-      id: messageID,
-      sessionID,
-      role: "assistant",
-      providerID: "openai",
-      modelID: "mock",
-    },
-    parts: [
-      {
-        id: "prt_detector_tool_path",
-        sessionID,
-        messageID,
-        type: "tool",
-        tool: "read",
-        callID: "call_detector_tool_path",
-        state: {
-          status: "completed",
-          input: { path },
-          output: "safe",
-          time: { start: 1, end: 2 },
-        },
-      },
-    ],
-  }
-}
-
-function mutableTextMessage(text, index) {
-  return {
-    info: {
-      id: `msg_detector_mutable_${index}`,
-      sessionID: "ses_detector_compatibility",
-      role: "user",
-    },
-    parts: [{ type: "text", text }],
-  }
-}
-
 function jsonStringChars(value) {
   if (typeof value === "string") return value.length
   if (Array.isArray(value)) {
@@ -257,10 +187,10 @@ function jsonStringChars(value) {
 
 function defaultAttachmentRedactor(
   providerLimits = {},
-  patterns = DEFAULT_GATEWAY_CONFIG.secretLeakGuard.patterns,
+  patterns = SECRET_REDACTION_DEFAULTS.patterns,
   omittablePatternIndex = 3,
 ) {
-  const config = DEFAULT_GATEWAY_CONFIG.secretLeakGuard
+  const config = SECRET_REDACTION_DEFAULTS
   return createSecretRedactor({
     patterns,
     omittableOpaqueAttachmentPatternIndex: omittablePatternIndex,
@@ -281,45 +211,12 @@ function defaultAttachmentRedactor(
 }
 
 test("default detector compatibility manifest is complete and mutation-sensitive", () => {
-  const patterns = DEFAULT_GATEWAY_CONFIG.secretLeakGuard.patterns
+  const patterns = SECRET_REDACTION_DEFAULTS.patterns
   assertDefaultDetectorManifest(patterns)
   assert.throws(
     () => assertDefaultDetectorManifest([...patterns, "iVBORw0KGgo[A-Za-z0-9+/=]+"]),
     /Expected values to be strictly deep-equal/,
   )
-})
-
-test("default detector does not mistake ordinary task paths for secrets", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-detector-task-path-"))
-  try {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: { hooks: { enabled: false, order: [], disabled: [] } },
-    })
-    const path =
-      "/Users/diego/Codes/Projects/ai-loop-wt-durable-task-validation-accounting"
-    const message = toolPathMessage(path)
-    await plugin["experimental.chat.messages.transform"]({}, { messages: [message] })
-    assert.equal(message.parts[0].state.input.path, path)
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-test("assembled provider finalizer accepts a maximum-size canonical attachment", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-detector-max-attachment-"))
-  try {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: { hooks: { enabled: false, order: [], disabled: [] } },
-    })
-    const message = directUserFileMessage(maximumSizeDirectUserPdfFixture("start"))
-    await assert.doesNotReject(
-      plugin["experimental.chat.messages.transform"]({}, { messages: [message] }),
-    )
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
 })
 
 test("direct redactor uses bounded scanning for an early maximum-size attachment collision", () => {
@@ -409,7 +306,7 @@ test("over-limit canonical attachment collisions remain blocking", () => {
 
 test("duplicate exact attachment detectors remain blocking on an early maximum-size collision", () => {
   const patterns = [
-    ...DEFAULT_GATEWAY_CONFIG.secretLeakGuard.patterns,
+    ...SECRET_REDACTION_DEFAULTS.patterns,
     "AIza[0-9A-Za-z\\-_]{20,}",
   ]
   const message = directUserFileMessage(maximumSizeDirectUserPdfFixture("start"))
@@ -423,113 +320,6 @@ test("duplicate exact attachment detectors remain blocking on an early maximum-s
   )
 })
 
-test("explicit broad detector retains configured identifier matching", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-detector-custom-task-path-"))
-  try {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: {
-        hooks: { enabled: false, order: [], disabled: [] },
-        secretLeakGuard: { patterns: ["sk-[A-Za-z0-9_\\-]{20,}"] },
-      },
-    })
-    const path =
-      "/Users/diego/Codes/Projects/ai-loop-wt-durable-task-validation-accounting"
-    await assert.rejects(
-      plugin["experimental.chat.messages.transform"](
-        {},
-        { messages: [toolPathMessage(path)] },
-      ),
-      (error) =>
-        error.code === "immutable_match" &&
-        error.patternIndex === 0 &&
-        error.locationCode === "immutable_protocol_field",
-    )
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-test("every default detector collision is preserved in qualified reasoning with or without itemId", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-detector-reasoning-"))
-  try {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: { hooks: { enabled: false, order: [], disabled: [] } },
-    })
-    for (const includeItemId of [true, false]) {
-      for (const entry of DEFAULT_DETECTOR_MANIFEST) {
-        const ciphertext = `opaque-${entry.sample}-ciphertext`
-        assert.match(ciphertext, compilePattern(entry.source))
-        const message = reasoningMessage(ciphertext, includeItemId)
-        await plugin["experimental.chat.messages.transform"]({}, { messages: [message] })
-        const openai = message.parts[0].metadata.openai
-        assert.equal(openai.reasoningEncryptedContent, ciphertext)
-        assert.equal("itemId" in openai, includeItemId)
-      }
-    }
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-test("every default detector still redacts ordinary mutable content", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-detector-mutable-"))
-  try {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: { hooks: { enabled: false, order: [], disabled: [] } },
-    })
-    const messages = DEFAULT_DETECTOR_MANIFEST.map((entry, index) =>
-      mutableTextMessage(entry.sample, index),
-    )
-    await plugin["experimental.chat.messages.transform"]({}, { messages })
-    for (const [index, entry] of DEFAULT_DETECTOR_MANIFEST.entries()) {
-      const text = messages[index].parts[0].text
-      assert.equal(text.includes(entry.sample), false)
-      assert.equal(text.includes(DEFAULT_GATEWAY_CONFIG.secretLeakGuard.redactionToken), true)
-    }
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-test("pinned tool attachment corpus tolerates Base64 transport collisions", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-detector-attachments-"))
-  try {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: { hooks: { enabled: false, order: [], disabled: [] } },
-    })
-    for (const fixture of ATTACHMENT_CASES) {
-      assert.equal(fixture.url.includes(GOOGLE_KEY_COLLISION), true)
-      const message = attachmentMessage(fixture)
-      await plugin["experimental.chat.messages.transform"]({}, { messages: [message] })
-      assert.equal(message.parts[0].state.attachments[0].url, fixture.url)
-    }
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-test("pinned direct user-file corpus tolerates Base64 transport collisions", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-detector-direct-files-"))
-  try {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: { hooks: { enabled: false, order: [], disabled: [] } },
-    })
-    for (const fixture of ATTACHMENT_CASES) {
-      const message = directUserFileMessage(fixture)
-      await plugin["experimental.chat.messages.transform"]({}, { messages: [message] })
-      assert.equal(message.parts[0].url, fixture.url)
-    }
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-
 test("attachment collision matches are confined to the canonical payload", () => {
   const googlePattern = compilePattern(DEFAULT_DETECTOR_MANIFEST[3].source)
   for (const fixture of ATTACHMENT_CASES) {
@@ -538,150 +328,6 @@ test("attachment collision matches are confined to the canonical payload", () =>
     assert.equal(matches.length, 1)
     assert.equal(matches[0].index >= payloadStart, true)
     assert.equal(matches[0].index + matches[0][0].length <= fixture.url.length, true)
-  }
-})
-
-test("unsupported, mismatched, and parameterized attachment envelopes remain blocked", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-detector-attachment-negative-"))
-  try {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: { hooks: { enabled: false, order: [], disabled: [] } },
-    })
-    const jpeg = ATTACHMENT_CASES.find((fixture) => fixture.mime === "image/jpeg")
-    const png = ATTACHMENT_CASES.find((fixture) => fixture.mime === "image/png")
-    assert.ok(jpeg)
-    assert.ok(png)
-    const payloadStart = jpeg.url.indexOf(",") + 1
-    const payloadSlash = jpeg.url.indexOf("/", payloadStart)
-    assert.equal(payloadSlash >= payloadStart, true)
-    const urlSafePayload =
-      jpeg.url.slice(0, payloadSlash) + "_" + jpeg.url.slice(payloadSlash + 1)
-    assert.equal(urlSafePayload.slice(0, payloadStart), jpeg.url.slice(0, payloadStart))
-
-    const badCrcBytes = Buffer.from(png.bytes)
-    badCrcBytes[badCrcBytes.length - 1] ^= 1
-    const badCrcUrl = pngDataUrl(badCrcBytes)
-    assert.equal(badCrcUrl.includes(GOOGLE_KEY_COLLISION), true)
-
-    const variants = [
-      { ...jpeg, mime: "image/png" },
-      { ...jpeg, mime: "image/jpg", url: jpeg.url.replace("image/jpeg", "image/jpg") },
-      { ...jpeg, mime: "image/gif", url: jpeg.url.replace("image/jpeg", "image/gif") },
-      {
-        ...jpeg,
-        url: jpeg.url.replace("image/jpeg;base64", "image/jpeg;charset=utf-8;base64"),
-      },
-      { ...jpeg, url: urlSafePayload },
-      { ...jpeg, url: `${jpeg.url}AAAA` },
-      { ...png, url: badCrcUrl },
-    ]
-    for (const fixture of variants) {
-      await assert.rejects(
-        plugin["experimental.chat.messages.transform"](
-          {},
-          { messages: [attachmentMessage(fixture)] },
-        ),
-        (error) =>
-          error.code === "immutable_match" &&
-          error.patternIndex === 3 &&
-          error.locationCode === "immutable_protocol_field",
-      )
-    }
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-test("direct user-file collisions fail closed outside the exact envelope", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-detector-direct-file-negative-"))
-  try {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: { hooks: { enabled: false, order: [], disabled: [] } },
-    })
-    const png = ATTACHMENT_CASES.find((fixture) => fixture.mime === "image/png")
-    assert.ok(png)
-    const variants = []
-    const addVariant = (mutate) => {
-      const message = directUserFileMessage(png)
-      mutate(message)
-      variants.push(message)
-    }
-    addVariant((message) => {
-      message.info.role = "assistant"
-    })
-    addVariant((message) => {
-      delete message.info.id
-    })
-    addVariant((message) => {
-      delete message.info.sessionID
-    })
-    addVariant((message) => {
-      message.parts[0].type = "text"
-    })
-    addVariant((message) => {
-      delete message.parts[0].id
-    })
-    addVariant((message) => {
-      message.parts[0].messageID = "msg_detector_other"
-    })
-    addVariant((message) => {
-      message.parts[0].sessionID = "ses_detector_other"
-    })
-    addVariant((message) => {
-      message.parts[0].mime = "image/jpg"
-      message.parts[0].url = message.parts[0].url.replace("image/png", "image/jpg")
-    })
-    addVariant((message) => {
-      message.parts[0].url = message.parts[0].url.replace(
-        "image/png;base64",
-        "image/png;charset=utf-8;base64",
-      )
-    })
-    addVariant((message) => {
-      message.parts[0].url = `${message.parts[0].url}AAAA`
-    })
-    addVariant((message) => {
-      message.parts[0].url = message.parts[0].url.replace(
-        "data:image/png;base64,",
-        `data:image/png;${GOOGLE_KEY_COLLISION};base64,`,
-      )
-    })
-    for (const message of variants) {
-      await assert.rejects(
-        plugin["experimental.chat.messages.transform"]({}, { messages: [message] }),
-        (error) =>
-          error.code === "immutable_match" &&
-          error.patternIndex === 3 &&
-          error.locationCode === "immutable_protocol_field",
-      )
-    }
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-test("direct user-file collisions remain blocked by explicit detector overrides", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "gateway-detector-direct-file-override-"))
-  try {
-    const plugin = GatewayCorePlugin({
-      directory,
-      config: {
-        hooks: { enabled: false, order: [], disabled: [] },
-        secretLeakGuard: { patterns: ["AIza[0-9A-Za-z\\-_]{20,}"] },
-      },
-    })
-    const png = ATTACHMENT_CASES.find((fixture) => fixture.mime === "image/png")
-    assert.ok(png)
-    await assert.rejects(
-      plugin["experimental.chat.messages.transform"]({}, {
-        messages: [directUserFileMessage(png)],
-      }),
-      (error) => error.code === "immutable_match" && error.patternIndex === 0,
-    )
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
   }
 })
 
