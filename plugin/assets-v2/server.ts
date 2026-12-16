@@ -217,18 +217,18 @@ export default Plugin.define({
 
       if (image) add("image", "New PNG WxH: illustration icon logo sprite texture.", "prompt",
         { prompt: text, size: optionalText })
-      add("sound", `Local music .wav ≤30s 120bpm. Compose song, loop, melody or chime. Tone: ${tones.join(" ")}. ` +
-        "C4+G4:2 - D#5:0.5 (+ chord - rest :beats).", "notes", {
+      add("sound", `Compose local music .wav ≤30s 120 BPM: song loop melody chime jingle tune. Tone: ${tones.join(" ")}. ` +
+        "C4+G4 - D#5:0.5 (+ chord - rest :beats).", "notes", {
         notes: text, bpm: numeric("number", { minimum: 30, maximum: 300 }), tone: optionalText,
       }, { key: "tone", values: tones })
-      add("sfx", `UI sound effect or ambience .wav 0.02–30s; uint32 seed. FX: ${effects.join(" ")}.`, "effect", {
+      add("sfx", `UI or ambient sound effect .wav .02–30s; uint32 seed. FX & ambience: ${effects.join(" ")}.`, "effect", {
         effect: text, seconds: numeric("number", { minimum: 0.02, maximum: 30 }),
         seed: numeric("integer", { minimum: 0, maximum: 4294967295 }),
       }, { key: "effect", values: effects })
-      if (speech) add("speech", "macOS TTS narration/voiceover .wav; voice/locale 80–350 integer wpm.", "text", {
+      if (speech) add("speech", "Speak narration/voiceover WAV. macOS TTS voice/locale 80–350 integer wpm.", "text", {
         text, voice: optionalText, wpm: numeric("integer", { minimum: 80, maximum: 350 }),
       })
-      add("mix", "Audio mixer: join WAV clips into .wav soundtrack. " +
+      add("mix", "Audio mixer: join WAV clips, sequence WAV soundtrack. " +
         "at seconds or after=gap from previous end; volume gain 0–4; repeat=plays.", "tracks", {
         tracks: {
           type: "array",

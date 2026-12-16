@@ -95,12 +95,12 @@ via `search("assets.sound")` or `search({namespace:"assets"})` in Code Mode.
 If `execute` is disabled, OpenCode exposes the tools directly and the catalog
 measurements below don't apply.
 
-Code Mode can search by purpose as well as by tool name. For instance,
-`search("logo")` and `search("texture")` find `assets.image`,
-`search("rain")` finds `assets.sfx`, `search("pluck")` finds `assets.sound`
-and `search("narration")` finds `assets.speech` on macOS. To find several
-tools at once, limit the search to the `assets` namespace and return the
-first match for each term:
+Code Mode can search by purpose as well as by tool name. Try
+`search("logo")` for images, `search("jingle")` for music,
+`search("ambient")` for effects, `search("sequence")` for the mixer
+and `search("speak")` for narration on macOS. To find several tools at
+once, limit the search to the `assets` namespace and return the first
+match for each term:
 
 ```js
 return ["chime", "rain", "manifest"].flatMap(query =>
@@ -534,9 +534,9 @@ first when queried by name. Previously, none of the twelve names matched.
 
 | Chime, rain effect and JSON playlist | Lookup result | Total tokens |
 | --- | ---: | ---: |
-| Entire `assets` namespace | 605 | 16,290 |
-| Search by purpose: `chime`, `rain`, `manifest` | 229 | 15,531 |
-| Search by name: `assets.sound`, `assets.sfx`, `assets.json` | 229 | 15,516 |
+| Entire `assets` namespace | 602 | 16,284 |
+| Search by purpose: `chime`, `rain`, `manifest` | 226 | 15,525 |
+| Search by name: `assets.sound`, `assets.sfx`, `assets.json` | 226 | 15,510 |
 
 All three took three turns and produced byte-identical files. In 15
 matched workflows comparing plugin 0.8.0 and 0.9.0, total estimated tokens
@@ -599,6 +599,15 @@ while cutting model lookup from 157 to 155 tokens and the catalog from
 197 times (up from 186) and in the top three 216 times (up from 207).
 Blender-only lookup fell from 149 to 146 tokens. Sculta alone and
 source-only each saved one.
+
+In 0.13.2, 291 of 388 scripted asset searches ranked the intended tool
+first, up from 278. The first three results for 104 unrelated searches
+stayed the same. Music lookup fell from 112 to 109 tokens. In three
+workflows starting with `jingle` and `ambient`, `sequence`, or `speak`,
+the script looked up missing tools by name. The new descriptions avoided
+that extra turn each time: 61,279 → 45,851 tokens and 12 → 9 turns.
+All six files matched byte for byte. In 19 other workflows, tokens fell
+from 226,944 to 226,896 with 44 turns each. Five took up to 0.206 s longer.
 
 In eight matched music replays, reusing events in 0.11.4 cut tool time
 from 5.010 to 2.199 seconds compared with 0.11.3. All 4,378,501 samples

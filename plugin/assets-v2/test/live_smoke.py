@@ -26,14 +26,14 @@ SEARCH = 'return search({namespace:"assets"})'
 LOOKUP = 'return search("assets.image")'
 TERMS = {
     "image": ["icon", "sprite", "illustration", "logo", "texture"],
-    "sound": ["melody", "chime", "loop", "bell", "sine", "chip", "pluck"],
-    "sfx": ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"],
-    "mix": ["mixer", "soundtrack", "repeat", "join", "gap", "combine WAV"],
+    "sound": ["melody", "chime", "loop", "bell", "sine", "chip", "pluck", "jingle", "make a tune"],
+    "sfx": ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind", "ambience", "ambient audio"],
+    "mix": ["mixer", "soundtrack", "repeat", "join", "gap", "combine WAV", "sequence"],
     "model": ["units", "mm"],
     "json": ["manifest", "playlist", "dataset"],
 }
 if sys.platform == "darwin" and Path("/usr/bin/say").is_file():
-    TERMS["speech"] = ["TTS", "narration", "voiceover"]
+    TERMS["speech"] = ["TTS", "narration", "voiceover", "speak"]
 FIND = ("return " + json.dumps([q for group in TERMS.values() for q in group])
         + ".map(q=>search(q).items[0]?.path)")
 BAD_PRESETS = ('return (await Promise.allSettled(['
