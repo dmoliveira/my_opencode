@@ -18,7 +18,7 @@ from contextlib import contextmanager
 
 # -I excludes both the working directory and this plugin's bundled modules.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from runtime import AssetError, artifact, run
+from runtime import AssetError, artifact, project_file, run
 
 RATE = 22050
 SUFFIX = {"image": ".png", "sound": ".wav", "sfx": ".wav", "speech": ".wav", "json": ".json",
@@ -27,29 +27,15 @@ SUFFIX = {"image": ".png", "sound": ".wav", "sfx": ".wav", "speech": ".wav", "js
 
 @contextmanager
 def destination(path: str, kind: str):
-    parts = path.split("/")
-    if (not path.endswith(SUFFIX[kind]) or len(path) > 512
-            or not all(re.fullmatch(r"[\w-][\w. -]*", p, re.ASCII) for p in parts)):
+    if not path.endswith(SUFFIX[kind]):
         suffix = "3D asset" if kind == "model" else SUFFIX[kind]
         raise AssetError(f"Use a new project-relative {suffix} path.")
-    if kind == "json" and not {"assets", "data"}.intersection(parts[:-1]):
+    if kind == "json" and not {"assets", "data"}.intersection(path.split("/")[:-1]):
         raise AssetError("Write JSON under an assets/ or data/ directory.")
 
-    # Walk once, relative to open directory descriptors. Never follow links
-    # or reopen a path supplied by the model after waiting for a provider.
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    directory = os.open(".", flags)
-    name = parts[-1]
-    stage = f".{name}.asset-part"
-    try:
-        for component in parts[:-1]:
-            try:
-                os.mkdir(component, dir_fd=directory)
-            except FileExistsError:
-                pass
-            child = os.open(component, flags, dir_fd=directory)
-            os.close(directory)
-            directory = child
+    # Keep the same parent open across provider work and publication.
+    with project_file(path, create_dirs=True) as (directory, name):
+        stage = f".{name}.asset-part"
         try:
             os.stat(name, dir_fd=directory, follow_symlinks=False)
         except FileNotFoundError:
@@ -77,8 +63,6 @@ def destination(path: str, kind: str):
             finally:
                 if own_stage():
                     os.unlink(stage, dir_fd=directory)
-    finally:
-        os.close(directory)
 
 
 def image(request, work):

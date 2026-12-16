@@ -114,6 +114,33 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(self.render("cut.blend", ADVANCED)["engine"], "sculta+blender")
         self.assertEqual(self.calls.read_text().splitlines(), ["sculta", "blender", "blender", "sculta", "blender"])
 
+    def test_saved_scene_reuse_preserves_routing_and_size_limit(self):
+        source = "designs/night light.sculta"
+        scene = SCENE + "\n#"
+        scene += "x" * (16384 - len(scene))
+        self.assertFalse(self.render(source, scene, sculta=None, blender=None)["compiled"])
+        self.assertEqual((self.root / source).stat().st_size, 16384)
+        self.assertEqual(self.render("mesh.obj", "@" + source)["engine"], "sculta")
+        self.assertEqual(self.render("edit.blend", "@" + source, sculta=None)["engine"], "blender")
+        self.assertEqual((self.root / source).read_text(), scene)
+        self.assertEqual(self.calls.read_text().splitlines(), ["sculta", "blender"])
+
+    def test_references_cannot_follow_links_or_read_unbounded_input(self):
+        (self.root / "good.sculta").write_text(SCENE)
+        (self.root / "link.sculta").symlink_to("good.sculta")
+        (self.root / "alias").symlink_to(self.root, target_is_directory=True)
+        os.mkfifo(self.root / "pipe.sculta")
+        for name, data in (("large", b"x" * 16385), ("invalid", b"\xff"), ("empty", b""),
+                           ("nested", b"@good.sculta"), ("nul", b"\0"), (".hidden", b"private")):
+            (self.root / (name + ".sculta")).write_bytes(data)
+        for path in ("link.sculta", "alias/good.sculta", "pipe.sculta", "large.sculta", "invalid.sculta",
+                     "empty.sculta", "nested.sculta", "nul.sculta", ".hidden.sculta", "missing/test.sculta",
+                     "no.txt", "../good.sculta", str(self.root / "good.sculta")):
+            with self.subTest(path=path):
+                self.assertIn("error", self.render("invalid.obj", "@" + path))
+        self.assertFalse((self.root / "missing").exists())
+        self.assertFalse(self.calls.exists())
+
     def test_busy_does_not_queue_or_drop_features(self):
         lock = self.root / f"opencode-assets-{os.getuid()}-sculta.lock"
         lock.touch(mode=0o600)

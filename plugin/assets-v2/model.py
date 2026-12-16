@@ -14,11 +14,12 @@ import tempfile
 import zipfile
 from contextlib import contextmanager
 
-from runtime import AssetError, artifact, run
+from runtime import AssetError, artifact, project_file, run
 
 COMMON = {".glb", ".obj", ".stl"}
 FORMATS = {"sculta": COMMON | {".step", ".3mf", ".png"}, "blender": COMMON | {".blend"}}
 DIMENSIONS = {"box": 3, "cyl": 2, "sphere": 1, "cone": 3, "torus": 2}
+MAX_SCENE = 16 * 1024
 
 
 class Unavailable(Exception):
@@ -182,14 +183,33 @@ def blender(scene, work, target, bridge):
         return export("blender", args, work, target), "blender" if parts else "sculta+blender"
 
 
+def scene_text(scene):
+    # Only the outer argument can be a file reference. Never resolve references
+    # inside a file; the server checked read permission on this exact path.
+    if scene.startswith("@"):
+        path = scene[1:]
+        if not path.endswith(".sculta"):
+            raise AssetError("Use @relative/path.sculta.")
+        try:
+            with project_file(path) as (directory, name):
+                scene = artifact(name, directory=directory, limit=MAX_SCENE).decode("utf-8")
+        except (OSError, UnicodeError):
+            raise AssetError("Cannot read scene. Use an existing UTF-8 project .sculta file.")
+        if scene.startswith("@"):
+            raise AssetError("Nested scene references are not supported.")
+    if not scene.strip() or len(scene.encode()) > MAX_SCENE or "\0" in scene:
+        raise AssetError("Use 1–16384 bytes of Sculta-Pipe.")
+    return scene
+
+
 def build(request, work):
-    scene = request["scene"]
+    scene = scene_text(request["scene"])
     suffix = Path(request["path"]).suffix
     choice = request.get("engine", "auto")
-    if not scene.strip() or len(scene.encode()) > 16384 or "\0" in scene:
-        raise AssetError("Use 1–16384 bytes of Sculta-Pipe.")
     if suffix == ".sculta" and choice == "auto":
-        return (scene.rstrip() + "\n").encode(), {"engine": "source", "compiled": False}
+        # A source written at the size limit must still be readable as input.
+        data = scene.rstrip().encode()
+        return data + (b"\n" if len(data) < MAX_SCENE else b""), {"engine": "source", "compiled": False}
     candidates = [key for key, formats in FORMATS.items() if suffix in formats and choice in ("auto", key)]
     if not candidates:
         raise AssetError(f"Engine and {suffix} do not match. Omit engine for automatic routing.")

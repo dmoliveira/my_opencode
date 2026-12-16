@@ -31,6 +31,9 @@ shade=cone(.4,.2,.4,at=(0,0,1.1)) | color(1,.63,.16)"""
 MODEL = 'return tools.assets.model({path:"assets/lamp.glb",scene:`' + LAMP + '`})'
 MODEL_LOOKUP = 'return search("assets.model")'
 MODEL_SHELL = f"sculta eval --strict --no-fs --scene --out assets/lamp.glb - <<'SCENE'\n{LAMP}\nSCENE"
+SOURCE = "designs/lamp.sculta"
+READ_MODEL = "read " + SOURCE
+REEXPORT = 'return tools.assets.model({path:"assets/lamp.glb",scene:"@' + SOURCE + '"})'
 
 # The same fixture accepts the real Rust CLI's private request, or stands
 # in for the CLI in CI. Neither mode can reach a real Codex login.
@@ -69,9 +72,9 @@ def respond(index, command):
         item.update(id="msg_done", type="message", role="assistant",
                     content=[{"type": "output_text", "text": "Done.", "annotations": []}])
         field, delta, kind = "content", "Done.", "output_text"
-    elif command.startswith(("codex-image", "sculta ")):
-        item.update(id=f"fc_{index}", type="function_call", name="shell", call_id=call,
-                    arguments=encode({"command": command}))
+    elif command == READ_MODEL or command.startswith(("codex-image", "sculta ")):
+        name, args = ("read", {"path": SOURCE}) if command == READ_MODEL else ("shell", {"command": command})
+        item.update(id=f"fc_{index}", type="function_call", name=name, call_id=call, arguments=encode(args))
         field, delta, kind = "arguments", item["arguments"], "function_call_arguments"
     else:
         item.update(id=f"ctc_{index}", type="custom_tool_call", name="execute", call_id=call, input=command)
@@ -104,6 +107,10 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sc
     project = root / "project"
     for name in ("bin", "home", "tmp", "project/assets"):
         (root / name).mkdir(parents=True)
+    saved = READ_MODEL in commands or any("@" + SOURCE in command for command in commands)
+    if saved:
+        (project / "designs").mkdir()
+        (project / SOURCE).write_text(LAMP + "\n")
     (root / "bin/python3").symlink_to(sys.executable)
     if sculta:
         (root / "bin/sculta").symlink_to(sculta)
@@ -126,7 +133,7 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sc
         config = {
             "update": "disable", "snapshots": False,
             "plugins": [] if options is None else [{"package": str(PLUGIN), "options": options}],
-            "permissions": [{"action": deny, "resource": "*" if deny == "generate_image" else "assets/*",
+            "permissions": [{"action": deny, "resource": {"generate_image": "*", "read": SOURCE}.get(deny, "assets/*"),
                              "effect": "deny"}] if deny else [],
             "providers": {"openai": {
                 "package": "@opencode/ai/providers/openai/responses",
@@ -138,8 +145,9 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sc
         if not commands:
             prompt = "Reply Done."
         elif model:
-            suffix = "sculta" if ".sculta" in commands[-1] else "png" if ".png" in commands[-1] else "glb"
-            prompt = f"Make a three-part desk lamp with an orange shade at assets/lamp.{suffix}."
+            suffix = "sculta" if "assets/lamp.sculta" in commands[-1] else "png" if ".png" in commands[-1] else "glb"
+            prompt = (f"Re-export {SOURCE} to assets/lamp.{suffix}." if saved else
+                      f"Make a three-part desk lamp with an orange shade at assets/lamp.{suffix}.")
         elif "sound" in commands[-1]:
             prompt = "Make a short chime and rain ambience, then save their paths in a JSON playlist."
         elif "assets.sfx" in commands[-1]:
@@ -180,17 +188,20 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sc
         assert all("tools.assets." + name in outputs[0] for name in ("sound", "sfx", "json", "model")), outputs[0][:500]
         assert "whoosh" in outputs[0] and "rain" in outputs[0]
     if commands[0] == MODEL_LOOKUP:
-        assert "tools.assets.model(" in outputs[0] and "Sculta-Pipe" in outputs[0], outputs[0][:500]
+        assert all(word in outputs[0] for word in ("tools.assets.model(", "Sculta-Pipe", "@file.sculta"))
         assert ("Blender:" in outputs[0]) == bool(blender)
         assert ("Sculta:" in outputs[0]) == bool(sculta)
     if commands[0] == LOOKUP:
         assert "tools.assets.image(" in outputs[0]
+    if saved:
+        assert (project / SOURCE).read_text() == LAMP + "\n"
+        assert ("base=cyl" in encode(outputs)) == (READ_MODEL in commands)
     if deny:
         assert not calls.exists() and not list((project / "assets").iterdir()), outputs[-1][:400]
         assert "den" in outputs[-1].lower(), outputs[-1][:400]
     elif model:
         assert not calls.exists(), "a local model must not use Codex"
-        if ".sculta" in commands[-1]:
+        if "assets/lamp.sculta" in commands[-1]:
             assert (project / "assets/lamp.sculta").read_text() == LAMP + "\n", outputs[-1][:300]
             assert outputs[-1].strip('"') == "assets/lamp.sculta"
         else:
@@ -217,6 +228,22 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sc
     return inputs, outputs, times[-1] - times[0]
 
 
+def measure(codec, task, name, calls, root, replayed):
+    requests, results, elapsed = replayed
+
+    def tokens(value):
+        text = value if isinstance(value, str) else encode(value)
+        return len(codec.encode_ordinary(text.replace(root, "/fixture")))
+
+    inputs = [tokens([r.get("instructions"), r["input"], r["tools"]]) for r in requests]
+    outputs = [tokens(r["input"][-2]) for r in requests[1:]]
+    print(f"{task}/{name}: input={inputs} calls={outputs} results={list(map(tokens, results))} {elapsed:.3f}s")
+    return dict(task_id=task, passed=True, turns=len(inputs), prompt_tokens=sum(inputs),
+                initial_prompt_tokens=inputs[0], completion_tokens=sum(outputs) + tokens("Done."),
+                cached_prompt_tokens=0, initial_cached_prompt_tokens=0, cost_usd=None,
+                elapsed_seconds=round(elapsed, 3), tool_calls=len(calls))
+
+
 def benchmark(parent, cli, destination, sculta=None, blender=None, *, models=False):
     import tiktoken
     codec = tiktoken.get_encoding("o200k_base")
@@ -236,22 +263,23 @@ def benchmark(parent, cli, destination, sculta=None, blender=None, *, models=Fal
             if task == "idle":
                 calls = []
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                requests, results, elapsed = replay(Path(tmp), cli, calls, options=options,
-                                                    sculta=sculta, blender=blender)
-            def tokens(value):
-                text = value if isinstance(value, str) else encode(value)
-                return len(codec.encode_ordinary(text.replace(tmp, "/fixture")))
-
-            inputs = [tokens([r.get("instructions"), r["input"], r["tools"]]) for r in requests]
-            outputs = [tokens(r["input"][-2]) for r in requests[1:]]
-            rows[name].append(dict(task_id=task, passed=True, turns=len(inputs), prompt_tokens=sum(inputs),
-                                   initial_prompt_tokens=inputs[0], completion_tokens=sum(outputs) + tokens("Done."),
-                                   cached_prompt_tokens=0, initial_cached_prompt_tokens=0, cost_usd=None,
-                                   elapsed_seconds=round(elapsed, 3), tool_calls=len(calls)))
-            print(f"{task}/{name}: input={inputs} calls={outputs} results={list(map(tokens, results))} {elapsed:.3f}s")
+                result = replay(Path(tmp), cli, calls, options=options, sculta=sculta, blender=blender)
+                rows[name].append(measure(codec, task, name, calls, tmp, result))
     for mode in ("default", alternative):
         prefix = "model-" if models else ""
         (destination / f"{prefix}{mode}.json").write_text(encode({"baseline": rows["shell"], "candidate": rows[mode]}))
+    if models:
+        comparison = {"baseline": [], "candidate": []}
+        for task, lookup in (("reexport", []), ("reexport-cold", [MODEL_LOOKUP])):
+            meshes = []
+            for name, export in (("baseline", [READ_MODEL, MODEL]), ("candidate", [REEXPORT])):
+                with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                    calls = lookup + export
+                    result = replay(Path(tmp), cli, calls, options={}, sculta=sculta, blender=blender)
+                    comparison[name].append(measure(codec, task, name, calls, tmp, result))
+                    meshes.append((Path(tmp) / "project/assets/lamp.glb").read_bytes())
+            assert meshes[0] == meshes[1], "saved and inline GLBs differ"
+        (destination / "model-source.json").write_text(encode(comparison))
 
 
 if __name__ == "__main__":
@@ -291,13 +319,16 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [MODEL_LOOKUP, MODEL.replace(".glb", "." + suffix)],
                        options={}, local_only=True, deny=deny)
+        for deny in (None, "read"):
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                replay(Path(tmp), cli, [REEXPORT.replace(".glb", ".sculta")], options={}, local_only=True, deny=deny)
         print("PASS: V2 discovery, Codex PNG, permission denials, music + SFX → JSON, engine-free 3D source")
         if sculta:
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                replay(Path(tmp), cli, [MODEL_LOOKUP, MODEL], options={}, sculta=sculta)
-            print("PASS: Sculta-only GLB geometry and material")
+                replay(Path(tmp), cli, [MODEL_LOOKUP, REEXPORT], options={}, sculta=sculta)
+            print("PASS: Sculta-only GLB geometry and material from saved source")
         if blender:
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                edit = MODEL.replace("return ", "await ").replace(".glb", ".blend")
-                replay(Path(tmp), cli, [MODEL_LOOKUP, edit + ";\n" + MODEL], options={}, blender=blender)
-            print("PASS: Blender-only .blend, GLB geometry and material")
+                edit = REEXPORT.replace("return ", "await ").replace(".glb", ".blend")
+                replay(Path(tmp), cli, [MODEL_LOOKUP, edit + ";\n" + REEXPORT], options={}, blender=blender)
+            print("PASS: Blender-only .blend, GLB geometry and material from saved source")
