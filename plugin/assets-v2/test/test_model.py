@@ -1,0 +1,148 @@
+"""Offline engine routing, failure containment and publication, without 3D dependencies."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+RENDER = Path(__file__).resolve().parents[1] / "render.py"
+SCENE = "base=box(2,1,0.4,at=(1,0,0)) | move(0,2,0) | color(0.9,0.2,0.6)"
+ADVANCED = "base=box(2,1,0.4) | cut(cyl(0.1,0.5))"
+
+# Assert the public CLI contract and simulate an engine that hangs or lies
+# about its output. No real engine or user configuration can be reached.
+ENGINE = r"""
+import json, os, subprocess, sys
+from pathlib import Path
+root = Path(sys.argv[0]).parent
+engine, mode = Path(sys.argv[0]).name.split("-")
+with (root / "calls").open("a") as log:
+    print(engine, file=log)
+assert Path.home().resolve() == Path.cwd() == Path(os.environ["TMPDIR"]).resolve()
+assert "OPENAI_API_KEY" not in os.environ and "CODEX_HOME" not in os.environ
+assert "box(" not in str(sys.argv)
+if engine == "sculta":
+    assert sys.argv[1] == "eval" and {"--strict", "--scene", "--no-fs"} <= set(sys.argv)
+    assert Path(sys.argv[-1]).read_text()
+    out = Path(sys.argv[sys.argv.index("--out")+1])
+else:
+    assert {"--background", "--factory-startup", "--disable-autoexec", "--offline-mode"} <= set(sys.argv)
+    assert Path(sys.argv[sys.argv.index("--python")+1]).name == "blender_export.py"
+    if Path("parts.json").exists():
+        part = json.loads(Path("parts.json").read_text())["base"]
+        assert part["at"] == [1,2,0] and part["color"] == [0.9,0.2,0.6]
+    else:
+        assert Path("source.glb").read_bytes().startswith(b"glTF")
+    out = Path(sys.argv[-1])
+if mode == "reject":
+    print("ERR: line 7: private input", file=sys.stderr)
+    sys.exit(1)
+if mode == "hang":
+    out.write_bytes(b"partial")
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
+    (root / "pid").write_text(str(child.pid))
+    child.wait()
+if mode == "broken":
+    out.write_bytes(b"glTF")
+elif mode == "link":
+    out.symlink_to(root / "calls")
+elif out.suffix == ".obj":
+    out.write_text("# " + engine + "\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+elif out.suffix == ".blend":
+    out.write_bytes(b"BLENDER" + bytes(1000) + b"ENDB" + bytes(20))
+elif out.suffix == ".glb":
+    import struct
+    doc = json.dumps({"asset":{"version":"2.0"},"buffers":[{"byteLength":36}],
+                      "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]}).encode()
+    doc += b" " * (-len(doc) % 4)
+    out.write_bytes(struct.pack("<4sIII4s", b"glTF", 2, len(doc)+64, len(doc), b"JSON")
+                    + doc + struct.pack("<I4s", 36, b"BIN\0") + bytes(36))
+"""
+
+
+class ModelTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.calls = self.root / "calls"
+
+    def render(self, path, scene=SCENE, *, sculta="ok", blender="ok", engine="auto"):
+        env = dict(TMPDIR=str(self.root), OPENAI_API_KEY="fixture", CODEX_HOME="fixture",
+                   ASSET_3D_TIMEOUT="3" if sculta == "hang" else "5")
+        for name, mode in (("sculta", sculta), ("blender", blender)):
+            if not mode:
+                continue
+            binary = self.root / f"{name}-{mode}"
+            binary.write_text(f"#!{sys.executable}\n{ENGINE}")
+            binary.chmod(0o700)
+            env[name.upper() + "_BIN"] = str(binary)
+        proc = subprocess.run(
+            [sys.executable, "-I", "-B", RENDER, "model"], cwd=self.root, env=env, timeout=13,
+            input=json.dumps(dict(path=path, scene=scene, engine=engine)), capture_output=True, text=True, check=True,
+        )
+        self.assertNotIn("private", proc.stdout + proc.stderr)
+        result = json.loads(proc.stdout)
+        self.assertFalse(list(self.root.rglob("*.asset-part")))
+        if "error" in result:
+            self.assertFalse((self.root / path).exists())
+        else:
+            self.assertEqual(result["bytes"], (self.root / path).stat().st_size)
+        return result
+
+    def test_missing_or_incompatible_engine_and_source_only(self):
+        result = self.render("demo.glb", sculta=None, blender=None)
+        self.assertIn("sculta missing; blender missing", result["error"])
+        self.assertIn(".sculta", result["error"])
+        self.assertIn("missing", self.render("exact.obj", engine="sculta", sculta=None)["error"])
+        self.assertIn("missing", self.render("edit.blend", blender=None)["error"])
+        self.assertIn("do not match", self.render("edit.step", engine="blender")["error"])
+        for scene in ("", "\0", "é" * 8193):
+            self.assertIn("error", self.render("bad.glb", scene))
+        self.assertFalse(self.render("save.sculta", ADVANCED, sculta=None, blender=None)["compiled"])
+        self.assertEqual((self.root / "save.sculta").read_text(), ADVANCED + "\n")
+        self.assertFalse(self.calls.exists())
+
+    def test_automatic_and_explicit_engine_routing(self):
+        self.assertEqual(self.render("fast.obj")["engine"], "sculta")
+        self.assertEqual(self.render("native.obj", engine="blender")["engine"], "blender")
+        self.assertEqual(self.render("edit.blend")["engine"], "blender")
+        self.assertEqual(self.render("cut.blend", ADVANCED)["engine"], "sculta+blender")
+        self.assertEqual(self.calls.read_text().splitlines(), ["sculta", "blender", "blender", "sculta", "blender"])
+
+    def test_busy_does_not_queue_or_drop_features(self):
+        lock = self.root / f"opencode-assets-{os.getuid()}-sculta.lock"
+        lock.touch(mode=0o600)
+        with lock.open() as lease:
+            fcntl.flock(lease, fcntl.LOCK_EX)
+            self.assertEqual(self.render("fallback.obj")["fallback"], ["sculta busy"])
+            self.assertIn("busy", self.render("explicit.obj", engine="sculta")["error"])
+            self.assertIn("busy", self.render("cut.glb", ADVANCED)["error"])
+            self.assertIn("busy", self.render("precise.step")["error"])
+        self.assertEqual(self.render("again.obj")["engine"], "sculta")
+        self.assertEqual(self.calls.read_text().splitlines(), ["blender", "sculta"])
+
+    def test_timeout_cleans_up_before_fallback(self):
+        result = self.render("recovered.obj", sculta="hang")
+        self.assertEqual(result["fallback"], ["sculta timed out after 3s"])
+        self.assertTrue((self.root / "recovered.obj").read_text().startswith("# blender"))
+        pid = (self.root / "pid").read_text()
+        state = subprocess.run(["/bin/ps", "-o", "stat=", "-p", pid], timeout=3,
+                               text=True, capture_output=True).stdout.strip()
+        self.assertTrue(not state or state.startswith("Z"), state)
+        self.assertEqual(self.render("again.obj")["engine"], "sculta")
+        self.assertEqual(self.calls.read_text().splitlines(), ["sculta", "blender", "sculta"])
+
+    def test_invalid_or_unsafe_input_never_runs_as_python(self):
+        for scene in (ADVANCED, "x=__import__('os')", "base=box(1,1,1) | unknown(1)",
+                      "x=box(1,2,3,at={1,2,3})", "x=cyl(1,2,segs=9999)", "x=sphere(1e900)"):
+            self.assertIn("portable", self.render("invalid.glb", scene, sculta=None)["error"])
+        self.assertFalse(self.calls.exists())
+        self.assertIn("line 7", self.render("invalid.obj", sculta="reject")["error"])
+        for mode in ("broken", "link"):
+            self.assertIn("no valid", self.render("invalid.glb", sculta=mode)["error"])
+        self.assertEqual(self.calls.read_text().splitlines(), ["sculta"] * 3)

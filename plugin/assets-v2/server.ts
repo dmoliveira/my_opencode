@@ -28,28 +28,40 @@ function providers() {
   const image = executable(process.env.CODEX_IMAGE_PATH || "codex-image", [...dirs, join(homedir(), ".cargo/bin")])
   const codex = executable(process.env.CODEX_CLI_PATH || "codex", dirs)
   const speech = process.platform === "darwin" && executable("/usr/bin/say", dirs)
+  const sculta = executable(process.env.SCULTA_BIN || "sculta", [...dirs, join(homedir(), ".local/bin")])
+  const blender = executable(process.env.BLENDER_BIN || "blender", dirs) ||
+    (!process.env.BLENDER_BIN && process.platform === "darwin" &&
+      executable("/Applications/Blender.app/Contents/MacOS/Blender", dirs))
   const env: NodeJS.ProcessEnv = { PATH: dirs.join(delimiter) }
   for (const key of ["HOME", "TMPDIR", "LANG", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
                      "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"]) {
     if (process.env[key]) env[key] = process.env[key]
   }
   if (image && codex) Object.assign(env, { CODEX_IMAGE_PATH: image, CODEX_CLI_PATH: codex })
-  return { python, env, speech, image: image && codex }
+  return { python, env, speech, image: image && codex, sculta, blender }
 }
 
 export default Plugin.define({
   id: "my-opencode-assets",
   async setup(ctx) {
-    const { python, env, image, speech } = providers()
+    const { python, env, image, speech, sculta, blender } = providers()
     if (!python || process.platform === "win32") return
     const interpreter = python
     const { directory } = ctx.location
     const lifetime = new AbortController()
     const pin = Array.isArray(ctx.options.pin) ? ctx.options.pin : ["image"]
+    const seconds = ctx.options.modelTimeoutSeconds
+    const timeout = typeof seconds === "number" && Number.isInteger(seconds) && seconds >= 1 && seconds <= 120
+      ? seconds : 30
+    const modelEnv = {
+      PATH: env.PATH, TMPDIR: env.TMPDIR, LANG: env.LANG, ASSET_3D_TIMEOUT: String(timeout),
+      ...(blender && { BLENDER_BIN: blender }), ...(sculta && { SCULTA_BIN: sculta }),
+    }
 
     await ctx.tool.transform(editor => {
-      const kinds = [image && "Codex images", "local music/SFX", speech && "speech", "JSON"].filter(Boolean)
-      editor.namespace({ name: "assets", description: `Generate ${kinds.join(", ")}` })
+      const kinds = [image && "Codex images", "local music/SFX", speech && "speech",
+        blender || sculta ? "JSON/3D" : "JSON/3D source"].filter(Boolean)
+      editor.namespace({ name: "assets", description: kinds.join(", ") })
 
       function add(name: string, description: string, required: string, properties: Record<string, object>) {
         const action = "assets_" + name
@@ -76,13 +88,16 @@ export default Plugin.define({
             await check(action, path)
             await check("edit", path)
             if (name === "image") await check("generate_image", "codex/subscription")
+            if (name === "model" && path.endsWith(".png")) await check("generate_image", "sculta/preview")
             signal.throwIfAborted()
 
             // Don't echo the request in argv, errors or the tool receipt.
             const request = JSON.stringify(input)
             if (Buffer.byteLength(request) > 1024 * 1024) throw new Error("Asset input exceeds 1 MiB.")
             const run = exec(interpreter, ["-I", "-B", renderer, name], {
-              cwd: directory, env, signal, timeout: 315_000, maxBuffer: 16_384,
+              cwd: directory, signal, maxBuffer: 16_384,
+              env: name === "model" ? modelEnv : env,
+              timeout: name === "model" ? (2 * timeout + 12) * 1000 : 315_000,
             })
             run.child.stdin?.on("error", () => {}).end(request)
             let result
@@ -98,13 +113,21 @@ export default Plugin.define({
         })
       }
 
-      if (image) add("image", "Requested Codex PNG → new relative path. WxH hint.", "prompt",
+      if (image) add("image", "Codex PNG → new relative path. WxH.", "prompt",
         { prompt: text, size: text })
       add("sound", "Local music/SFX audio → new relative .wav. Space-separated notes, + chords, - rest, :beats. Example: C4+G4:2 - D#5:0.5 G5. Default 120 bpm; max 30s.", "notes", {
         notes: text, bpm: { type: "number" }, tone: { type: "string", enum: ["bell", "sine", "chip", "pluck"] },
       })
       if (speech) add("speech", "Speak plain text to a new relative .wav using the local macOS voice.", "text", { text })
       add("json", "Save JSON data in a new assets/ or data/ file (e.g. public/assets/levels.json).", "data", { data: {} })
+      const formats = [
+        sculta && "Sculta: GLB/OBJ/STL/STEP/3MF/PNG preview",
+        blender && (sculta ? "Blender: .blend or mesh fallback" : "Blender: .blend/GLB/OBJ/STL"),
+        ".sculta source",
+      ].filter(Boolean)
+      add("model", `3D → new path. ${formats.join("; ")}. Sculta-Pipe (m, Z up), one part/line: base=box(2,1,.2) | color(.2,.6,1). Also cyl(r,h), cone(r,R,h), sphere(r), torus(R,r); at=(x,y,z).`, "scene", {
+        scene: text, engine: { type: "string", enum: ["auto", "sculta", "blender"] },
+      })
     })
     return () => lifetime.abort()
   },
