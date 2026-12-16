@@ -284,7 +284,7 @@ class SessionIndexDuplicateWriteTest(unittest.TestCase):
                     )
                 else:
                     self.assertIn("inspect", payload["error"].lower())
-                    self.assertNotIn("run /digest run first", payload["error"])
+                    self.assertNotIn("session_digest.py run", payload["error"])
                 self.assertEqual(before, self._index_snapshot())
                 self.assertFalse((self.root / "digest.json").exists())
 

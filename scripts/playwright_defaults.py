@@ -45,6 +45,7 @@ PLAYWRIGHT_CLI_LIFECYCLE_SCRIPTS = (
     "prepare",
 )
 
+
 def _nested_value(payload: Mapping[str, Any], key: str) -> Any:
     if key in payload:
         return payload.get(key)

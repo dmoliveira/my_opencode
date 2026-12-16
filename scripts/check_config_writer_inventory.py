@@ -20,9 +20,7 @@ GLOBAL_SINK_CLASSIFICATIONS = {
     "shell_non_config_exemption",
     "supply_chain_installer",
 }
-HELPER_SINK_APIS = {
-    "append_exempt_text_line",
-}
+HELPER_SINK_APIS = {"append_exempt_text_line"}
 
 TRANSACTIONAL_WRITERS = {
     "budget_command.py",
@@ -64,13 +62,13 @@ EXPECTED_PARTICIPANTS = Counter(
     }
 )
 
-# Exact non-candidate operations.
 # A new primitive sink in a production config writer must be classified here.
 EXEMPT_PRIMITIVE_SINKS = Counter(
     {
         ("hooks_command.py", "write_audit_log", "helper.append_exempt_text_line", "HOOK_LOG_PATH"): 1,
     }
 )
+
 
 @dataclass(frozen=True)
 class Analysis:

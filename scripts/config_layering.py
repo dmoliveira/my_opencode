@@ -1219,9 +1219,10 @@ def _validate_participant_aliases(
     if discovery is not None:
         targets.append(discovery.write)
     for target in targets:
+        paths = (target.logical_path, target.canonical_path, *(link.path for link in target.links))
         if any(
             path.name.casefold() in {"opencode.json", "opencode.jsonc", "lean-v2.json"}
-            for path in (target.logical_path, target.canonical_path)
+            for path in paths
         ):
             raise _transaction_error(
                 "config_alias_collision",
@@ -1266,10 +1267,6 @@ def _validate_participant_aliases(
                     "direct participants have an ambiguous case-only target alias",
                     phase="resolve",
                 )
-
-
-def _target_lock_path(registry: Path, snapshot: _PathSnapshot) -> Path:
-    return registry / _lock_name(_target_authority_key(snapshot))
 
 
 def _remove_owned_stage(plan: _StagedConfig) -> None:

@@ -21,7 +21,12 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import config_layering as layering  # noqa: E402
-from config_reader import MAX_SAFE_INTEGER, _load_json_or_jsonc, load_layered_config, resolve_write_path  # noqa: E402
+from config_reader import (  # noqa: E402
+    MAX_SAFE_INTEGER,
+    _load_json_or_jsonc,
+    load_layered_config,
+    resolve_write_path,
+)
 from config_layering import (  # noqa: E402
     LOCK_OWNER_TOKEN,
     PRIVATE_DIRECTORY_MODE,
@@ -557,6 +562,22 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                 edit_layered_config(lambda data: data.clear())
             self.assertEqual("config_alias_collision", failure.exception.reason_code)
             self.assertEqual(original, native.read_bytes())
+
+    def test_native_profile_in_a_symlink_chain_is_protected_before_mutation(self) -> None:
+        with self.isolated() as (root, _home, _project):
+            target = root / "custom-profile.json"
+            _write_config(target, {"default_agent": "build"})
+            profile = root / "opencode.jsonc"
+            profile.symlink_to(target)
+            alias = root / "settings.json"
+            alias.symlink_to(profile)
+            os.environ["OPENCODE_CONFIG_PATH"] = str(alias)
+            mutate = mock.Mock()
+            with self.assertRaises(ConfigTransactionError) as raised:
+                edit_layered_config(mutate)
+            self.assertEqual("config_alias_collision", raised.exception.reason_code)
+            mutate.assert_not_called()
+            self.assertEqual({"default_agent": "build"}, json.loads(target.read_bytes()))
 
     def test_parent_and_final_symlinks_are_preserved(self) -> None:
         with self.isolated() as (root, home, project):
