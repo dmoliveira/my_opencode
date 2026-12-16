@@ -31,9 +31,23 @@ use short labels such as `/session doctor`. Run that example in the shell as
 `python3 scripts/session_command.py doctor`. These scripts do not register
 additional shortcuts in OpenCode.
 
+### Standalone settings
+
+`make quality-status` shows the active profile and settings path. Tools that
+use layered settings read `my_opencode.json` then `my_opencode.jsonc` under
+`~/.config/opencode/`, then the same two names under `./.opencode/`. Later
+values win. Edits go to the highest-priority file read, or to
+`~/.config/opencode/my_opencode.json` on the first write.
+
+Set `OPENCODE_CONFIG_PATH` to an existing standalone settings file to use
+only that file. Keep the native profile separate: the writers reject
+`opencode.json`, `opencode.jsonc` and `lean-v2.json` as destinations.
+
 ### Session digests
 
 Use `python3 scripts/session_digest.py show` to read the last local summary.
+`python3 scripts/session_digest.py run --reason manual` records a digest and
+updates the session index. It no longer runs external commands from hooks.
 Run a manual digest only with all other digest and index writers excluded
 throughout the operation. See [session-sidecar privacy](runtime-db-schema.md#session-sidecar-privacy).
 

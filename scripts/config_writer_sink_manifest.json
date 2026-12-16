@@ -424,51 +424,6 @@
   },
   {
     "language": "python",
-    "file": "config_command.py",
-    "function": "command_backup",
-    "kind": "path.mkdir",
-    "destination": "target_dir",
-    "count": 1,
-    "classification": "checked_config_writer_exemption"
-  },
-  {
-    "language": "python",
-    "file": "config_command.py",
-    "function": "command_backup",
-    "kind": "shutil.copy2",
-    "destination": "dst",
-    "count": 1,
-    "classification": "checked_config_writer_exemption"
-  },
-  {
-    "language": "python",
-    "file": "config_command.py",
-    "function": "ensure_manifest",
-    "kind": "path.mkdir",
-    "destination": "BACKUP_DIR",
-    "count": 1,
-    "classification": "checked_config_writer_exemption"
-  },
-  {
-    "language": "python",
-    "file": "config_command.py",
-    "function": "ensure_manifest",
-    "kind": "path.write_text",
-    "destination": "MANIFEST_PATH",
-    "count": 1,
-    "classification": "checked_config_writer_exemption"
-  },
-  {
-    "language": "python",
-    "file": "config_command.py",
-    "function": "save_manifest",
-    "kind": "path.write_text",
-    "destination": "MANIFEST_PATH",
-    "count": 1,
-    "classification": "checked_config_writer_exemption"
-  },
-  {
-    "language": "python",
     "file": "config_layering.py",
     "function": "_acquire_lock",
     "kind": "os.chmod",
@@ -587,42 +542,6 @@
   {
     "language": "python",
     "file": "config_layering.py",
-    "function": "_main",
-    "kind": "helper.append_exempt_text_line",
-    "destination": "Path(args.path)",
-    "count": 1,
-    "classification": "transaction_engine"
-  },
-  {
-    "language": "python",
-    "file": "config_layering.py",
-    "function": "_main",
-    "kind": "helper.provision_config_json",
-    "destination": "Path(args.path)",
-    "count": 1,
-    "classification": "transaction_engine"
-  },
-  {
-    "language": "python",
-    "file": "config_layering.py",
-    "function": "_main",
-    "kind": "helper.provision_config_move",
-    "destination": "Path(args.source)",
-    "count": 1,
-    "classification": "transaction_engine"
-  },
-  {
-    "language": "python",
-    "file": "config_layering.py",
-    "function": "_main",
-    "kind": "helper.provision_config_symlink",
-    "destination": "Path(args.link)",
-    "count": 1,
-    "classification": "transaction_engine"
-  },
-  {
-    "language": "python",
-    "file": "config_layering.py",
     "function": "_read_snapshot_config",
     "kind": "os.open",
     "destination": "snapshot.canonical_path",
@@ -716,69 +635,6 @@
     "function": "append_exempt_text_line",
     "kind": "os.open",
     "destination": "snapshot.canonical_path.parent",
-    "count": 1,
-    "classification": "transaction_engine"
-  },
-  {
-    "language": "python",
-    "file": "config_layering.py",
-    "function": "provision_config_move",
-    "kind": "os.open",
-    "destination": "source_parent",
-    "count": 1,
-    "classification": "transaction_engine"
-  },
-  {
-    "language": "python",
-    "file": "config_layering.py",
-    "function": "provision_config_move",
-    "kind": "os.open",
-    "destination": "target_parent",
-    "count": 1,
-    "classification": "transaction_engine"
-  },
-  {
-    "language": "python",
-    "file": "config_layering.py",
-    "function": "provision_config_move",
-    "kind": "os.replace",
-    "destination": "target.canonical_path.name",
-    "count": 1,
-    "classification": "transaction_engine"
-  },
-  {
-    "language": "python",
-    "file": "config_layering.py",
-    "function": "provision_config_symlink",
-    "kind": "os.open",
-    "destination": "parent",
-    "count": 1,
-    "classification": "transaction_engine"
-  },
-  {
-    "language": "python",
-    "file": "config_layering.py",
-    "function": "provision_config_symlink",
-    "kind": "os.replace",
-    "destination": "logical_link.name",
-    "count": 1,
-    "classification": "transaction_engine"
-  },
-  {
-    "language": "python",
-    "file": "config_layering.py",
-    "function": "provision_config_symlink",
-    "kind": "os.symlink",
-    "destination": "stage_name",
-    "count": 1,
-    "classification": "transaction_engine"
-  },
-  {
-    "language": "python",
-    "file": "config_layering.py",
-    "function": "provision_config_symlink",
-    "kind": "os.unlink",
-    "destination": "stage_name",
     "count": 1,
     "classification": "transaction_engine"
   },

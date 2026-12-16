@@ -16,8 +16,8 @@ codememory-tui-config: ## Preview optional dashboard setup (TUI_CONFIG_ARGS may 
 codememory-tui-live-smoke: ## Qualify the Codememory dashboard on OpenCode 2.4.3 in isolated stores
 	$(PYTHON) plugin/codememory-dashboard-v2/test/live_smoke.py --opencode-bin "$(OPENCODE_BIN)"
 
-PYTHON_TARGETS := data-lifecycle-help codememory-tui-config codememory-tui-live-smoke check-changed lean-v2-config lean-refresh integration-check context code-context benchmark validate validate-static release-index-update docs-automation-summary-update docs-automation-check pages-readiness-check release-note-validation-check release-note-quality-check plan-hygiene-check wave-linkage-check wave-handoff-summary wave-completion-update quality-fast quality-strict quality-off quality-status gateway-v2-dependency-probe gateway-v2-dependency-profile-probe gateway-v2-auxiliary-redaction-probe gateway-v2-native-settlement-probe gateway-v2-claim-lifecycle-probe gateway-v2-execution-status-live-smoke gateway-v2-slice-smoke reservation-status task-lease-status rolling-decomposition-live selftest doctor doctor-json sqlite-doctor sqlite-doctor-json devtools-status hooks-install install-test release-check release
-.PHONY: help python-check $(PYTHON_TARGETS)
+PYTHON_TARGETS := data-lifecycle-help codememory-tui-config codememory-tui-live-smoke check-changed lean-refresh integration-check context code-context benchmark validate validate-static release-index-update docs-automation-summary-update docs-automation-check pages-readiness-check release-note-validation-check release-note-quality-check plan-hygiene-check wave-linkage-check wave-handoff-summary wave-completion-update quality-fast quality-strict quality-off quality-status gateway-v2-dependency-probe gateway-v2-dependency-profile-probe gateway-v2-auxiliary-redaction-probe gateway-v2-native-settlement-probe gateway-v2-claim-lifecycle-probe gateway-v2-execution-status-live-smoke gateway-v2-slice-smoke reservation-status task-lease-status rolling-decomposition-live selftest doctor doctor-json sqlite-doctor sqlite-doctor-json devtools-status hooks-install install-test release-check release
+.PHONY: help python-check lean-v2-config $(PYTHON_TARGETS)
 $(PYTHON_TARGETS): python-check
 
 python-check: ## Verify Python $(PYTHON_MIN_VERSION)+ runtime
@@ -27,7 +27,7 @@ check-changed: ## Run checks for the local diff, including untracked files (CHEC
 	@$(PYTHON) scripts/check_changed.py
 
 lean-v2-config: ## Print the native V2 profile as JSON without expanding environment variables
-	@$(PYTHON) scripts/render_lean_v2.py
+	@cat opencode.json
 
 lean-refresh: ## Preview workflow updates from the installed commit (BASE=sha)
 	@$(PYTHON) -B scripts/lean_refresh.py --base "$${BASE:?set BASE to the original workflow commit}"

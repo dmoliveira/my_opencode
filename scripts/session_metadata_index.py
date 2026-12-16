@@ -61,8 +61,8 @@ CORRUPTION_RECOVERY_STEPS = [
     "stop session-index writers",
     "inspect the quarantine path and SHA-256 checksum locally",
     "repair or replace the active index from a verified source",
-    "run /digest run --reason manual",
-    "run /session doctor --json",
+    "python3 scripts/session_digest.py run --reason manual",
+    "python3 scripts/session_command.py doctor --json",
 ]
 DUPLICATE_ID_RECOVERY_STEPS = (
     "stop session-index writers and preserve the original index",
@@ -273,10 +273,6 @@ def _read_index_snapshot(
 def load_session_index(path: Path) -> dict[str, Any]:
     index, _ = _read_index_snapshot(path)
     return index
-
-
-def _load_index(path: Path) -> dict[str, Any]:
-    return load_session_index(path)
 
 
 def _raise_index_error(
@@ -807,7 +803,7 @@ def _recovery_steps(reason_code: str) -> list[str]:
     if reason_code == "session_index_unsupported_version":
         return [
             "migrate the session index to the supported version before writing",
-            "run /session doctor --json",
+            "python3 scripts/session_command.py doctor --json",
         ]
     if reason_code == "session_index_duplicate_id":
         return list(DUPLICATE_ID_RECOVERY_STEPS)
@@ -815,7 +811,7 @@ def _recovery_steps(reason_code: str) -> list[str]:
         return list(DUPLICATE_KEY_RECOVERY_STEPS)
     return [
         "verify session index path ownership and access",
-        "run /session doctor --json",
+        "python3 scripts/session_command.py doctor --json",
     ]
 
 

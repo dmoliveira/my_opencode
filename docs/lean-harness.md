@@ -1620,7 +1620,10 @@ Session warming makes additional requests even when the user never returns.
 
 ## Matched coding tasks
 
-OpenCode 2.5.1 on macOS, `openai/gpt-6.3-astra#low`, baseline `0eb16bbd`.
+The original measurements used OpenCode 2.5.1 on macOS,
+`openai/gpt-6.3-astra#low` and the old profile at `0eb16bbd`. New runs
+compare against the first native V2 profile (`0629111e`) by default.
+Use `--baseline <revision>` to choose another native V2 snapshot.
 The opt-in benchmark alternates the order of the two profiles on five
 disposable fixtures: a bug fix, refactor, documentation edit, code review and
 repository lookup. It uses the authenticated CLI in standalone mode, archives
@@ -2361,15 +2364,16 @@ host; these are local measurements, not CI estimates.
 
 ### Settings command startup
 
-Auto-slash, browser, hooks, keyword mode, quality, rules and tmux now
-report the destination selected by the same read that supplied their
-settings. A project layer appearing after that read takes effect on the
+In the original measurements, auto-slash, browser, hooks, keyword mode,
+quality, rules and tmux reported the destination selected by the same read
+that supplied their settings. A project layer appearing after that read takes effect on the
 next command. In a fixture that introduced a new layer between reading
 and reporting, all seven commands previously named a file they had not
 read. Across 21 status calls, discovery passes fell from 42 to 21.
 
 Read-only reports skip the configuration writer. Edits still use the
-locked transaction, and auto-slash loads its audit writer before dispatch.
+locked transaction. See [standalone settings](command-handbook.md#standalone-settings)
+for the current file locations.
 On macOS against `cb0307d7`, 504 paired status runs with warm bytecode
 reduced median paired elapsed time by 35.8%, CPU time by 37.1% and peak
 RSS by 25.1%. Each command was faster at the median in both execution orders.
@@ -2384,7 +2388,6 @@ timings measure status, not edits or hook execution.
 
 ### Configuration writers and hook audits
 
-The settings writer loads argument parsing only for its provisioning CLI.
 On macOS, ASCII paths need only case folding; other paths still use NFD
 normalization before folding. Lock tokens and staging names use the same
 32 and 16 bytes of OS randomness, respectively, encoded as lowercase hex.
