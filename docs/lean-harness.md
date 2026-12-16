@@ -2427,6 +2427,27 @@ commented JSONC, a 22 KB profile and a 128 KiB file measured a 0.3%
 increase in elapsed time. Another 18 pairs accepted exactly 4 MiB.
 Across all sizes, 84 same-version controls measured a 1.1% decrease.
 
+### JSONC fallback
+
+The reader still tries plain JSON first. On failure, it copies unchanged
+spans, masks comments without joining tokens or losing line breaks, and
+removes trailing commas outside strings. It no longer builds two lists
+with one entry per character.
+
+On macOS against `94d067ce`, every one of 36 paired `quality status --json`
+runs with 4 MiB inputs finished faster. With one large block comment,
+median peak RSS fell from 100.5 to 38.6 MiB and paired elapsed time fell
+86.4%. With a trailing comma and space padding, RSS fell from 100.6 to
+34.6 MiB and elapsed time fell 85.0%. Both orders improved on Python
+3.11, 3.12 and 3.14.
+
+For a 22 KB profile with comments, the reader took 4.08 ms before and
+0.95 ms after (48 pairs), but fresh CLI processes measured +0.1% elapsed
+time. Across 108 small or plain JSON pairs, elapsed time measured +0.03%.
+Same-version controls across all sizes measured +7.4% (54 pairs). These
+warm-bytecode results show a gain for large JSONC inputs; small command
+timings were noisy.
+
 ### Gateway writer handoff
 
 When a Gateway writer releases its lock during another writer's token

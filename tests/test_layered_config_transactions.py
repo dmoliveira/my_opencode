@@ -297,6 +297,9 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                 "empty_object_comma": "{,}",
                 "empty_array_comma": "[, ]",
                 "missing_value_comma": '{"value":,}',
+                "missing_after_comment": '{"value": /* no value */ , // end\n}',
+                "missing_item": '{"value": [1, /* gap */ ,]}',
+                "open_string": '{"value": "text /* not a comment */ ,}',
                 "fusion": '{"value": 1/* comment */2}',
                 "unterminated": '{"value": 1 /* comment}',
                 "duplicate": '{"value": 1, "value": 2}',
@@ -315,6 +318,25 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                     path.chmod(PRIVATE_FILE_MODE)
                     with self.assertRaises((ValueError, json.JSONDecodeError)):
                         _load_json_or_jsonc(path)
+
+    def test_jsonc_escapes_and_comments_around_trailing_commas(self) -> None:
+        with self.isolated() as (root, _home, _project):
+            path = root / "settings.jsonc"
+            items = ['"// literal,]', "/* literal,} */", "\\", '\\"' * 4096]
+            text = '{"items": [' + ", ".join(map(json.dumps, items))
+            text += ' /* " */ ,// ]\r\n], /* \n } */ }'
+            path.write_bytes(text.encode())
+            self.assertEqual({"items": items}, _load_json_or_jsonc(path))
+
+    def test_jsonc_error_position_after_multiline_comment(self) -> None:
+        with self.isolated() as (root, _home, _project):
+            path = root / "settings.jsonc"
+            text = '{// header\r\n"mode": /* é\r\n☃ */ ?}'
+            path.write_bytes(text.encode())
+            with self.assertRaises(json.JSONDecodeError) as error:
+                _load_json_or_jsonc(path)
+            self.assertEqual(text.index("?"), error.exception.pos)
+            self.assertEqual((3, 6), (error.exception.lineno, error.exception.colno))
 
     def test_config_read_limit_counts_bytes_before_decoding(self) -> None:
         with self.isolated() as (root, _home, _project):
