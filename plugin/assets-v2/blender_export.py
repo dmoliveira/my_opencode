@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 
 def linear(c):
@@ -51,11 +51,16 @@ def make_part(name, shape, dims, at, rot, color, segs):
         obj.data.materials.append(material)
 
 
-def preview(target):
+DIRECTIONS = {
+    "iso": (1, -1, 0.82), "front": (0, -1, 0), "back": (0, 1, 0),
+    "right": (1, 0, 0), "left": (-1, 0, 0),
+}
+
+
+def frame(scene, direction):
     """Frame transformed bounds in camera space, even far from the origin."""
-    scene = bpy.context.scene
-    bpy.context.view_layer.update()
-    rotation = Vector((1, -1, 0.82)).to_track_quat("Z", "Y")
+    # Straight down needs an explicit roll to put +Y at the top, as in Sculta.
+    rotation = Quaternion() if direction == "top" else Vector(DIRECTIONS[direction]).to_track_quat("Z", "Y")
     view = rotation.inverted()
     corners = [view @ (obj.matrix_world @ Vector(point))
                for obj in scene.objects if obj.type == "MESH" for point in obj.bound_box]
@@ -65,22 +70,56 @@ def preview(target):
     extent = max(size)
     if extent <= 0:
         raise ValueError("Empty bounds")
-    position = rotation @ ((high + low) / 2 + Vector((0, 0, 2 * extent)))
-    bpy.ops.object.camera_add(location=position, rotation=rotation.to_euler())
-    scene.camera = bpy.context.object
+    scene.camera.location = rotation @ ((high + low) / 2 + Vector((0, 0, 2 * extent)))
+    scene.camera.rotation_euler = rotation.to_euler()
     camera = scene.camera.data
     camera.type = "ORTHO"
     camera.ortho_scale = max(size.x, size.y) * 1.12
     camera.clip_start = extent * 0.01
     camera.clip_end = extent * 4
 
+
+def quad(scene, target):
+    """Render four quarter-size panels in one CPU worker and one engine lease."""
+    from array import array
+
+    half = 256
+    stride = half * 4  # RGBA floats per panel row
+    panel = array("f", [0]) * (half * stride)
+    sheet = array("f", [0]) * (4 * len(panel))
+    scene.render.resolution_x = scene.render.resolution_y = half
+    scene.render.use_persistent_data = True
+    for index, direction in enumerate(("front", "right", "top", "iso")):
+        frame(scene, direction)
+        scene.render.filepath = str(target.with_name(direction + ".png"))
+        bpy.ops.render.render(write_still=True)
+        image = bpy.data.images.load(scene.render.filepath)
+        image.pixels.foreach_get(panel)
+        bpy.data.images.remove(image)
+        # Blender stores rows bottom-up. Match Sculta's quadrant order.
+        offset = (1 - index // 2) * 2 * len(panel) + (index % 2) * stride
+        for row in range(half):
+            start = offset + row * 2 * stride
+            sheet[start:start + stride] = panel[row * stride:(row + 1) * stride]
+    image = bpy.data.images.new("Views", width=2 * half, height=2 * half, alpha=False)
+    image.pixels.foreach_set(sheet)
+    image.file_format = "PNG"
+    image.filepath_raw = str(target)
+    image.save()
+
+
+def preview(target, direction):
+    scene = bpy.context.scene
+    bpy.context.view_layer.update()
+    bpy.ops.object.camera_add()
+    scene.camera = bpy.context.object
     scene.world = bpy.data.worlds.new("Studio")
     if not scene.world.node_tree:
         scene.world.use_nodes = True
     background = next(n for n in scene.world.node_tree.nodes if n.type == "BACKGROUND")
     background.inputs["Color"].default_value = (0.6, 0.65, 0.72, 1)
-    for direction, power in [((-2, -3, 5), 1.9), ((3, 1, 4), 0.9)]:
-        angle = Vector(direction).to_track_quat("Z", "Y").to_euler()
+    for light, power in [((-2, -3, 5), 1.9), ((3, 1, 4), 0.9)]:
+        angle = Vector(light).to_track_quat("Z", "Y").to_euler()
         bpy.ops.object.light_add(type="SUN", rotation=angle)
         bpy.context.object.data.energy = power
         bpy.context.object.data.angle = 0.25
@@ -100,6 +139,9 @@ def preview(target):
     render.image_settings.color_mode = "RGB"
     render.dither_intensity = 0
     render.use_stamp_filename = False
+    if direction == "quad":
+        return quad(scene, target)
+    frame(scene, direction)
     render.filepath = str(target)
     bpy.ops.render.render(write_still=True)
 
@@ -124,4 +166,4 @@ elif target.suffix == ".obj":
 elif target.suffix == ".stl":
     bpy.ops.wm.stl_export(**options)
 elif target.suffix == ".png":
-    preview(target)
+    preview(target, sys.argv[-2])

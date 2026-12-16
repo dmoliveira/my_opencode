@@ -37,10 +37,15 @@ stem=cyl(.04,.8,at=(0,0,.5)) | color(.7,.4,.1)
 shade=cone(.4,.2,.4,at=(0,0,1.1)) | color(1,.63,.16)"""
 MODEL = 'return tools.assets.model({path:"assets/lamp.glb",scene:`' + LAMP + '`})'
 MODEL_LOOKUP = 'return search("assets.model")'
+VIEW_LOOKUP = 'return ["3D","mesh","PNG preview","quad"].map(q=>search(q).items[0]?.path)'
 MODEL_SHELL = f"sculta eval --strict --no-fs --scene --out assets/lamp.glb - <<'SCENE'\n{LAMP}\nSCENE"
 SOURCE = "designs/lamp.sculta"
 READ_MODEL = "read " + SOURCE
 REEXPORT = 'return tools.assets.model({path:"assets/lamp.glb",scene:"@' + SOURCE + '"})'
+SHEET = 'return tools.assets.model({path:"assets/lamp.png",scene:"@' + SOURCE + '",view:"quad"})'
+ANGLES = ('const paths=[];for(const view of ["front","right","top","iso"]) '
+          'paths.push(await tools.assets.model({path:`assets/lamp.${view}.png`,scene:"@' + SOURCE + '",view}));'
+          'return paths')
 
 # The same fixture accepts the real Rust CLI's private request, or stands
 # in for the CLI in CI. Neither mode can reach a real Codex login.
@@ -163,6 +168,8 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
             prompt = "Reply Done."
         elif mixing:
             prompt = "Mix clips/bed.wav at quarter volume and clips/cue.wav starting at 0.5 s into assets/mix.wav."
+        elif commands[-1] in (SHEET, ANGLES):
+            prompt = f"Show {SOURCE} from the front, right, top and isometric angles."
         elif model:
             suffix = "sculta" if "assets/lamp.sculta" in commands[-1] else "png" if ".png" in commands[-1] else "glb"
             prompt = (f"Re-export {SOURCE} to assets/lamp.{suffix}." if saved else
@@ -216,6 +223,10 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         assert all(word in outputs[0] for word in ("tools.assets.model(", "Sculta-Pipe", "@file.sculta"))
         assert ("Blender:" in outputs[0]) == bool(blender)
         assert ("Sculta:" in outputs[0]) == bool(sculta)
+        for field in ("view?", "quad"):
+            assert (field in outputs[0]) == bool(sculta or blender)
+    if commands[0] == VIEW_LOOKUP:
+        assert json.loads(outputs[0]) == ["tools.assets.model"] * 4, outputs[0]
     if commands[0] == LOOKUP:
         assert "tools.assets.image(" in outputs[0]
     if commands[0] == SPEECH_LOOKUP:
@@ -242,11 +253,18 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         if "assets/lamp.sculta" in commands[-1]:
             assert (project / "assets/lamp.sculta").read_text() == LAMP + "\n", outputs[-1][:300]
             assert outputs[-1].strip('"') == "assets/lamp.sculta"
-        elif "assets/lamp.png" in commands[-1]:
-            assert outputs[-1].strip('"') == "assets/lamp.png", outputs[-1][:300]
-            png = (project / "assets/lamp.png").read_bytes()
-            assert png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack_from(">II", png, 16) == (512, 512)
-            assert b"IDAT" in png and str(root).encode() not in png and b"base=cyl" not in png
+        elif ".png" in commands[-1]:
+            if commands[-1] == ANGLES:
+                paths = [f"assets/lamp.{angle}.png" for angle in ("front", "right", "top", "iso")]
+                assert json.loads(outputs[-1]) == paths
+            else:
+                paths = ["assets/lamp.png"]
+                assert outputs[-1].strip('"') == paths[0], outputs[-1][:300]
+            assert sorted(p.name for p in (project / "assets").iterdir()) == sorted(Path(p).name for p in paths)
+            for path in paths:
+                png = (project / path).read_bytes()
+                assert png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack_from(">II", png, 16) == (512, 512)
+                assert b"IDAT" in png and str(root).encode() not in png and b"base=cyl" not in png
         else:
             assert (project / "assets/lamp.glb").exists(), outputs[-1][:300]
             check_lamp(project / "assets/lamp.glb")
@@ -341,6 +359,14 @@ def benchmark(parent, cli, destination, sculta=None, blender=None, *, models=Fal
                     meshes.append((Path(tmp) / "project/assets/lamp.glb").read_bytes())
             assert meshes[0] == meshes[1], "saved and inline GLBs differ"
         (destination / "model-source.json").write_text(encode(comparison))
+        comparison = {"baseline": [], "candidate": []}
+        for task, lookup in (("views", []), ("views-cold", [MODEL_LOOKUP])):
+            for name, call in (("baseline", ANGLES), ("candidate", SHEET)):
+                with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                    calls = lookup + [call]
+                    result = replay(Path(tmp), cli, calls, options={}, sculta=sculta, blender=blender)
+                    comparison[name].append(measure(codec, task, name, calls, tmp, result))
+        (destination / "model-views.json").write_text(encode(comparison))
 
 
 if __name__ == "__main__":
@@ -391,13 +417,12 @@ if __name__ == "__main__":
         for deny in (None, "read"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [REEXPORT.replace(".glb", ".sculta")], options={}, local_only=True, deny=deny)
-        preview = REEXPORT.replace(".glb", ".png")
         # Both executable probes succeed. A denial for either possible route
         # must stop an automatic preview before either program runs.
         stub = Path(shutil.which("false"))
         for resource in ("blender/preview", "sculta/preview"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                replay(Path(tmp), cli, [preview], options={}, deny="generate_image", resource=resource,
+                replay(Path(tmp), cli, [SHEET], options={}, deny="generate_image", resource=resource,
                        sculta=stub, blender=stub)
         print("PASS: V2 discovery, Codex PNG, permission denials, music + SFX → JSON, WAV mix, engine-free 3D source")
         if args.voice:
@@ -412,12 +437,12 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [MODEL_LOOKUP, REEXPORT], options={}, sculta=sculta)
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                replay(Path(tmp), cli, [preview], options={}, sculta=sculta)
-            print("PASS: Sculta-only preview, GLB geometry and material from saved source")
+                replay(Path(tmp), cli, [VIEW_LOOKUP, SHEET], options={}, sculta=sculta)
+            print("PASS: Sculta-only quad preview, GLB geometry and material from saved source")
         if blender:
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 edit = REEXPORT.replace("return ", "await ").replace(".glb", ".blend")
                 replay(Path(tmp), cli, [MODEL_LOOKUP, edit + ";\n" + REEXPORT], options={}, blender=blender)
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                replay(Path(tmp), cli, [preview], options={}, blender=blender)
-            print("PASS: Blender-only preview, .blend, GLB geometry and material from saved source")
+                replay(Path(tmp), cli, [VIEW_LOOKUP, SHEET], options={}, blender=blender)
+            print("PASS: Blender-only quad preview, .blend, GLB geometry and material from saved source")
