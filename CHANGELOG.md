@@ -17,6 +17,21 @@ Repository tags and OpenCode CLI versions are independent.
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
+- **Improved:** [Music generation](docs/asset-tools.md#what-the-model-can-use)
+  reuses repeated notes and chords within a clip and fills rests directly,
+  preserving timing and the original WAV samples.
+- **Fixed:** [Asset tools](docs/asset-tools.md#what-the-model-can-use) reject
+  unsupported options instead of ignoring them. For example, passing an image
+  reference or an invalid size stops the request before Codex runs.
+- **Fixed:** [Codex images](docs/asset-tools.md#files-and-permissions) now pass
+  PNG integrity checks before publication, even when the CLI reports success.
+  Valid images keep the provider's original bytes and metadata.
+- **Fixed:** [Audio tools](docs/asset-tools.md#what-the-model-can-use) reject
+  invalid numeric settings instead of silently rendering with default values.
+  Pass numbers directly and omit optional settings to use their defaults.
+- **Added:** [Repeat a WAV track](docs/asset-tools.md#mixing-a-soundtrack) with
+  `assets.mix`. Set `repeat` to the total number of plays to loop a clip
+  without calculating timestamps or making intermediate files.
 - **Fixed:** Repeated [Blender previews](docs/asset-tools.md#preview-a-model-from-several-angles)
   no longer change file hashes just because the render time changed.
   The plugin checks PNG integrity before publishing either engine's preview.

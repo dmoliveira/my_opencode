@@ -44,11 +44,13 @@ def mix(tracks, rate):
         path = track.get("path") if isinstance(track, dict) else None
         if not isinstance(path, str) or not path.endswith(".wav"):
             raise AssetError(f"Track {index}: use a relative .wav path.")
-        at, gain = track.get("at", 0), track.get("gain", 1)
+        at, gain, repeat = track.get("at", 0), track.get("gain", 1), track.get("repeat", 1)
         if type(at) not in (int, float) or not 0 <= at < 120:
             raise AssetError(f"Track {index}: start at 0 to under 120 seconds.")
         if type(gain) not in (int, float) or not 0 <= gain <= 4:
             raise AssetError(f"Track {index}: use gain 0–4.")
+        if type(repeat) is not int or repeat < 1:
+            raise AssetError(f"Track {index}: repeat must be a positive integer (total plays).")
         # One bounded snapshot per source, even for a repeated cue.
         if path not in clips:
             try:
@@ -59,15 +61,32 @@ def mix(tracks, rate):
                 raise AssetError(f"Track {index}: cannot read a valid WAV.") from error
         samples = clips[path]
         start = round(at * rate)
-        end = start + len(samples)
-        budget -= len(samples)
+        frames = len(samples) * repeat
+        end = start + frames
+        budget -= frames
         if end > limit or budget < 0:
             raise AssetError("Mix up to 120 seconds of output and 240 seconds of combined inputs.")
+        # A single unscaled track is already in the output PCM format.
+        if len(tracks) == 1 and gain == 1:
+            if repeat > 1:
+                samples = samples * repeat
+            return array.array("h", [0]) * start + samples if start else samples
         length = max(length, end)
-        layers.append((samples, start, round(gain * UNITY)))
+        layers.append((samples, start, round(gain * UNITY), repeat))
 
+    # Scale the track with the most repeated frames once and copy it into
+    # the empty timeline. Add the other layers without modifying the cache.
+    layers.sort(key=lambda layer: len(layer[0]) * (layer[3] - 1), reverse=True)
     timeline = array.array("q", [0]) * length
-    for samples, start, gain in layers:
+    for index, (samples, start, gain, repeat) in enumerate(layers):
+        if index == 0 and repeat > 1:
+            block = array.array("q", (sample * gain for sample in samples))
+            width = len(block)
+            for pos in range(start, start + width * repeat, width):
+                timeline[pos:pos+width] = block
+            continue
+        if repeat > 1:
+            samples = samples * repeat
         for i, sample in enumerate(samples, start):
             timeline[i] += sample * gain
 

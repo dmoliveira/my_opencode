@@ -25,10 +25,10 @@ IMAGE = 'return tools.assets.image({path:"assets/hero.png",prompt:"' + PROMPT + 
 SEARCH = 'return search({namespace:"assets"})'
 LOOKUP = 'return search("assets.image")'
 TERMS = {
-    "image": ["icon", "sprite", "illustration"],
+    "image": ["icon", "sprite", "illustration", "logo", "texture"],
     "sound": ["melody", "chime", "loop", "bell", "sine", "chip", "pluck"],
     "sfx": ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"],
-    "mix": ["mixer", "soundtrack"],
+    "mix": ["mixer", "soundtrack", "repeat"],
     "json": ["manifest", "playlist", "dataset"],
 }
 if sys.platform == "darwin" and Path("/usr/bin/say").is_file():
@@ -38,6 +38,13 @@ FIND = ("return " + json.dumps([q for group in TERMS.values() for q in group])
 BAD_PRESETS = ('return (await Promise.allSettled(['
                'tools.assets.sound({path:"assets/bad-tone.wav",notes:"C4",tone:"kazoo"}),'
                'tools.assets.sfx({path:"assets/bad-fx.wav",effect:"glitter"})'
+               '])).map(x=>String(x.reason))')
+BAD_OPTIONS = ('return (await Promise.allSettled(['
+               'tools.assets.image({path:"assets/bad-edit.png",prompt:"Private edit",'
+               'reference:"logo.png",size:"1536x1024"}),'
+               'tools.assets.image({path:"assets/bad-size.png",prompt:"New logo",size:null}),'
+               'tools.assets.sound({path:"assets/bad-default.wav",notes:"E4",tone:null}),'
+               'tools.assets.model({path:"assets/bad.sculta",scene:"s=box(1,1,1)",engine:null})'
                '])).map(x=>String(x.reason))')
 BY_PURPOSE = ('return ["chime","rain","manifest"].flatMap(query=>'
               'search({namespace:"assets",query,limit:1}).items)')
@@ -49,6 +56,26 @@ SPEECH_LOOKUP = 'return search("assets.speech")'
 MIX_LOOKUP = 'return search("assets.mix")'
 MIX = ('return tools.assets.mix({path:"assets/mix.wav",tracks:['
        '{path:"clips/bed.wav",gain:0.25},{path:"clips/cue.wav",at:0.5}]})')
+REPEAT = MIX.replace("gain:0.25", "gain:0.25,repeat:24")
+BAD_REPEATS = ('return (await Promise.allSettled([0,1.5,"3",null].map((repeat,i)=>tools.assets.mix({'
+               'path:`assets/bad-${i}.wav`,tracks:[{path:"clips/bed.wav",repeat}]})))).map(x=>x.status)')
+BAD_NUMBERS = [
+    'tools.assets.sound({path:"assets/bad-bpm.wav",notes:"G4",bpm:null})',
+    'tools.assets.sfx({path:"assets/bad-duration.wav",effect:"pop",seconds:NaN})',
+    'tools.assets.sfx({path:"assets/bad-seed.wav",effect:"click",seed:"7"})',
+    'tools.assets.mix({path:"assets/bad-start.wav",tracks:[{path:"clips/cue.wav",at:Infinity}]})',
+    'tools.assets.mix({path:"assets/bad-gain.wav",tracks:[{path:"clips/cue.wav",gain:null}]})',
+    'tools.assets.mix({path:"assets/bad-volume.wav",tracks:[{path:"clips/cue.wav",volume:0.1}]})',
+]
+if "speech" in TERMS:
+    BAD_NUMBERS.append('tools.assets.speech({path:"assets/bad-rate.wav",text:"Test.",wpm:"180"})')
+CHECK_NUMBERS = "return (await Promise.allSettled([" + ",".join(BAD_NUMBERS) + "])).map(x=>x.status)"
+# Before per-track repeats, 24 plays and a cue need an intermediate WAV
+# to stay within 16 tracks. Both workflows fit in one execute call.
+STAGED = ('const bed=await tools.assets.mix({path:"assets/bed.wav",'
+          'tracks:Array.from({length:12},(_,at)=>({path:"clips/bed.wav",at}))});'
+          'return tools.assets.mix({path:"assets/mix.wav",tracks:['
+          '{path:bed,gain:0.25},{path:bed,gain:0.25,at:12},{path:"clips/cue.wav",at:0.5}]})')
 MIX_SHELL = ("ffmpeg -nostdin -n -v error -i clips/bed.wav -i clips/cue.wav -filter_complex "
              "'[0]volume=0.25[b];[1]adelay=500[c];[b][c]amix=inputs=2:normalize=0' "
              "-ar 22050 -ac 1 -c:a pcm_s16le assets/mix.wav")
@@ -68,6 +95,7 @@ SPRITE = 'return tools.assets.model({path:"assets/lamp.png",scene:"@' + SOURCE +
 SPRITE_SHEET = SPRITE.replace("transparent:true", 'transparent:true,view:"quad"')
 BAD_SPRITE = ('return (await Promise.allSettled(['
               'tools.assets.model({path:"assets/bad.png",scene:"s=sphere(1)",transparent:true}),'
+              'tools.assets.model({path:"assets/bad-flag.png",scene:"s=sphere(1)",transparent:"false"}),'
               'tools.assets.model({path:"assets/bad.glb",scene:"s=sphere(1)",engine:"guess"})'
               '])).map(x=>String(x.reason))')
 ANGLES = ('const paths=[];for(const view of ["front","right","top","iso"]) '
@@ -151,7 +179,8 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
     if saved:
         (project / "designs").mkdir()
         (project / SOURCE).write_text(LAMP + "\n")
-    mixing = bool(commands and commands[-1] in (MIX, MIX_SHELL))
+    repeated = bool(commands and commands[-1] in (REPEAT, STAGED))
+    mixing = repeated or bool(commands and commands[-1] in (MIX, MIX_SHELL))
     if mixing:
         (project / "clips").mkdir()
         for name, frames, level in (("bed", 22050, 1200), ("cue", 4410, -6000)):
@@ -193,6 +222,9 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         model = bool(commands and "assets/lamp." in commands[-1])
         if not commands:
             prompt = "Reply Done."
+        elif repeated:
+            prompt = ("Play the one-second clips/bed.wav 24 times at quarter volume with clips/cue.wav "
+                      "starting at 0.5 s. Save assets/mix.wav.")
         elif mixing:
             prompt = "Mix clips/bed.wav at quarter volume and clips/cue.wav starting at 0.5 s into assets/mix.wav."
         elif commands[-1] in (SHEET, ANGLES):
@@ -273,14 +305,26 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         tone, effect = json.loads(outputs[commands.index(BAD_PRESETS)])
         assert "Use tone:" in tone and "Use effect:" in effect, (tone, effect)
         assert not list((project / "assets").glob("bad-*.wav"))
+    if BAD_OPTIONS in commands:
+        edit, size, tone, engine = json.loads(outputs[commands.index(BAD_OPTIONS)])
+        assert "Unsupported image option" in edit and "Private edit" not in edit and "logo.png" not in edit
+        assert all("Invalid arguments" in error for error in (size, tone, engine))
+        assert not list((project / "assets").glob("bad*"))
     if BAD_SPRITE in commands:
-        transparent, engine = json.loads(outputs[commands.index(BAD_SPRITE)])
+        transparent, flag, engine = json.loads(outputs[commands.index(BAD_SPRITE)])
         assert "transparent" in transparent.lower() and "Use engine:" in engine, (transparent, engine)
-        assert not list((project / "assets").glob("bad.*"))
+        assert "Invalid arguments" in flag and "transparent" in flag
+        assert not list((project / "assets").glob("bad*"))
     if commands[0] == SPEECH_LOOKUP:
         assert all(field in outputs[0] for field in ("tools.assets.speech(", "voice?", "wpm?"))
     if commands[0] == MIX_LOOKUP:
         assert all(field in outputs[0] for field in ("tools.assets.mix(", "tracks:", "gain?", "at?")), outputs[0]
+        if commands[-1] == REPEAT:
+            assert "repeat?: number" in outputs[0], outputs[0]
+    for check, count in ((BAD_REPEATS, 4), (CHECK_NUMBERS, len(BAD_NUMBERS))):
+        if check in commands:
+            assert json.loads(outputs[commands.index(check)]) == ["rejected"] * count
+            assert not list((project / "assets").glob("bad-*.wav"))
     if saved:
         assert (project / SOURCE).read_text() == LAMP + "\n"
         assert ("base=cyl" in encode(outputs)) == (READ_MODEL in commands)
@@ -291,11 +335,14 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         assert not calls.exists()
         if options is not None:
             assert outputs[-1].strip('"') == "assets/mix.wav", outputs[-1][:300]
+        frames = 22050 * (24 if repeated else 1)
+        if commands[-1] == REPEAT:
+            assert not (project / "assets/bed.wav").exists()
         with wave.open(str(project / "assets/mix.wav"), "rb") as wav:
-            assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getnframes()) == (22050, 1, 2, 22050)
+            assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getnframes()) == (22050, 1, 2, frames)
             assert wav.readframes(11025) == struct.pack("<h", 300) * 11025
             assert wav.readframes(4410) == struct.pack("<h", -5700) * 4410
-            assert wav.readframes(6615) == struct.pack("<h", 300) * 6615
+            assert wav.readframes(frames) == struct.pack("<h", 300) * (frames - 15435)
     elif model:
         assert not calls.exists(), "a local model must not use Codex"
         if "assets/lamp.sculta" in commands[-1]:
@@ -408,6 +455,18 @@ def benchmark(parent, cli, destination, sculta=None, blender=None, *, models=Fal
                 playlists.append({p.name: p.read_bytes() for p in (Path(tmp) / "project/assets").iterdir()})
         assert playlists[0] == playlists[1], "discovery changed the playlist or its WAVs"
         (destination / "discovery.json").write_text(encode(comparison))
+    if ffmpeg:
+        comparison = {"baseline": [], "candidate": []}
+        for task, lookup in (("repeat", []), ("repeat-cold", [MIX_LOOKUP])):
+            mixes = []
+            for name, call in (("baseline", STAGED), ("candidate", REPEAT)):
+                with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                    calls = lookup + [call]
+                    result = replay(Path(tmp), cli, calls, options={}, sculta=sculta, blender=blender)
+                    comparison[name].append(measure(codec, task, name, calls, tmp, result))
+                    mixes.append((Path(tmp) / "project/assets/mix.wav").read_bytes())
+            assert mixes[0] == mixes[1], "repeated and staged mixes differ"
+        (destination / "mix-repeat.json").write_text(encode(comparison))
     if models:
         comparison = {"baseline": [], "candidate": []}
         for task, lookup in (("reexport", []), ("reexport-cold", [MODEL_LOOKUP])):
@@ -456,7 +515,8 @@ if __name__ == "__main__":
     else:
         for deny in (None, "edit", "generate_image"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                replay(Path(tmp), cli, [IMAGE] if deny else [FIND, BAD_PRESETS, IMAGE], options={}, deny=deny)
+                replay(Path(tmp), cli, [IMAGE] if deny else [FIND, BAD_PRESETS, BAD_OPTIONS, IMAGE],
+                       options={}, deny=deny)
         with tempfile.TemporaryDirectory(dir=parent) as tmp:
             replay(Path(tmp), cli, [SEARCH, PLAYLIST], options={}, local_only=True)
         for deny in ("assets_sfx", "assets_sound"):
@@ -467,6 +527,11 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [MIX_LOOKUP, MIX], options={}, local_only=True,
                        deny=deny, resource="clips/cue.wav" if deny == "read" else None)
+        for deny in (None, "read"):
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                commands = [MIX_LOOKUP, REPEAT] if deny else [MIX_LOOKUP, CHECK_NUMBERS, BAD_REPEATS, REPEAT]
+                replay(Path(tmp), cli, commands, options={}, local_only=True,
+                       deny=deny, resource="clips/bed.wav")
         for suffix, deny in (("sculta", None), ("glb", "assets_model"), ("png", "generate_image")):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [MODEL_LOOKUP, MODEL.replace(".glb", "." + suffix)],

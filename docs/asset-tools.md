@@ -67,7 +67,7 @@ executable. Discovery checks for binaries at plugin setup; it doesn't call
 | `assets.sound` | `notes`, optional `bpm` and `tone` | Local WAV synthesis for musical phrases, loops and chimes. |
 | `assets.sfx` | `effect`, optional `seconds` and `seed` | Local WAV synthesis for UI feedback, movement and ambient noise. |
 | `assets.speech` | `text`, optional `voice` and `wpm` | Local macOS speech to WAV with `/usr/bin/say`. Up to 4,000 characters of plain text. |
-| `assets.mix` | `tracks` with a `path`, optional `at` and `gain` each | Layer music, effects and speech on a local WAV timeline. |
+| `assets.mix` | `tracks` with a `path` and optional `at`, `gain`, `repeat` | Layer and repeat music, effects and speech on a local WAV timeline. |
 | `assets.json` | `data` | JSON file under an `assets/` or `data/` directory. Useful for manifests and procedurally generated datasets. |
 | `assets.model` | `scene` (Sculta-Pipe or `@path.sculta`), optional `engine`, PNG `view` and `transparent` | Local 3D model, preview, sprite or source. Discovery lists the formats available on this machine. |
 
@@ -75,6 +75,18 @@ Only `assets.image` uses the Codex subscription. The model composes musical note
 the renderer synthesizes them locally. There is no verified Codex subscription
 route here for speech, recorded instruments or vocals. Image editing with
 references and video belong to OpenCode's native generation tools when available.
+
+Pass only the options listed for each tool. For example, `assets.image`
+rejects a `reference` instead of starting a new generation without it.
+Omit optional values to use defaults; `null` isn't a default. The contents
+of `assets.json`'s `data` can still include arbitrary JSON keys and nulls.
+
+For Codex, omit `size` for automatic sizing or use a string like
+`"1024x1024"` (square), `"2048x1152"` (16:9) or `"1024x1536"` (portrait).
+Both dimensions must be multiples of 16, at most 3,840 per side, with an
+aspect ratio no wider or taller than 3:1 and 655,360–8,294,400 pixels total.
+The plugin rejects an invalid size before running the CLI. For a small UI
+icon, generate a square image and scale it down in the app.
 
 By default only the image signature is pinned. For a sound project use an
 entry like `{"package":"/absolute/path/to/my_opencode/plugin/assets-v2","options":{"pin":["sound","sfx","speech","mix"]}}`.
@@ -84,6 +96,7 @@ If `execute` is disabled, OpenCode exposes the tools directly and the catalog
 measurements below don't apply.
 
 Code Mode can search by purpose as well as by tool name. For instance,
+`search("logo")` and `search("texture")` find `assets.image`,
 `search("rain")` finds `assets.sfx`, `search("pluck")` finds `assets.sound`
 and `search("narration")` finds `assets.speech` on macOS. To find several
 tools at once, limit the search to the `assets` namespace and return the
@@ -116,6 +129,17 @@ Use space-separated notes (`C1`–`B7`, `#` or `b`), `+` for a chord, `-`
 for a rest and `:beats` for duration (`D5:0.5`). Defaults: one beat, 120 bpm,
 `bell`. Also available: `sine`, `chip`, `pluck`. Limit: 30 seconds, 30–300 bpm,
 512 events and six notes per chord. WAV output is 22,050 Hz mono PCM.
+
+To repeat a phrase inside a composition, include the trailing space:
+`notes: "C4+G4:2 E5 G5 ".repeat(4)`. The synthesizer reuses a note or chord
+when its exact sample length matches. It rounds cumulative beat positions,
+so even fractional beats stay on tempo. For a longer soundtrack made from
+a finished WAV, use [the mixer's `repeat`](#mixing-a-soundtrack).
+
+Pass audio settings as numbers, for example `bpm: 120`, not `bpm: "120"`.
+Omit a setting to use its default. Explicit `null`, `NaN` and `Infinity` are
+rejected so a calculation error can't silently change the tempo, duration,
+seed, speech rate, start time or volume.
 
 ## Sound effects
 
@@ -177,16 +201,16 @@ inspect the installed choices yourself. No voice download is performed.
 
 ## Mixing a soundtrack
 
-Ask for a finished WAV, for example “Start the rain quietly, bring the
-chime in after half a second and add narration at two seconds.” In Code
-Mode, `search("assets.mix")` shows just the mixer. Pass existing project
-WAVs or the paths returned by other asset calls:
+Ask for a finished WAV, for example “Play the rain clip quietly three
+times, bring the chime in after half a second and add narration at two
+seconds.” In Code Mode, `search("assets.mix")` shows just the mixer.
+Pass existing project WAVs or the paths returned by other asset calls:
 
 ```js
 return tools.assets.mix({
   path: "assets/intro.wav",
   tracks: [
-    {path: "assets/rain.wav", gain: 0.2},
+    {path: "assets/rain.wav", gain: 0.2, repeat: 3},
     {path: "assets/chime.wav", at: 0.5, gain: 0.5},
     {path: "assets/checkpoint-pt.wav", at: 2}
   ]
@@ -195,8 +219,13 @@ return tools.assets.mix({
 
 `at` is the start time in seconds from the beginning of the mix (default
 0), rounded to the nearest sample. `gain` is a linear multiplier from 0
-to 4 (default 1). Repeat a path at different times to reuse a cue. The
-output ends with the last track. If the sum would clip, the mixer turns
+to 4 (default 1). `repeat` is the total number of plays, a positive integer
+(default 1). For example, `repeat: 3` plays a five-second clip for 15 seconds
+on one track. Plays run back to back, copying the exact sample count of the
+WAV, including any silence. `at` delays only the first play. For gaps or
+overlaps, use separate tracks with the same path and different start times.
+
+The output ends with the last track. If the sum would clip, the mixer turns
 down the entire mix just enough to fit, preserving the relative levels.
 
 Use 1–16 tracks of 22,050 Hz mono 16-bit PCM, the format produced by the
@@ -349,6 +378,11 @@ checksums and compressed scanlines against the expected 512×512 image.
   and makes no automatic retries. Image generation can take up to five minutes.
   On interruption, malformed output or CLI exits 5–7, usage may already have
   occurred. Inspect the destination before deciding on a new request.
+- A successful CLI report alone doesn't publish a PNG. The plugin checks
+  chunk checksums, dimensions and the complete compressed image stream,
+  including interlaced rows. It keeps the exact Codex bytes and metadata.
+  Limits: 32 MiB, 4,096 chunks, 16,384 pixels per side and 16,777,216
+  pixels total. These limits apply to the returned image, not the size hint.
 
 ## Measured cost
 
@@ -383,13 +417,13 @@ CLI and the plugin. It checked the GLB's objects, shade width and color.
 
 | Matched task | Shell CLI | Default (search for model) | Pin `image` and `model` |
 | --- | ---: | ---: | ---: |
-| Unrelated one-turn request | 4,787 | 4,858 | 4,997 |
-| Lamp, CLI command already known | 10,212 | 15,369 | 10,299 |
-| Lamp, CLI requires `sculta spec` | 16,617 | 15,369 (−7.5%) | 10,299 (−38.0%) |
+| Unrelated one-turn request | 4,787 | 4,858 | 4,995 |
+| Lamp, CLI command already known | 10,212 | 15,365 | 10,295 |
+| Lamp, CLI requires `sculta spec` | 16,617 | 15,365 (−7.5%) | 10,295 (−38.0%) |
 
 The GLB receipt shrank from 294 to 5 tokens. Looking up `assets.model`
 adds **one turn** versus the known CLI. For frequent 3D work,
-`"options":{"pin":["image","model"]}` saves that turn at a cost of 139
+`"options":{"pin":["image","model"]}` saves that turn at a cost of 137
 extra idle tokens versus the default. Every route passed all three cases.
 
 Re-exporting the saved lamp produced **byte-identical GLBs** in each pair:
@@ -397,7 +431,7 @@ Re-exporting the saved lamp produced **byte-identical GLBs** in each pair:
 | Saved scene, same user request | `read` then inline scene | `@designs/lamp.sculta` |
 | --- | ---: | ---: |
 | Model tool already known | 15,237 (3 turns) | 9,869 (2 turns, −35.2%) |
-| Search for the tool first | 20,802 (4 turns) | 15,214 (3 turns, −26.9%) |
+| Search for the tool first | 20,796 (4 turns) | 15,210 (3 turns, −26.9%) |
 
 Each `@` call avoided a source-reading turn. The savings above apply when a
 separate read would otherwise be necessary.
@@ -405,7 +439,7 @@ separate read would otherwise be necessary.
 For the same three-part lamp, the replay requested four angles in one
 `execute` call. Returning one `quad` path instead of four paths took 4
 rather than 25 result tokens. The whole task used 9,882 vs 9,952 tokens
-with the tool known, or 15,231 vs 15,301 with discovery. Turns matched.
+with the tool known, or 15,227 vs 15,297 with discovery. Turns matched.
 Adding `view` reduced `assets.model` discovery from 160 to 159 tokens;
 default idle, image, mix and GLB task totals stayed the same. Some
 existing tasks ran up to 0.11 s slower on this pass.
@@ -431,9 +465,9 @@ render annotations. The Blender sheet and Sculta preview already matched.
 All ten images retained their original decoded pixels and color data.
 
 For two Brazilian Portuguese cues at 130 and 220 wpm, the default
-`search("assets.speech")` then `Promise.all` used 15,151 tokens in three
-turns. Pinning `["image","speech"]` used 10,076 in two turns (−33.5%),
-but added 69 tokens to an unrelated request. Both pairs of WAVs were
+`search("assets.speech")` then `Promise.all` used 15,139 tokens in three
+turns. Pinning `["image","speech"]` used 10,064 in two turns (−33.5%),
+but added 63 tokens to an unrelated request. Both pairs of WAVs were
 byte-identical. The default idle and image counts stayed the same after
 adding voice controls; a full namespace search went from 538 to 534 tokens.
 
@@ -444,9 +478,9 @@ first when queried by name. Previously, none of the twelve names matched.
 
 | Chime, rain effect and JSON playlist | Lookup result | Total tokens |
 | --- | ---: | ---: |
-| Entire `assets` namespace | 591 | 16,256 |
-| Search by purpose: `chime`, `rain`, `manifest` | 232 | 15,537 |
-| Search by name: `assets.sound`, `assets.sfx`, `assets.json` | 232 | 15,522 |
+| Entire `assets` namespace | 589 | 16,254 |
+| Search by purpose: `chime`, `rain`, `manifest` | 229 | 15,531 |
+| Search by name: `assets.sound`, `assets.sfx`, `assets.json` | 229 | 15,516 |
 
 All three took three turns and produced byte-identical files. In 15
 matched workflows comparing plugin 0.8.0 and 0.9.0, total estimated tokens
@@ -458,13 +492,42 @@ all 22,050 output samples matched FFmpeg:
 
 | Matched task | Shell FFmpeg | Default (search for mix) | Pin `image` and `mix` |
 | --- | ---: | ---: | ---: |
-| Unrelated one-turn request | 4,787 | 4,858 | 4,926 |
-| Mix, command already known | 9,872 | 15,145 | 10,064 |
-| Mix, FFmpeg needs `-h filter=amix` | 15,348 | 15,145 | 10,064 (−34.4%) |
+| Unrelated one-turn request | 4,787 | 4,858 | 4,935 |
+| Mix, command already known | 9,872 | 15,165 | 10,082 |
+| Mix, FFmpeg needs `-h filter=amix` | 15,348 | 15,165 | 10,082 (−34.3%) |
 
 The default takes one extra discovery turn versus a known command. For
-frequent mixing, pinning `mix` saves that turn at a cost of 68 extra idle
+frequent mixing, pinning `mix` saves that turn at a cost of 77 extra idle
 tokens. The tool returns just the new WAV path (4 tokens here).
+
+Playing a one-second music bed 24 times under a cue used to need two
+mixes and a temporary WAV. Using `repeat: 24` produced the same 529,200
+samples in one mix. With the current plugin, the staged and repeated
+versions took 10,038 vs 9,950 tokens when the tool was known and 15,282
+vs 15,194 with discovery. Each comparison used the same number of turns.
+The repeat option grew the mixer lookup from 88 to 97 tokens, adding 20
+tokens to a two-track task with discovery and none to default idle requests.
+
+Validating numeric inputs before rendering reduced the full catalog from
+600 to 591 tokens. In 15 matched 0.11.0 → 0.11.1 replays, all 26 outputs
+matched byte for byte. Estimated tokens fell from 183,962 to 183,869 with
+36 turns each. Tool time fell from 13.889 to 12.603 seconds overall; four
+individual tasks took up to 0.279 seconds longer.
+
+In 18 matched 0.11.2 → 0.11.3 replays, stricter option handling kept all
+25 valid files byte-identical and reduced model lookup to 157 tokens.
+Total estimates fell from 239,731 to 239,695 tokens with 47 turns and 29
+calls each. Elapsed tool time rose from 13.166 to 25.748 seconds, mostly
+in the Blender sprite and macOS speech cases. On a separate invalid-input
+panel, unintended image requests reaching the fixture fell from eight to zero.
+
+In eight matched music replays, reusing events in 0.11.4 cut tool time
+from 5.010 to 2.199 seconds compared with 0.11.3. All 4,378,501 samples
+matched, as did the estimated tokens (124,789), turns (24) and calls (16).
+Separately, using JavaScript `.repeat()` instead of spelling out repeated
+notes in five of those scores reduced estimates from 79,548 to 75,278
+tokens for identical WAVs. Both forms took 15 turns. Two cases ran up to
+0.2 seconds longer with the shorter notation.
 
 Scripted calls do not measure model tool-selection accuracy, live image
 quality, provider latency, subscription usage or billing.
@@ -492,8 +555,9 @@ lookup above and checks that both workflows produce identical files. These
 are matched inputs for the shared `evaluate_efficiency.py` checker. With `--sculta`,
 the benchmark also writes `model-default.json`, `model-pinned.json`,
 `model-source.json` and `model-views.json`. The optional `--ffmpeg` baseline
-adds `mix-default.json` and `mix-pinned.json`. Only the shell baseline
-invokes FFmpeg.
+adds `mix-default.json` and `mix-pinned.json`. `mix-repeat.json` compares
+two staged mixes with one repeated track plus a cue and checks that the
+finished WAVs match byte for byte. Only the shell baseline invokes FFmpeg.
 The private runtime uses a disposable home and a fixture `codex` even with
 the real `--cli`. The installed report v2 and sibling source report v4 were
 both exercised.

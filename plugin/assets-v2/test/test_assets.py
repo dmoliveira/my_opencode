@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 import wave
+import zlib
 
 RENDER = Path(__file__).resolve().parents[1] / "render.py"
 CLI = r"""
@@ -40,6 +41,8 @@ if mode == "collision":
     (home / "assets/hero.png").write_bytes(b"other writer")
 if mode == "link":
     Path("asset.png").symlink_to(home / "calls")
+if mode == "png":
+    Path("asset.png").write_bytes((home / "input.png").read_bytes())
 code = int(mode) if mode.isdigit() else 0
 print(json.dumps({"schema_version":4,"status":"success","exit_code":code,"ok":not code,
                   "error":{"code":"fixture_error","message":"private prompt"},
@@ -86,6 +89,23 @@ class AssetTest(unittest.TestCase):
         self.assertEqual((assets / ".concurrent.png.asset-part").read_bytes(), b"in flight")
         self.assertFalse((self.root / "outside.png").exists())
 
+    def test_image_size_checked_before_cli_invocation(self):
+        for size in (None, {}, 1024, "1024", "0x0", "512x512", "1920x1080", "4000x1000",
+                     "3840x1024", "3840x2176", "١٠٢٤x١٠٢٤"):
+            with self.subTest(size=size):
+                result = self.run_asset("image", "hero.png", prompt="private prompt", size=size)
+                self.assertIn("Codex not called", result["error"])
+                self.assertFalse((self.root / ".hero.png.asset-part").exists())
+        self.assertFalse((self.root / "calls").exists())
+        self.assertFalse((self.root / "hero.png").exists())
+        for size in ("auto", "640x1024", "2048x1152", "3840x1280", "2160x3840"):
+            with self.subTest(size=size):
+                result = self.run_asset("image", "hero.png", mode="5", prompt="private prompt", size=size)
+                self.assertIn("exit 5", result["error"])
+        calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
+        self.assertEqual([args[args.index("--size") + 1] for args in calls],
+                         ["auto", "640x1024", "2048x1152", "3840x1280", "2160x3840"])
+
     def test_uncertain_images_never_replayed_or_published(self):
         for index, mode in enumerate(["5", "6", "7", "malformed", "missing", "link", "collision"], 1):
             with self.subTest(mode=mode):
@@ -97,6 +117,44 @@ class AssetTest(unittest.TestCase):
                 self.assertFalse(list((self.root / "assets").glob("*.asset-part")))
                 self.assertEqual((self.root / "assets/hero.png").exists(), mode == "collision")
         self.assertEqual((self.root / "assets/hero.png").read_bytes(), b"other writer")
+
+    def test_successful_report_still_requires_a_complete_png(self):
+        def chunk(tag, data):
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+        def image(data):
+            (self.root / "input.png").write_bytes(data)
+            return self.run_asset("image", "hero.png", mode="png", prompt="private prompt", size="1024x1024")
+
+        signature = b"\x89PNG\r\n\x1a\n"
+        # 3x2 indexed Adam7: four nonempty pass rows, each one packed byte.
+        header = signature + chunk(b"IHDR", struct.pack(">IIBBBBB", 3, 2, 1, 3, 0, 0, 1))
+        palette = chunk(b"PLTE", b"\0\0\0\xff\xff\xff")
+        body = b"\0\x80\0\0\0\x80\0\xa0"
+        pixels = zlib.compress(body)
+        data = chunk(b"IDAT", pixels[:1]) + chunk(b"IDAT", pixels[1:])
+        end = chunk(b"IEND", b"")
+        prefix = header + palette
+        broken = [
+            prefix + end, header + data + end, prefix + data + end + end,
+            prefix + chunk(b"IDAT", pixels[:-1]) + end,
+            prefix + chunk(b"IDAT", pixels + pixels) + end,
+            prefix + chunk(b"IDAT", zlib.compress(body[:-2] + b"\x05\0")) + end,
+            prefix + chunk(b"IDAT", zlib.compress(bytes(65537))) + end,
+            prefix + data[:-1] + bytes([data[-1] ^ 1]) + end,
+            signature + chunk(b"IHDR", struct.pack(">IIBBBBB", 0, 0, 8, 2, 0, 0, 0)) + data + end,
+        ]
+        for count, content in enumerate(broken, 1):
+            with self.subTest(case=count):
+                error = image(content)["error"]
+                self.assertIn("PNG", error)
+                self.assertIn("Do not retry", error)
+                self.assertEqual(len((self.root / "calls").read_text().splitlines()), count)
+                self.assertFalse((self.root / "hero.png").exists())
+                self.assertFalse((self.root / ".hero.png.asset-part").exists())
+        original = prefix + chunk(b"tEXt", b"Title\0Preserve me") + data + end
+        self.assertEqual(image(original), {"width": 3, "height": 2, "bytes": len(original)})
+        self.assertEqual((self.root / "hero.png").read_bytes(), original)
 
     @unittest.skipIf(sys.version_info < (3, 11), "process_group requires Python 3.11")
     def test_cancellation_reaches_provider_group(self):
@@ -143,6 +201,26 @@ class AssetTest(unittest.TestCase):
             self.assertIn("error", self.run_asset("sound", "bad.wav", notes=notes))
         self.assertIn("tone", self.run_asset("sound", "bad.wav", notes="G4", tone="kazoo")["error"])
         self.assertFalse((self.root / "bad.wav").exists())
+
+    def test_repeated_chords_preserve_fractional_timing_and_release(self):
+        # Four half-beats at 120 bpm take one second. Their boundaries
+        # fall on alternating whole and half samples.
+        notes = "C4+G4:0.5 " * 4 + "-:2 C4+G4:0.5"
+        result = self.run_asset("sound", "pulse.wav", notes=notes, tone="chip")
+        self.assertEqual(result["seconds"], 2.25)
+        with wave.open(str(self.root / "pulse.wav")) as wav:
+            self.assertEqual(wav.getnframes(), 44100 + 5512)
+            first, second, third, fourth = [wav.readframes(n) for n in (5512, 5513, 5513, 5512)]
+            self.assertEqual(first, fourth)
+            self.assertEqual(second, third)
+            self.assertTrue(any(first))
+            # The attack is identical, but the longer chord's release starts
+            # a sample later. Copying and padding the shorter one won't do.
+            middle = len(first) // 2
+            self.assertEqual(first[:middle], second[:middle])
+            self.assertNotEqual(first[middle:], second[middle:len(first)])
+            self.assertEqual(wav.readframes(22050), bytes(44100))
+            self.assertEqual(wav.readframes(5512), first)
 
     def effect(self, name, **options):
         result = self.run_asset("sfx", name, **options)
@@ -219,6 +297,35 @@ class AssetTest(unittest.TestCase):
                   self.clip("voice.wav", [176])]
         self.assertEqual(self.mix("a.wav", *tracks), (-212,))
         self.assertEqual(self.mix("b.wav", *reversed(tracks)), (-212,))
+
+    def test_mix_repeats_whole_clips_from_one_rounded_start(self):
+        cue = self.clip("cue.wav", [-32768, 7, 32767])
+        self.assertEqual(self.mix("loop.wav", dict(cue, repeat=23, at=1.8 / 22050)),
+                         (0, 0) + (-32768, 7, 32767) * 23)
+        # The cached cue still has three samples on the overlapping track.
+        a = dict(cue, repeat=3, gain=0.5)
+        b = dict(cue, at=3 / 22050, gain=0.5)
+        self.assertEqual(self.mix("layer.wav", a, b),
+                         (-16384, 4, 16384, -32768, 7, 32767, -16384, 4, 16384))
+        self.assertEqual(self.mix("loud.wav", dict(cue, repeat=2), cue),
+                         (-32768, 7, 32767, -16384, 4, 16384))
+        pulse = dict(self.clip("pulse.wav", [2, 4]), repeat=3, at=1 / 22050)
+        expected = (-16384, 6, 16388, -16382, 8, 16386, -16380, 4, 16384)
+        self.assertEqual(self.mix("overlap.wav", pulse, a), expected)
+        self.assertEqual(self.mix("reversed.wav", a, pulse), expected)
+
+    def test_mix_bounds_include_every_play(self):
+        cue = self.clip("cue.wav", [100] * 2205)
+        for count in (True, 0, -1, 1.5, "2", None):
+            with self.subTest(count=count):
+                result = self.run_asset("mix", "bad.wav", tracks=[dict(cue, repeat=count)])
+                self.assertIn("repeat", result["error"])
+        for tracks in ([dict(cue, repeat=2**60)], [dict(cue, repeat=1200, at=1 / 22050)],
+                       [dict(cue, repeat=801)] * 3):
+            with self.subTest(tracks=tracks):
+                self.assertIn("240 seconds", self.run_asset("mix", "bad.wav", tracks=tracks)["error"])
+        self.assertFalse((self.root / "bad.wav").exists())
+        self.assertFalse((self.root / ".bad.wav.asset-part").exists())
 
     def test_mix_rejects_invalid_and_unbounded_inputs_without_publishing(self):
         cue = self.clip("cue.wav", [1000] * 32)

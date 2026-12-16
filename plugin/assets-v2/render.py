@@ -65,11 +65,27 @@ def destination(path: str, kind: str):
                     os.unlink(stage, dir_fd=directory)
 
 
+def valid_image_size(size):
+    # Match codex-image's request limits. The returned PNG can differ from
+    # this best-effort hint and has its own validation before publication.
+    if size == "auto":
+        return True
+    if not isinstance(size, str) or not re.fullmatch(r"[0-9]{1,4}x[0-9]{1,4}", size):
+        return False
+    width, height = map(int, size.split("x"))
+    return (width % 16 == height % 16 == 0 and max(width, height) <= 3840
+            and max(width, height) <= 3 * min(width, height) and 655360 <= width * height <= 8294400)
+
+
 def image(request, work):
+    from asset_png import checked_png
+
     prompt = request["prompt"]
     size = request.get("size", "auto")
-    if not prompt.strip() or len(prompt) > 32000 or not re.fullmatch(r"auto|\d{1,4}x\d{1,4}", size):
-        raise AssetError("Expected an image prompt and optional WxH size.")
+    if not prompt.strip() or len(prompt) > 32000:
+        raise AssetError("Use 1–32000 characters for the image prompt.")
+    if not valid_image_size(size):
+        raise AssetError("Invalid size. Codex not called. Use auto or WxH, e.g. 1024x1024, 2048x1152 or 1024x1536.")
     (work / "prompt").write_text(prompt, encoding="utf-8")
     code, raw = run([os.environ["CODEX_IMAGE_PATH"], "generate", "--provider", "codex",
                      "--prompt-file", "prompt", "--size", size, "--output-dir", ".", "--name", "asset",
@@ -88,11 +104,11 @@ def image(request, work):
             or operation["attempted"] is not True or operation["image_count"] != 1
             or report["outputs"] not in (["./asset.png"], ["asset.png"], [str(work / "asset.png")])):
         raise AssetError("Unexpected codex-image report.")
-    # The CLI decodes the PNG. Verify the actual staged container and dimensions
-    # rather than treating the requested size hint as the result.
+    # A successful CLI report can still accompany an incomplete PNG. Keep
+    # the provider's actual dimensions and bytes, including provenance.
     data = artifact(work / "asset.png")
-    if not data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") or not data.endswith(b"IEND\xaeB`\x82"):
-        raise AssetError("Missing PNG output.")
+    if checked_png(data) is None:
+        raise AssetError("Invalid or oversized PNG output.")
     width, height = struct.unpack_from(">II", data, 16)
     return data, {"width": width, "height": height}
 
@@ -169,6 +185,7 @@ def music(request):
     if not 30 <= bpm <= 300 or not 1 <= len(notes) <= 512:
         raise AssetError("Use 30–300 bpm and 1–512 notes.")
     samples = array.array("h")
+    offsets = {}
     elapsed_beats = 0.0
     for token in notes:
         chord, separator, beats = token.partition(":")
@@ -180,11 +197,22 @@ def music(request):
         length = round(elapsed_beats * 60 * RATE / bpm) - len(samples)
         if length < 100 or len(samples) + length > 30 * RATE or chord.count("+") > 5:
             raise AssetError("Use up to 30s, 6 notes per chord, and at least 5ms per event.")
-        steps = [] if chord == "-" else [math.tau * frequency(n) / RATE for n in chord.split("+")]
+        if chord == "-":
+            samples.extend(array.array("h", [0]) * length)
+            continue
+        # Each event resets phase and envelope. Reuse its position in this
+        # clip only when the rounded length (including release) matches.
+        previous = offsets.get((chord, length))
+        if previous is not None:
+            samples.extend(samples[previous:previous + length])
+            continue
+        offsets[chord, length] = len(samples)
+        steps = [math.tau * frequency(n) / RATE for n in chord.split("+")]
         for i in range(length):
             # Short attack/release keeps adjacent notes and loop boundaries click-free.
             envelope = min(1, i / 100, (length - 1 - i) / 300)
-            value = sum(math.sin(step * i) for step in steps) / max(1, len(steps))
+            value = (math.sin(steps[0] * i) if len(steps) == 1 else
+                     sum(math.sin(step * i) for step in steps) / len(steps))
             if tone == "bell":
                 value *= math.exp(-3 * i / RATE)
             elif tone == "pluck":
