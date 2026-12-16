@@ -1468,7 +1468,7 @@ class MemoryLifecycleCommandTest(unittest.TestCase):
                             writer.join(timeout=5)
 
     def test_gateway_compress_alias_remains_applying(self) -> None:
-        gateway = importlib.reload(importlib.import_module("gateway_command"))
+        gateway = importlib.reload(importlib.import_module("gateway_runtime"))
         completed = SimpleNamespace(returncode=0)
         with patch.object(
             gateway.subprocess, "run", return_value=completed

@@ -22,7 +22,7 @@ if str(SCRIPTS_DIR) not in os.sys.path:
 
 class GatewayDoctorCacheTest(unittest.TestCase):
     def _module(self):
-        return importlib.import_module("gateway_command")
+        return importlib.import_module("gateway_runtime")
 
     @staticmethod
     def _live_pass() -> dict:
@@ -381,6 +381,33 @@ class GatewayDoctorCacheTest(unittest.TestCase):
         duplicate = self._live_pass()
         duplicate["results"].append(dict(duplicate["results"][0]))
         self.assertIsNone(module._cacheable_smoke_summary(duplicate))
+
+    def test_launcher_and_runtime_edits_each_invalidate_a_cached_pass(self) -> None:
+        module = self._module()
+        read_bytes = Path.read_bytes
+        for name in ("gateway_command.py", "gateway_runtime.py"):
+            with (
+                self.subTest(name=name),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.dict(os.environ, HOME=tmp, XDG_CACHE_HOME=tmp),
+                patch.object(module.shutil, "which", return_value=os.sys.executable),
+                patch.object(module, "probe_opencode_version", return_value="1.18.18"),
+                patch.object(
+                    module, "_run_local_plugin_runtime_smoke_live", return_value=self._live_pass()
+                ) as live,
+            ):
+                first = module.run_local_plugin_runtime_smoke()
+                self.assertTrue(first["cache_stored"])
+                self.assertTrue(module.run_local_plugin_runtime_smoke()["cached"])
+
+                def edited(path: Path, target: Path = SCRIPTS_DIR / name) -> bytes:
+                    return read_bytes(path) + (b"\n# edit" if path == target else b"")
+
+                with patch.object(Path, "read_bytes", edited):
+                    changed = module.run_local_plugin_runtime_smoke()
+                self.assertFalse(changed["cached"])
+                self.assertNotEqual(first["cache_fingerprint"], changed["cache_fingerprint"])
+                self.assertEqual(2, live.call_count)
 
     def test_fingerprint_includes_bundled_gateway_default(self) -> None:
         module = self._module()

@@ -4,10 +4,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
-import tempfile
-
-from bounded_subprocess import BoundedCommandError, run_bounded
 
 
 class OpenCodeVersionProbeError(RuntimeError):
@@ -18,6 +14,13 @@ def probe_opencode_version(binary: str | None = None) -> str:
     selected = binary if binary is not None else shutil.which("opencode")
     if not selected:
         raise OpenCodeVersionProbeError("OpenCode executable unavailable")
+
+    # Local Gateway commands can import the probe without loading its runner.
+    import subprocess
+    import tempfile
+
+    from bounded_subprocess import BoundedCommandError, run_bounded
+
     # Even --version can create logs and caches. Restrict the child environment
     # and working directory to a disposable home, independently of user XDG paths.
     try:

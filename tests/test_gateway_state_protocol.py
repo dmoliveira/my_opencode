@@ -375,7 +375,7 @@ process.stdout.write(JSON.stringify({
                 self.assertFalse(gateway_state_lock_path(root).exists())
 
     def test_gateway_status_reports_malformed_state_without_crashing(self) -> None:
-        from gateway_command import status_payload
+        from gateway_runtime import status_payload
         from selftest_gateway import gateway_pressure_path
 
         with tempfile.TemporaryDirectory() as raw_tmp:

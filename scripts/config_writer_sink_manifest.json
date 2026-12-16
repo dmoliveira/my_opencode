@@ -964,7 +964,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "_invalidate_gateway_smoke_cache",
     "kind": "path.unlink",
     "destination": "path",
@@ -973,7 +973,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "_write_gateway_smoke_cache",
     "kind": "os.replace",
     "destination": "path",
@@ -982,7 +982,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "_write_gateway_smoke_cache",
     "kind": "path.chmod",
     "destination": "cache_dir",
@@ -991,7 +991,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "_write_gateway_smoke_cache",
     "kind": "path.chmod",
     "destination": "path",
@@ -1000,7 +1000,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "_write_gateway_smoke_cache",
     "kind": "path.mkdir",
     "destination": "cache_dir",
@@ -1009,7 +1009,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "_write_gateway_smoke_cache",
     "kind": "path.unlink",
     "destination": "temporary_path",
@@ -1018,7 +1018,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "_write_gateway_smoke_cache",
     "kind": "tempfile.mkstemp",
     "destination": "cache_dir",
@@ -1027,7 +1027,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "command_protection",
     "kind": "path.mkdir",
     "destination": "launch_dir",
@@ -1036,7 +1036,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "command_protection",
     "kind": "path.mkdir",
     "destination": "log_dir",
@@ -1045,7 +1045,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "command_protection",
     "kind": "path.mkdir",
     "destination": "pane_cache_path.parent",
@@ -1054,7 +1054,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "command_protection",
     "kind": "path.write_text",
     "destination": "pane_cache_path",
@@ -1063,7 +1063,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "command_protection",
     "kind": "path.write_text",
     "destination": "plist_path",
@@ -1072,7 +1072,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "command_recover_memory/save_pane_session_cache",
     "kind": "path.mkdir",
     "destination": "pane_session_cache_path.parent",
@@ -1081,7 +1081,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "command_recover_memory/save_pane_session_cache",
     "kind": "path.write_text",
     "destination": "pane_session_cache_path",
@@ -1090,7 +1090,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "command_recover_memory_watch/save_state",
     "kind": "path.mkdir",
     "destination": "runtime_dir",
@@ -1099,7 +1099,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "command_recover_memory_watch/save_state",
     "kind": "path.write_text",
     "destination": "state_path",
@@ -1108,7 +1108,7 @@
   },
   {
     "language": "python",
-    "file": "gateway_command.py",
+    "file": "gateway_runtime.py",
     "function": "gateway_mistake_ledger_summary",
     "kind": "os.open",
     "destination": "path",

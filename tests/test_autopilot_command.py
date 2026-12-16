@@ -17,7 +17,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import autopilot_command as autopilot
-import gateway_command as gateway
+import gateway_runtime as gateway
 from gateway_plugin_bridge import (
     bridge_start_loop,
     gateway_plugin_spec,
@@ -55,11 +55,12 @@ class AutopilotGatewayTests(unittest.TestCase):
             for name in (
                 "autopilot_command",
                 "gateway_command",
+                "gateway_runtime",
                 "gateway_local_plugin_runtime_smoke",
             ):
                 sys.modules.pop(name, None)
             import autopilot_command as routing
-            import gateway_command as diagnostics
+            import gateway_runtime as diagnostics
 
             def read_reason():
                 current, path = diagnostics.load_config()
