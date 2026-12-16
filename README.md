@@ -47,7 +47,7 @@ Prefer the shell? Run `make check-changed` in this repo or [look up a shell equi
 
 ## 🛠️ Contributing
 
-Edit in a [task worktree](docs/parallel-wt-playbook.md#prepare-the-branch) and keep the primary checkout on `main`.
+Edit in a [task worktree](docs/parallel-wt-playbook.md#prepare-the-branch) and keep the primary checkout on `main`. Read the [contributing and PR guide](CONTRIBUTING.md) before opening a change.
 
 [Local checks](docs/tooling-quick-ref.md#local-checks) · [Validation policy](docs/validation-policy.md) · [Performance measurements](docs/lean-harness.md)
 

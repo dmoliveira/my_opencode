@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   python-minimum:
     runs-on: ubuntu-latest
@@ -71,21 +78,36 @@ jobs:
           npm install --global @opencode/cli@2.5.1 --no-audit --no-fund
           make install-test OPENCODE_BIN="$(command -v opencode)"
 
-  # Branch protection requires "validate". A skipped dependent job can pass
-  # that check, so always report the result and require two explicit successes.
+  # Branch protection requires "validate". Always report the result and fail
+  # if any CI suite fails or is skipped, rather than letting a skipped need pass.
   validate:
-    needs: [python-validation, gateway-validation]
+    needs:
+      - python-validation
+      - gateway-validation
+      - sidebar-v2
+      - persistent-v2
+      - assets-v2
+      - gateway-v2-permission
+      - windows-bounded-subprocess
     if: always()
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - name: Require both validation jobs to pass
+      - name: Require every CI suite to pass
         env:
-          PYTHON_RESULT: ${{ needs.python-validation.result }}
-          GATEWAY_RESULT: ${{ needs.gateway-validation.result }}
+          RESULTS: ${{ toJSON(needs) }}
         run: |
-          echo "python-validation: $PYTHON_RESULT; gateway-validation: $GATEWAY_RESULT"
-          test "$PYTHON_RESULT" = success && test "$GATEWAY_RESULT" = success
+          python - <<'PY'
+          import json
+          import os
+          import sys
+
+          results = json.loads(os.environ["RESULTS"])
+          failed = {name: details["result"] for name, details in results.items() if details["result"] != "success"}
+          for name, result in results.items():
+              print(f"{name}: {result['result']}")
+          sys.exit(bool(failed))
+          PY
 
   sidebar-v2:
     runs-on: ubuntu-latest
