@@ -103,7 +103,7 @@ def check_lamp(file):
     assert math.isclose(positions["max"][0] - positions["min"][0], 0.8, abs_tol=0.0001)
 
 
-def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sculta=None, blender=None):
+def replay(root, cli, commands, *, options=None, deny=None, resource=None, local_only=False, sculta=None, blender=None):
     project = root / "project"
     for name in ("bin", "home", "tmp", "project/assets"):
         (root / name).mkdir(parents=True)
@@ -130,11 +130,11 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sc
         return respond(index, commands[index] if index < len(commands) else None)
 
     with capture("/v1/responses", answer) as port:
+        restricted = resource or {"generate_image": "*", "read": SOURCE}.get(deny, "assets/*")
         config = {
             "update": "disable", "snapshots": False,
             "plugins": [] if options is None else [{"package": str(PLUGIN), "options": options}],
-            "permissions": [{"action": deny, "resource": {"generate_image": "*", "read": SOURCE}.get(deny, "assets/*"),
-                             "effect": "deny"}] if deny else [],
+            "permissions": [{"action": deny, "resource": restricted, "effect": "deny"}] if deny else [],
             "providers": {"openai": {
                 "package": "@opencode/ai/providers/openai/responses",
                 "settings": {"apiKey": "fixture", "transport": "http", "baseURL": f"http://127.0.0.1:{port}/v1"},
@@ -204,6 +204,11 @@ def replay(root, cli, commands, *, options=None, deny=None, local_only=False, sc
         if "assets/lamp.sculta" in commands[-1]:
             assert (project / "assets/lamp.sculta").read_text() == LAMP + "\n", outputs[-1][:300]
             assert outputs[-1].strip('"') == "assets/lamp.sculta"
+        elif "assets/lamp.png" in commands[-1]:
+            assert outputs[-1].strip('"') == "assets/lamp.png", outputs[-1][:300]
+            png = (project / "assets/lamp.png").read_bytes()
+            assert png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack_from(">II", png, 16) == (512, 512)
+            assert b"IDAT" in png and str(root).encode() not in png and b"base=cyl" not in png
         else:
             assert (project / "assets/lamp.glb").exists(), outputs[-1][:300]
             check_lamp(project / "assets/lamp.glb")
@@ -322,13 +327,25 @@ if __name__ == "__main__":
         for deny in (None, "read"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [REEXPORT.replace(".glb", ".sculta")], options={}, local_only=True, deny=deny)
+        preview = REEXPORT.replace(".glb", ".png")
+        # Both executable probes succeed. A denial for either possible route
+        # must stop an automatic preview before either program runs.
+        stub = Path(shutil.which("false"))
+        for resource in ("blender/preview", "sculta/preview"):
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                replay(Path(tmp), cli, [preview], options={}, deny="generate_image", resource=resource,
+                       sculta=stub, blender=stub)
         print("PASS: V2 discovery, Codex PNG, permission denials, music + SFX → JSON, engine-free 3D source")
         if sculta:
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [MODEL_LOOKUP, REEXPORT], options={}, sculta=sculta)
-            print("PASS: Sculta-only GLB geometry and material from saved source")
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                replay(Path(tmp), cli, [preview], options={}, sculta=sculta)
+            print("PASS: Sculta-only preview, GLB geometry and material from saved source")
         if blender:
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 edit = REEXPORT.replace("return ", "await ").replace(".glb", ".blend")
                 replay(Path(tmp), cli, [MODEL_LOOKUP, edit + ";\n" + REEXPORT], options={}, blender=blender)
-            print("PASS: Blender-only .blend, GLB geometry and material from saved source")
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                replay(Path(tmp), cli, [preview], options={}, blender=blender)
+            print("PASS: Blender-only preview, .blend, GLB geometry and material from saved source")

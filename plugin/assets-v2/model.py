@@ -16,8 +16,8 @@ from contextlib import contextmanager
 
 from runtime import AssetError, artifact, project_file, run
 
-COMMON = {".glb", ".obj", ".stl"}
-FORMATS = {"sculta": COMMON | {".step", ".3mf", ".png"}, "blender": COMMON | {".blend"}}
+COMMON = {".glb", ".obj", ".stl", ".png"}
+FORMATS = {"sculta": COMMON | {".step", ".3mf"}, "blender": COMMON | {".blend"}}
 DIMENSIONS = {"box": 3, "cyl": 2, "sphere": 1, "cone": 3, "torus": 2}
 MAX_SCENE = 16 * 1024
 
@@ -127,7 +127,8 @@ def valid(data, suffix):
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             return any(name.lower().endswith(".model") for name in archive.namelist())
     if suffix == ".png":
-        return data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and data.endswith(b"IEND\xaeB`\x82")
+        return (data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + struct.pack(">II", 512, 512))
+                and b"IDAT" in data and data.endswith(b"IEND\xaeB`\x82"))
     return False
 
 
@@ -163,7 +164,8 @@ def export(engine, args, work, target):
 def sculta(scene, work, target):
     with slot("sculta") as binary:
         (work / "scene.sculta").write_text(scene, encoding="utf-8")
-        output = ["--render", target.name, "--view", "iso"] if target.suffix == ".png" else ["--out", target.name]
+        output = (["--render", target.name, "--view", "iso", "--size", "512"]
+                  if target.suffix == ".png" else ["--out", target.name])
         return export("sculta", [binary, "eval", "--strict", "--no-fs", "--scene", *output, "scene.sculta"],
                       work, target)
 
