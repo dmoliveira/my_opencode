@@ -9,14 +9,30 @@ import { promisify } from "node:util"
 const exec = promisify(execFile)
 const renderer = fileURLToPath(new URL("./render.py", import.meta.url))
 const text = { type: "string" }
+const optionalText = { allOf: [text] }
 const tones = ["bell", "sine", "chip", "pluck"]
 const effects = ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"]
 
-// Bare optional numbers are coerced before validation: null (including
-// serialized NaN) can disappear and silently select the renderer default.
-// allOf keeps the supplied value intact and the Code Mode signature numeric.
+// allOf keeps optional settings intact until validation. Otherwise OpenCode
+// can coerce strings or silently replace an explicit null with a default.
 function numeric(type: "integer" | "number", bounds: { minimum: number, maximum?: number, exclusiveMaximum?: number }) {
   return { allOf: [{ type, ...bounds }] }
+}
+
+const trackFields = {
+  path: text,
+  at: numeric("number", { minimum: 0, exclusiveMaximum: 120 }),
+  gain: numeric("number", { minimum: 0, maximum: 4 }),
+  repeat: numeric("integer", { minimum: 1 }),
+}
+
+// additionalProperties: false makes OpenCode strip unknown keys before
+// execute. Keep them until here so a reference can't become a new image or
+// a misspelled gain a full-volume track. Never echo the request on error.
+function checkFields(input: object, fields: object, name: string) {
+  if (Object.keys(input).some(key => !Object.hasOwn(fields, key))) {
+    throw new Error(`Unsupported ${name} option. Use only: ${Object.keys(fields).join(", ")}.`)
+  }
 }
 
 function projectPath(path: string) {
@@ -100,20 +116,22 @@ export default Plugin.define({
                    preset?: { key: string, values: string[] }) {
         const action = "assets_" + name
         const schema = {
-          type: "object", additionalProperties: false,
+          type: "object",
           properties: { path: text, ...properties }, required: ["path", required],
         }
         // Code Mode search indexes descriptions, not the values of an enum.
         // Show presets once there; retain the full enum for direct tool calls.
-        const codemode = { pinned: pin.includes(name), ...(preset && { input: schema }) }
+        const codemode = { description, pinned: pin.includes(name), ...(preset && { input: schema }) }
         editor.add({
-          name, description,
+          // Code Mode already identifies Codex in the namespace.
+          name, description: name === "image" ? `Codex: ${description}` : description,
           options: { namespace: "assets", codemode },
           input: preset ? {
             ...schema, properties: { ...schema.properties, [preset.key]: { ...text, enum: preset.values } },
           } : schema,
           output: text,
           async execute(input, call) {
+            checkFields(input as object, schema.properties, name)
             const signal = AbortSignal.any([call.signal, lifetime.signal])
             const { sessionID, agent, messageID, id } = call
             const { path } = input as { path: string }
@@ -137,9 +155,12 @@ export default Plugin.define({
             if (name === "mix") {
               const { tracks } = input as { tracks: { path: string }[] }
               if (tracks.length < 1 || tracks.length > 16) throw new Error("Use 1–16 WAV tracks.")
-              const files = new Set(tracks.map(track => track.path))
-              for (const file of files) {
+              const files = new Set<string>()
+              for (const track of tracks) {
+                checkFields(track, trackFields, "track")
+                const file = track.path
                 if (!projectPath(file) || !file.endsWith(".wav")) throw new Error("Use relative .wav tracks.")
+                files.add(file)
               }
               await check("read", ...files)
             }
@@ -193,31 +214,23 @@ export default Plugin.define({
         })
       }
 
-      if (image) add("image", "New Codex PNG illustration/icon/sprite WxH.", "prompt",
-        { prompt: text, size: text })
+      if (image) add("image", "New PNG WxH: illustration icon logo sprite texture.", "prompt",
+        { prompt: text, size: optionalText })
       add("sound", `Local music .wav ≤30s 120bpm. Compose song, loop, melody or chime. Tone: ${tones.join(" ")}. ` +
         "C4+G4:2 - D#5:0.5 (+ chord - rest :beats).", "notes", {
-        notes: text, bpm: numeric("number", { minimum: 30, maximum: 300 }), tone: text,
+        notes: text, bpm: numeric("number", { minimum: 30, maximum: 300 }), tone: optionalText,
       }, { key: "tone", values: tones })
       add("sfx", `UI sound effect or ambience .wav 0.02–30s; uint32 seed. FX: ${effects.join(" ")}.`, "effect", {
         effect: text, seconds: numeric("number", { minimum: 0.02, maximum: 30 }),
         seed: numeric("integer", { minimum: 0, maximum: 4294967295 }),
       }, { key: "effect", values: effects })
       if (speech) add("speech", "macOS TTS narration/voiceover .wav; voice/locale 80–350 integer wpm.", "text", {
-        text, voice: text, wpm: numeric("integer", { minimum: 80, maximum: 350 }),
+        text, voice: optionalText, wpm: numeric("integer", { minimum: 80, maximum: 350 }),
       })
       add("mix", "Audio mixer .wav soundtrack. at seconds, volume gain 0–4; repeat=plays.", "tracks", {
         tracks: {
           type: "array",
-          items: {
-            type: "object", additionalProperties: false, required: ["path"],
-            properties: {
-              path: text,
-              at: numeric("number", { minimum: 0, exclusiveMaximum: 120 }),
-              gain: numeric("number", { minimum: 0, maximum: 4 }),
-              repeat: numeric("integer", { minimum: 1 }),
-            },
-          },
+          items: { type: "object", required: ["path"], properties: trackFields },
         },
       })
       add("json", "assets/*.json or data/*.json: manifest playlist dataset", "data", { data: {} })
@@ -229,11 +242,9 @@ export default Plugin.define({
       const views = sculta || blender ? " PNG preview: iso quad front back left right top." : ""
       add("model", `3D ${formats.join("; ")}.${views} @file.sculta or Sculta-Pipe m/Z-up lines: ` +
         "ball=sphere(1)|color(.2,.6,1). box(w,d,h), cyl(r,h), cone(r,R,h), torus(R,r); at=(x,y,z).", "scene", {
-        scene: text, engine: text,
-        ...(views && { view: text }),
-        // Code Mode can drop unknown properties. Keep the flag even without
-        // Blender so a request for a sprite cannot become an opaque preview.
-        transparent: { type: "boolean", enum: blender ? [false, true] : [false] },
+        scene: text, engine: optionalText,
+        ...(views && { view: optionalText }),
+        transparent: { allOf: [blender ? { type: "boolean" } : { type: "boolean", enum: [false] }] },
       }, { key: "engine", values: ["auto", "sculta", "blender"] })
     })
     return () => lifetime.abort()

@@ -89,6 +89,23 @@ class AssetTest(unittest.TestCase):
         self.assertEqual((assets / ".concurrent.png.asset-part").read_bytes(), b"in flight")
         self.assertFalse((self.root / "outside.png").exists())
 
+    def test_image_size_checked_before_cli_invocation(self):
+        for size in (None, {}, 1024, "1024", "0x0", "512x512", "1920x1080", "4000x1000",
+                     "3840x1024", "3840x2176", "١٠٢٤x١٠٢٤"):
+            with self.subTest(size=size):
+                result = self.run_asset("image", "hero.png", prompt="private prompt", size=size)
+                self.assertIn("Codex not called", result["error"])
+                self.assertFalse((self.root / ".hero.png.asset-part").exists())
+        self.assertFalse((self.root / "calls").exists())
+        self.assertFalse((self.root / "hero.png").exists())
+        for size in ("auto", "640x1024", "2048x1152", "3840x1280", "2160x3840"):
+            with self.subTest(size=size):
+                result = self.run_asset("image", "hero.png", mode="5", prompt="private prompt", size=size)
+                self.assertIn("exit 5", result["error"])
+        calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
+        self.assertEqual([args[args.index("--size") + 1] for args in calls],
+                         ["auto", "640x1024", "2048x1152", "3840x1280", "2160x3840"])
+
     def test_uncertain_images_never_replayed_or_published(self):
         for index, mode in enumerate(["5", "6", "7", "malformed", "missing", "link", "collision"], 1):
             with self.subTest(mode=mode):

@@ -25,7 +25,7 @@ IMAGE = 'return tools.assets.image({path:"assets/hero.png",prompt:"' + PROMPT + 
 SEARCH = 'return search({namespace:"assets"})'
 LOOKUP = 'return search("assets.image")'
 TERMS = {
-    "image": ["icon", "sprite", "illustration"],
+    "image": ["icon", "sprite", "illustration", "logo", "texture"],
     "sound": ["melody", "chime", "loop", "bell", "sine", "chip", "pluck"],
     "sfx": ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"],
     "mix": ["mixer", "soundtrack", "repeat"],
@@ -38,6 +38,13 @@ FIND = ("return " + json.dumps([q for group in TERMS.values() for q in group])
 BAD_PRESETS = ('return (await Promise.allSettled(['
                'tools.assets.sound({path:"assets/bad-tone.wav",notes:"C4",tone:"kazoo"}),'
                'tools.assets.sfx({path:"assets/bad-fx.wav",effect:"glitter"})'
+               '])).map(x=>String(x.reason))')
+BAD_OPTIONS = ('return (await Promise.allSettled(['
+               'tools.assets.image({path:"assets/bad-edit.png",prompt:"Private edit",'
+               'reference:"logo.png",size:"1536x1024"}),'
+               'tools.assets.image({path:"assets/bad-size.png",prompt:"New logo",size:null}),'
+               'tools.assets.sound({path:"assets/bad-default.wav",notes:"E4",tone:null}),'
+               'tools.assets.model({path:"assets/bad.sculta",scene:"s=box(1,1,1)",engine:null})'
                '])).map(x=>String(x.reason))')
 BY_PURPOSE = ('return ["chime","rain","manifest"].flatMap(query=>'
               'search({namespace:"assets",query,limit:1}).items)')
@@ -58,6 +65,7 @@ BAD_NUMBERS = [
     'tools.assets.sfx({path:"assets/bad-seed.wav",effect:"click",seed:"7"})',
     'tools.assets.mix({path:"assets/bad-start.wav",tracks:[{path:"clips/cue.wav",at:Infinity}]})',
     'tools.assets.mix({path:"assets/bad-gain.wav",tracks:[{path:"clips/cue.wav",gain:null}]})',
+    'tools.assets.mix({path:"assets/bad-volume.wav",tracks:[{path:"clips/cue.wav",volume:0.1}]})',
 ]
 if "speech" in TERMS:
     BAD_NUMBERS.append('tools.assets.speech({path:"assets/bad-rate.wav",text:"Test.",wpm:"180"})')
@@ -87,6 +95,7 @@ SPRITE = 'return tools.assets.model({path:"assets/lamp.png",scene:"@' + SOURCE +
 SPRITE_SHEET = SPRITE.replace("transparent:true", 'transparent:true,view:"quad"')
 BAD_SPRITE = ('return (await Promise.allSettled(['
               'tools.assets.model({path:"assets/bad.png",scene:"s=sphere(1)",transparent:true}),'
+              'tools.assets.model({path:"assets/bad-flag.png",scene:"s=sphere(1)",transparent:"false"}),'
               'tools.assets.model({path:"assets/bad.glb",scene:"s=sphere(1)",engine:"guess"})'
               '])).map(x=>String(x.reason))')
 ANGLES = ('const paths=[];for(const view of ["front","right","top","iso"]) '
@@ -296,10 +305,16 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         tone, effect = json.loads(outputs[commands.index(BAD_PRESETS)])
         assert "Use tone:" in tone and "Use effect:" in effect, (tone, effect)
         assert not list((project / "assets").glob("bad-*.wav"))
+    if BAD_OPTIONS in commands:
+        edit, size, tone, engine = json.loads(outputs[commands.index(BAD_OPTIONS)])
+        assert "Unsupported image option" in edit and "Private edit" not in edit and "logo.png" not in edit
+        assert all("Invalid arguments" in error for error in (size, tone, engine))
+        assert not list((project / "assets").glob("bad*"))
     if BAD_SPRITE in commands:
-        transparent, engine = json.loads(outputs[commands.index(BAD_SPRITE)])
+        transparent, flag, engine = json.loads(outputs[commands.index(BAD_SPRITE)])
         assert "transparent" in transparent.lower() and "Use engine:" in engine, (transparent, engine)
-        assert not list((project / "assets").glob("bad.*"))
+        assert "Invalid arguments" in flag and "transparent" in flag
+        assert not list((project / "assets").glob("bad*"))
     if commands[0] == SPEECH_LOOKUP:
         assert all(field in outputs[0] for field in ("tools.assets.speech(", "voice?", "wpm?"))
     if commands[0] == MIX_LOOKUP:
@@ -500,7 +515,8 @@ if __name__ == "__main__":
     else:
         for deny in (None, "edit", "generate_image"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                replay(Path(tmp), cli, [IMAGE] if deny else [FIND, BAD_PRESETS, IMAGE], options={}, deny=deny)
+                replay(Path(tmp), cli, [IMAGE] if deny else [FIND, BAD_PRESETS, BAD_OPTIONS, IMAGE],
+                       options={}, deny=deny)
         with tempfile.TemporaryDirectory(dir=parent) as tmp:
             replay(Path(tmp), cli, [SEARCH, PLAYLIST], options={}, local_only=True)
         for deny in ("assets_sfx", "assets_sound"):

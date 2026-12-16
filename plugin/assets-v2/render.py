@@ -65,13 +65,27 @@ def destination(path: str, kind: str):
                     os.unlink(stage, dir_fd=directory)
 
 
+def valid_image_size(size):
+    # Match codex-image's request limits. The returned PNG can differ from
+    # this best-effort hint and has its own validation before publication.
+    if size == "auto":
+        return True
+    if not isinstance(size, str) or not re.fullmatch(r"[0-9]{1,4}x[0-9]{1,4}", size):
+        return False
+    width, height = map(int, size.split("x"))
+    return (width % 16 == height % 16 == 0 and max(width, height) <= 3840
+            and max(width, height) <= 3 * min(width, height) and 655360 <= width * height <= 8294400)
+
+
 def image(request, work):
     from asset_png import checked_png
 
     prompt = request["prompt"]
     size = request.get("size", "auto")
-    if not prompt.strip() or len(prompt) > 32000 or not re.fullmatch(r"auto|\d{1,4}x\d{1,4}", size):
-        raise AssetError("Expected an image prompt and optional WxH size.")
+    if not prompt.strip() or len(prompt) > 32000:
+        raise AssetError("Use 1–32000 characters for the image prompt.")
+    if not valid_image_size(size):
+        raise AssetError("Invalid size. Codex not called. Use auto or WxH, e.g. 1024x1024, 2048x1152 or 1024x1536.")
     (work / "prompt").write_text(prompt, encoding="utf-8")
     code, raw = run([os.environ["CODEX_IMAGE_PATH"], "generate", "--provider", "codex",
                      "--prompt-file", "prompt", "--size", size, "--output-dir", ".", "--name", "asset",

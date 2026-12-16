@@ -76,6 +76,18 @@ the renderer synthesizes them locally. There is no verified Codex subscription
 route here for speech, recorded instruments or vocals. Image editing with
 references and video belong to OpenCode's native generation tools when available.
 
+Pass only the options listed for each tool. For example, `assets.image`
+rejects a `reference` instead of starting a new generation without it.
+Omit optional values to use defaults; `null` isn't a default. The contents
+of `assets.json`'s `data` can still include arbitrary JSON keys and nulls.
+
+For Codex, omit `size` for automatic sizing or use a string like
+`"1024x1024"` (square), `"2048x1152"` (16:9) or `"1024x1536"` (portrait).
+Both dimensions must be multiples of 16, at most 3,840 per side, with an
+aspect ratio no wider or taller than 3:1 and 655,360–8,294,400 pixels total.
+The plugin rejects an invalid size before running the CLI. For a small UI
+icon, generate a square image and scale it down in the app.
+
 By default only the image signature is pinned. For a sound project use an
 entry like `{"package":"/absolute/path/to/my_opencode/plugin/assets-v2","options":{"pin":["sound","sfx","speech","mix"]}}`.
 Set `pin` to `[]` for the smallest idle catalog. Other signatures are available
@@ -84,6 +96,7 @@ If `execute` is disabled, OpenCode exposes the tools directly and the catalog
 measurements below don't apply.
 
 Code Mode can search by purpose as well as by tool name. For instance,
+`search("logo")` and `search("texture")` find `assets.image`,
 `search("rain")` finds `assets.sfx`, `search("pluck")` finds `assets.sound`
 and `search("narration")` finds `assets.speech` on macOS. To find several
 tools at once, limit the search to the `assets` namespace and return the
@@ -398,13 +411,13 @@ CLI and the plugin. It checked the GLB's objects, shade width and color.
 
 | Matched task | Shell CLI | Default (search for model) | Pin `image` and `model` |
 | --- | ---: | ---: | ---: |
-| Unrelated one-turn request | 4,787 | 4,858 | 4,997 |
-| Lamp, CLI command already known | 10,212 | 15,369 | 10,299 |
-| Lamp, CLI requires `sculta spec` | 16,617 | 15,369 (−7.5%) | 10,299 (−38.0%) |
+| Unrelated one-turn request | 4,787 | 4,858 | 4,995 |
+| Lamp, CLI command already known | 10,212 | 15,365 | 10,295 |
+| Lamp, CLI requires `sculta spec` | 16,617 | 15,365 (−7.5%) | 10,295 (−38.0%) |
 
 The GLB receipt shrank from 294 to 5 tokens. Looking up `assets.model`
 adds **one turn** versus the known CLI. For frequent 3D work,
-`"options":{"pin":["image","model"]}` saves that turn at a cost of 139
+`"options":{"pin":["image","model"]}` saves that turn at a cost of 137
 extra idle tokens versus the default. Every route passed all three cases.
 
 Re-exporting the saved lamp produced **byte-identical GLBs** in each pair:
@@ -412,7 +425,7 @@ Re-exporting the saved lamp produced **byte-identical GLBs** in each pair:
 | Saved scene, same user request | `read` then inline scene | `@designs/lamp.sculta` |
 | --- | ---: | ---: |
 | Model tool already known | 15,237 (3 turns) | 9,869 (2 turns, −35.2%) |
-| Search for the tool first | 20,802 (4 turns) | 15,214 (3 turns, −26.9%) |
+| Search for the tool first | 20,796 (4 turns) | 15,210 (3 turns, −26.9%) |
 
 Each `@` call avoided a source-reading turn. The savings above apply when a
 separate read would otherwise be necessary.
@@ -420,7 +433,7 @@ separate read would otherwise be necessary.
 For the same three-part lamp, the replay requested four angles in one
 `execute` call. Returning one `quad` path instead of four paths took 4
 rather than 25 result tokens. The whole task used 9,882 vs 9,952 tokens
-with the tool known, or 15,231 vs 15,301 with discovery. Turns matched.
+with the tool known, or 15,227 vs 15,297 with discovery. Turns matched.
 Adding `view` reduced `assets.model` discovery from 160 to 159 tokens;
 default idle, image, mix and GLB task totals stayed the same. Some
 existing tasks ran up to 0.11 s slower on this pass.
@@ -459,7 +472,7 @@ first when queried by name. Previously, none of the twelve names matched.
 
 | Chime, rain effect and JSON playlist | Lookup result | Total tokens |
 | --- | ---: | ---: |
-| Entire `assets` namespace | 591 | 16,258 |
+| Entire `assets` namespace | 589 | 16,254 |
 | Search by purpose: `chime`, `rain`, `manifest` | 229 | 15,531 |
 | Search by name: `assets.sound`, `assets.sfx`, `assets.json` | 229 | 15,516 |
 
@@ -494,6 +507,13 @@ Validating numeric inputs before rendering reduced the full catalog from
 matched byte for byte. Estimated tokens fell from 183,962 to 183,869 with
 36 turns each. Tool time fell from 13.889 to 12.603 seconds overall; four
 individual tasks took up to 0.279 seconds longer.
+
+In 18 matched 0.11.2 → 0.11.3 replays, stricter option handling kept all
+25 valid files byte-identical and reduced model lookup to 157 tokens.
+Total estimates fell from 239,731 to 239,695 tokens with 47 turns and 29
+calls each. Elapsed tool time rose from 13.166 to 25.748 seconds, mostly
+in the Blender sprite and macOS speech cases. On a separate invalid-input
+panel, unintended image requests reaching the fixture fell from eight to zero.
 
 Scripted calls do not measure model tool-selection accuracy, live image
 quality, provider latency, subscription usage or billing.
