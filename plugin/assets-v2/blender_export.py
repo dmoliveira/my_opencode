@@ -110,8 +110,8 @@ DIRECTIONS = {
 }
 
 
-def frame(scene, direction):
-    """Frame transformed bounds in camera space, even far from the origin."""
+def view_bounds(scene, direction):
+    """Return a rotation, center and size in view space, even far from the origin."""
     # Straight down needs an explicit roll to put +Y at the top, as in Sculta.
     rotation = Quaternion() if direction == "top" else Vector(DIRECTIONS[direction]).to_track_quat("Z", "Y")
     view = rotation.inverted()
@@ -119,11 +119,41 @@ def frame(scene, direction):
                for obj in scene.objects if obj.type == "MESH" for point in obj.bound_box]
     low = Vector(map(min, zip(*corners)))
     high = Vector(map(max, zip(*corners)))
-    size = high - low
+    return rotation, (high + low) / 2, high - low
+
+
+def frame_layout():
+    """Open the editable model in the same orientation as its isometric preview."""
+    screen = bpy.context.screen
+    if not screen:
+        return
+    bpy.context.view_layer.update()
+    rotation, center, size = view_bounds(bpy.context.scene, "iso")
+    span = max(size.x, size.y)
+    if span <= 0:
+        return
+    for area in screen.areas:
+        if area.type != "VIEW_3D":
+            continue
+        space = area.spaces.active
+        view = space.region_3d
+        view.view_perspective = "ORTHO"
+        view.view_rotation = rotation
+        view.view_location = rotation @ center
+        # Blender's viewport uses a 36 mm sensor and 2x zoom factor. Fit
+        # the shorter side of a 2:1 editor with 15% room to spare.
+        view.view_distance = span * 2.3 * space.lens / 72
+        extent = max(size)
+        space.clip_start = min(space.clip_start, extent * 0.001)
+        space.clip_end = max(0.001, extent * 1000)
+
+
+def frame(scene, direction):
+    rotation, center, size = view_bounds(scene, direction)
     extent = max(size)
     if extent <= 0:
         raise ValueError("Empty bounds")
-    scene.camera.location = rotation @ ((high + low) / 2 + Vector((0, 0, 2 * extent)))
+    scene.camera.location = rotation @ (center + Vector((0, 0, 2 * extent)))
     scene.camera.rotation_euler = rotation.to_euler()
     camera = scene.camera.data
     camera.type = "ORTHO"
@@ -214,6 +244,7 @@ if not any(obj.type == "MESH" and obj.data.polygons for obj in bpy.context.scene
 options = {"filepath": str(target), "check_existing": False}
 if target.suffix == ".blend":
     reset_file_browsers()
+    frame_layout()
     bpy.ops.wm.save_as_mainfile(**options, compress=False)
 elif target.suffix == ".glb":
     bpy.ops.export_scene.gltf(**options, export_format="GLB")
