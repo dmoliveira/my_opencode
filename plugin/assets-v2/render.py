@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from runtime import AssetError, artifact, project_file, run
 
 RATE = 22050
-SUFFIX = {"image": ".png", "sound": ".wav", "sfx": ".wav", "speech": ".wav", "json": ".json",
+SUFFIX = {"image": ".png", "sound": ".wav", "sfx": ".wav", "speech": ".wav", "mix": ".wav", "json": ".json",
           "model": (".glb", ".blend", ".obj", ".stl", ".step", ".3mf", ".png", ".sculta")}
 
 
@@ -194,7 +194,10 @@ def music(request):
 
 
 def sound(kind, request):
-    if kind == "sfx":
+    if kind == "mix":
+        from mix import mix
+        samples = mix(request["tracks"], RATE)
+    elif kind == "sfx":
         from sfx import synthesize
         samples = synthesize(request, RATE)
     else:
@@ -208,19 +211,23 @@ def sound(kind, request):
     return buffer.getvalue()
 
 
+def run_provider(provider, request):
+    with tempfile.TemporaryDirectory() as tmp:
+        return provider(request, Path(tmp).resolve())
+
+
 def render(kind, request):
-    with destination(request["path"], kind) as output, tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp).resolve()
+    with destination(request["path"], kind) as output:
         if kind == "image":
-            data, metadata = image(request, work)
+            data, metadata = run_provider(image, request)
         elif kind == "model":
             from model import build
-            data, metadata = build(request, work)
+            data, metadata = run_provider(build, request)
         elif kind == "json":
             data = (json.dumps(request["data"], separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n").encode()
             metadata = {}
         else:
-            data = speech(request, work) if kind == "speech" else sound(kind, request)
+            data = run_provider(speech, request) if kind == "speech" else sound(kind, request)
             with wave.open(io.BytesIO(data), "rb") as wav:
                 frames = wav.getnframes()
                 if not frames or wav.getframerate() != RATE or wav.getsampwidth() != 2 or wav.getnchannels() != 1:

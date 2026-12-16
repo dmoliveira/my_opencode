@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import select
+import struct
 import subprocess
 import sys
 import tempfile
@@ -61,7 +62,9 @@ class AssetTest(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, "-I", "-B", RENDER, kind],
             env={"HOME": str(self.root), "TMPDIR": str(self.root), "MODE": mode, "CODEX_IMAGE_PATH": str(self.cli)},
-            cwd=self.root, timeout=6, capture_output=True, check=True,
+            # Real macOS voices can take several seconds to start under load.
+            # Let the provider's own timeout clean up its process group first.
+            cwd=self.root, timeout=80 if kind == "speech" else 6, capture_output=True, check=True,
             input=json.dumps(dict(path=path, **kwargs)).encode(),
         )
         self.assertNotIn(b"private", result.stdout + result.stderr)
@@ -181,6 +184,59 @@ class AssetTest(unittest.TestCase):
             with self.subTest(options=options):
                 self.assertIn("error", self.run_asset("sfx", "invalid.wav", **options))
                 self.assertFalse((self.root / "invalid.wav").exists())
+
+    def clip(self, name, samples, rate=22050, channels=1):
+        with wave.open(str(self.root / name), "wb") as wav:
+            wav.setparams((channels, 2, rate, 0, "NONE", ""))
+            wav.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+        return {"path": name}
+
+    def mix(self, name, *tracks):
+        result = self.run_asset("mix", name, tracks=tracks)
+        self.assertNotIn("error", result)
+        with wave.open(str(self.root / name), "rb") as wav:
+            frames = wav.getnframes()
+            self.assertEqual((wav.getframerate(), wav.getsampwidth(), wav.getnchannels()), (22050, 2, 1))
+            self.assertEqual(result["seconds"], round(frames / 22050, 3))
+            return struct.unpack(f"<{frames}h", wav.readframes(frames))
+
+    def test_mix_offsets_gains_repeated_sources_and_peak_protection(self):
+        a = self.clip("cue.wav", [2000, 1000, -500])
+        b = self.clip("bed.wav", [400, -800])
+        mixed = self.mix("mix.wav", b, dict(a, gain=0.5, at=1 / 22050), dict(a, at=6 / 22050))
+        self.assertEqual(mixed, (400, 200, 500, -250, 0, 0, 2000, 1000, -500))
+        self.assertEqual(self.mix("copy.wav", {"path": "mix.wav"}), mixed)
+        loud = self.clip("loud.wav", [-32768, 32767, 0])
+        self.assertEqual(self.mix("hot.wav", loud, loud, dict(a, at=3 / 22050)),
+                         (-32768, 32767, 0, 1000, 500, -250))
+        self.assertIn("already exists", self.run_asset("mix", "cue.wav", tracks=[b])["error"])
+        self.assertEqual(self.mix("unchanged.wav", a), (2000, 1000, -500))
+
+    def test_mix_rounding_is_independent_of_order(self):
+        # Real samples from an overlapping music, rain and narration cue.
+        tracks = [dict(self.clip("music.wav", [1143]), gain=0.18), dict(self.clip("rain.wav", [-1857]), gain=0.32),
+                  self.clip("voice.wav", [176])]
+        self.assertEqual(self.mix("a.wav", *tracks), (-212,))
+        self.assertEqual(self.mix("b.wav", *reversed(tracks)), (-212,))
+
+    def test_mix_rejects_invalid_and_unbounded_inputs_without_publishing(self):
+        cue = self.clip("cue.wav", [1000] * 32)
+        stereo = self.clip("stereo.wav", [0, 100], channels=2)
+        slow = self.clip("slow.wav", [0, 100], rate=8000)
+        (self.root / "broken.wav").write_bytes((self.root / "cue.wav").read_bytes()[:-4])
+        (self.root / "link.wav").symlink_to(self.root / "cue.wav")
+        (self.root / "sub").symlink_to(self.root)
+        os.mkfifo(self.root / "pipe.wav")
+        invalid = [[], [cue] * 17, [cue, stereo], [slow], [dict(cue, gain=-1)], [dict(cue, gain=4.1)],
+                   [dict(cue, at=True)], [dict(cue, at=-1)], [dict(cue, at=119.9999)]]
+        invalid.extend([[{"path": path}] for path in ("../cue.wav", "link.wav", "pipe.wav", "sub/cue.wav",
+                                                      "absent.wav", "broken.wav", "other.mp3")])
+        for tracks in invalid:
+            with self.subTest(tracks=tracks):
+                self.assertIn("error", self.run_asset("mix", "bad.wav", tracks=tracks))
+                self.assertFalse((self.root / "bad.wav").exists())
+                self.assertFalse((self.root / ".bad.wav.asset-part").exists())
+        self.assertFalse((self.root / "calls").exists())
 
     def test_data_is_json_and_scoped(self):
         data = {"names": ["日本", "a\nb"], "offsets": [0, 0.5]}

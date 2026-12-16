@@ -67,6 +67,7 @@ executable. Discovery checks for binaries at plugin setup; it doesn't call
 | `assets.sound` | `notes`, optional `bpm` and `tone` | Local WAV synthesis for musical phrases, loops and chimes. |
 | `assets.sfx` | `effect`, optional `seconds` and `seed` | Local WAV synthesis for UI feedback, movement and ambient noise. |
 | `assets.speech` | `text`, optional `voice` and `wpm` | Local macOS speech to WAV with `/usr/bin/say`. Up to 4,000 characters of plain text. |
+| `assets.mix` | `tracks` with a `path`, optional `at` and `gain` each | Layer music, effects and speech on a local WAV timeline. |
 | `assets.json` | `data` | JSON file under an `assets/` or `data/` directory. Useful for manifests and procedurally generated datasets. |
 | `assets.model` | `scene` (Sculta-Pipe or `@path.sculta`), optional `engine` | Local 3D model, preview or source. Discovery lists the formats available on this machine. |
 
@@ -76,11 +77,18 @@ route here for speech, recorded instruments or vocals. Image editing with
 references and video belong to OpenCode's native generation tools when available.
 
 By default only the image signature is pinned. For a sound project use an
-entry like `{"package":"/absolute/path/to/my_opencode/plugin/assets-v2","options":{"pin":["sound","sfx","speech"]}}`.
+entry like `{"package":"/absolute/path/to/my_opencode/plugin/assets-v2","options":{"pin":["sound","sfx","speech","mix"]}}`.
 Set `pin` to `[]` for the smallest idle catalog. Other signatures are available
 via `search("assets.sound")` or `search({namespace:"assets"})` in Code Mode.
 If `execute` is disabled, OpenCode exposes the tools directly and the catalog
 measurements below don't apply.
+
+For a task that needs several tools, get just their signatures and
+descriptions in a single discovery call:
+
+```js
+return ["sound", "sfx", "json"].flatMap(name => search("assets." + name).items)
+```
 
 For example, after discovery the model can compose a loop and return only
 the manifest path, in one `execute` call:
@@ -152,6 +160,35 @@ one lookup for up to a minute per instance and keeps the list out of the
 conversation. Unknown voices fail before synthesis. If the voice produces
 only silence, choose a locale matching the text. Run `say -v '?'` to
 inspect the installed choices yourself. No voice download is performed.
+
+## Mixing a soundtrack
+
+Ask for a finished WAV, for example “Start the rain quietly, bring the
+chime in after half a second and add narration at two seconds.” In Code
+Mode, `search("assets.mix")` shows just the mixer. Pass existing project
+WAVs or the paths returned by other asset calls:
+
+```js
+return tools.assets.mix({
+  path: "assets/intro.wav",
+  tracks: [
+    {path: "assets/rain.wav", gain: 0.2},
+    {path: "assets/chime.wav", at: 0.5, gain: 0.5},
+    {path: "assets/checkpoint-pt.wav", at: 2}
+  ]
+})
+```
+
+`at` is the start time in seconds from the beginning of the mix (default
+0), rounded to the nearest sample. `gain` is a linear multiplier from 0
+to 4 (default 1). Repeat a path at different times to reuse a cue. The
+output ends with the last track. If the sum would clip, the mixer turns
+down the entire mix just enough to fit, preserving the relative levels.
+
+Use 1–16 tracks of 22,050 Hz mono 16-bit PCM, the format produced by the
+asset tools. The mixer accepts up to 120 seconds of output and 240 seconds
+of input summed across tracks, including repeats. It uses Python's standard
+library; no external audio program is required.
 
 ## 3D scenes
 
@@ -236,8 +273,10 @@ The model supplies scene data, never a Python script or an existing `.blend`.
   Calls reserve their name before provider work and publish the completed
   file without overwriting a competing writer. Input is bounded to 1 MiB.
 - Each call checks its `assets_image`, `assets_sound`, `assets_sfx`, `assets_speech`,
-  `assets_model` or `assets_json` permission and `edit` against the relative path.
-  Sound effects also respect `assets_sound` restrictions.
+  `assets_mix`, `assets_model` or `assets_json` permission and `edit` against the
+  relative path. Sound effects and mixes also respect `assets_sound` restrictions.
+  Mixing checks `read` for every distinct input and takes one bounded
+  snapshot of each WAV before combining tracks.
   PNGs also check `generate_image` with resource `codex/subscription` for
   Codex or `sculta/preview` and `blender/preview` for local previews.
   Automatic routing checks all available preview engines before rendering.
@@ -310,6 +349,25 @@ but added 69 tokens to an unrelated request. Both pairs of WAVs were
 byte-identical. The default idle and image counts stayed the same after
 adding voice controls; a full namespace search went from 538 to 534 tokens.
 
+Adding `mix` increased the full namespace search from 534 to 610 tokens.
+For a chime, rain effect and JSON playlist, that meant 16,186 → 16,354
+tokens with history. Looking up only `sound`, `sfx` and `json` together
+took 15,608 tokens in both versions, with identical files and the same
+three turns. Idle, image and saved-model counts also matched.
+
+For a two-track mix (quarter-volume bed plus a cue starting at 0.5 s),
+all 22,050 output samples matched FFmpeg:
+
+| Matched task | Shell FFmpeg | Default (search for mix) | Pin `image` and `mix` |
+| --- | ---: | ---: | ---: |
+| Unrelated one-turn request | 4,787 | 4,858 | 4,927 |
+| Mix, command already known | 9,872 | 15,147 | 10,066 |
+| Mix, FFmpeg needs `-h filter=amix` | 15,348 | 15,147 | 10,066 (−34.4%) |
+
+The default takes one extra discovery turn versus a known command. For
+frequent mixing, pinning `mix` saves that turn at a cost of 69 extra idle
+tokens. The tool returns just the new WAV path (4 tokens here).
+
 Scripted calls do not measure model tool-selection accuracy, live image
 quality, provider latency, subscription usage or billing.
 
@@ -325,14 +383,16 @@ python3 -B plugin/assets-v2/test/live_smoke.py --cli "$(command -v codex-image)"
   --voice en-US
 uv run --no-project --python 3.12 --with tiktoken python -B plugin/assets-v2/test/live_smoke.py \
   --cli "$(command -v codex-image)" --sculta "$(command -v sculta)" \
-  --blender /Applications/Blender.app/Contents/MacOS/Blender --benchmark "${TMPDIR:-/tmp}/asset-replay"
+  --blender /Applications/Blender.app/Contents/MacOS/Blender --ffmpeg "$(command -v ffmpeg)" \
+  --benchmark "${TMPDIR:-/tmp}/asset-replay"
 ```
 
 Use a new benchmark directory. Omit optional engine flags when absent, or
 substitute local binary paths. `default.json` and `lazy.json` are matched
 inputs for the shared `evaluate_efficiency.py` checker. With `--sculta`,
 the benchmark also writes `model-default.json`, `model-pinned.json` and
-`model-source.json`.
+`model-source.json`. The optional `--ffmpeg` baseline adds `mix-default.json`
+and `mix-pinned.json`. Only the shell baseline invokes FFmpeg.
 The private runtime uses a disposable home and a fixture `codex` even with
 the real `--cli`. The installed report v2 and sibling source report v4 were
 both exercised.
