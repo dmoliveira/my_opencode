@@ -25,6 +25,12 @@ IMAGE = 'return tools.assets.image({path:"assets/hero.png",prompt:"' + PROMPT + 
 SEARCH = 'return search({namespace:"assets"})'
 LOOKUP = 'return search("assets.image")'
 SPEECH_LOOKUP = 'return search("assets.speech")'
+MIX_LOOKUP = 'return search("assets.mix")'
+MIX = ('return tools.assets.mix({path:"assets/mix.wav",tracks:['
+       '{path:"clips/bed.wav",gain:0.25},{path:"clips/cue.wav",at:0.5}]})')
+MIX_SHELL = ("ffmpeg -nostdin -n -v error -i clips/bed.wav -i clips/cue.wav -filter_complex "
+             "'[0]volume=0.25[b];[1]adelay=500[c];[b][c]amix=inputs=2:normalize=0' "
+             "-ar 22050 -ac 1 -c:a pcm_s16le assets/mix.wav")
 SHELL = f"codex-image generate --provider codex --prompt '{PROMPT}' --output-dir assets --name hero --size 1536x1024 --json"
 LAMP = """base=cyl(.36,.1,at=(0,0,.05)) | color(.1,.28,.43)
 stem=cyl(.04,.8,at=(0,0,.5)) | color(.7,.4,.1)
@@ -73,7 +79,7 @@ def respond(index, command):
         item.update(id="msg_done", type="message", role="assistant",
                     content=[{"type": "output_text", "text": "Done.", "annotations": []}])
         field, delta, kind = "content", "Done.", "output_text"
-    elif command == READ_MODEL or command.startswith(("codex-image", "sculta ")):
+    elif command == READ_MODEL or command.startswith(("codex-image", "sculta ", "ffmpeg ")):
         name, args = ("read", {"path": SOURCE}) if command == READ_MODEL else ("shell", {"command": command})
         item.update(id=f"fc_{index}", type="function_call", name=name, call_id=call, arguments=encode(args))
         field, delta, kind = "arguments", item["arguments"], "function_call_arguments"
@@ -104,7 +110,8 @@ def check_lamp(file):
     assert math.isclose(positions["max"][0] - positions["min"][0], 0.8, abs_tol=0.0001)
 
 
-def replay(root, cli, commands, *, options=None, deny=None, resource=None, local_only=False, sculta=None, blender=None):
+def replay(root, cli, commands, *, options=None, deny=None, resource=None, local_only=False,
+           sculta=None, blender=None, ffmpeg=None):
     project = root / "project"
     for name in ("bin", "home", "tmp", "project/assets"):
         (root / name).mkdir(parents=True)
@@ -112,6 +119,15 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
     if saved:
         (project / "designs").mkdir()
         (project / SOURCE).write_text(LAMP + "\n")
+    mixing = bool(commands and commands[-1] in (MIX, MIX_SHELL))
+    if mixing:
+        (project / "clips").mkdir()
+        for name, frames, level in (("bed", 22050, 1200), ("cue", 4410, -6000)):
+            with wave.open(str(project / f"clips/{name}.wav"), "wb") as wav:
+                wav.setparams((1, 2, 22050, 0, "NONE", ""))
+                wav.writeframes(struct.pack("<h", level) * frames)
+        if ffmpeg and options is None:
+            (root / "bin/ffmpeg").symlink_to(ffmpeg)
     (root / "bin/python3").symlink_to(sys.executable)
     if sculta:
         (root / "bin/sculta").symlink_to(sculta)
@@ -145,6 +161,8 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         model = bool(commands and "assets/lamp." in commands[-1])
         if not commands:
             prompt = "Reply Done."
+        elif mixing:
+            prompt = "Mix clips/bed.wav at quarter volume and clips/cue.wav starting at 0.5 s into assets/mix.wav."
         elif model:
             suffix = "sculta" if "assets/lamp.sculta" in commands[-1] else "png" if ".png" in commands[-1] else "glb"
             prompt = (f"Re-export {SOURCE} to assets/lamp.{suffix}." if saved else
@@ -163,21 +181,25 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
             env["CODEX_IMAGE_PATH"] = str(root / "bin/missing")
         if options is not None:
             env["OPENAI_API_KEY"] = "fixture-must-not-reach-provider"
+        # The Blender replay can export twice at 30 s per engine, and
+        # macOS speech allows 60 s after the voice lookup.
+        timeout = 90 if (model and blender) or SPEECH_LOOKUP in commands else 25
         result = subprocess.run(
             [shutil.which("opencode"), "run", "--standalone", "--archived", "--format", "json", "--title",
              "Fixture", "--model", "openai/gpt-6-luna", prompt],
             env=env, cwd=project,
-            timeout=60 if SPEECH_LOOKUP in commands else 25, capture_output=True, stdin=subprocess.DEVNULL,
+            timeout=timeout, capture_output=True, stdin=subprocess.DEVNULL,
         )
     if result.returncode or len(inputs) != len(commands) + 1:
         raise RuntimeError(f"OpenCode exit {result.returncode}, {len(inputs)} requests: {result.stderr[-300:]}")
     outputs = [r["input"][-1]["output"] for r in inputs[1:]]
     catalog = encode(inputs[0]["input"])
     if options is not None:
-        assert "assets (" in catalog and "local music/SFX" in catalog, "missing asset namespace"
+        assert "assets (" in catalog and "music/SFX" in catalog, "missing asset namespace"
         assert ("Codex images" in catalog) == (not local_only)
         assert ("tools.assets.image(" in catalog) == (not local_only and "image" in options.get("pin", ["image"]))
         assert "tools.assets.sound(" not in catalog and "tools.assets.sfx(" not in catalog
+        assert ("tools.assets.mix(" in catalog) == ("mix" in options.get("pin", []))
         assert "3D" in catalog and ("3D source" in catalog) == (not sculta and not blender)
         assert ("tools.assets.model(" in catalog) == ("model" in options.get("pin", []))
     else:
@@ -198,12 +220,23 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         assert "tools.assets.image(" in outputs[0]
     if commands[0] == SPEECH_LOOKUP:
         assert all(field in outputs[0] for field in ("tools.assets.speech(", "voice?", "wpm?"))
+    if commands[0] == MIX_LOOKUP:
+        assert all(field in outputs[0] for field in ("tools.assets.mix(", "tracks:", "gain?", "at?")), outputs[0]
     if saved:
         assert (project / SOURCE).read_text() == LAMP + "\n"
         assert ("base=cyl" in encode(outputs)) == (READ_MODEL in commands)
     if deny:
         assert not calls.exists() and not list((project / "assets").iterdir()), outputs[-1][:400]
         assert "den" in outputs[-1].lower(), outputs[-1][:400]
+    elif mixing:
+        assert not calls.exists()
+        if options is not None:
+            assert outputs[-1].strip('"') == "assets/mix.wav", outputs[-1][:300]
+        with wave.open(str(project / "assets/mix.wav"), "rb") as wav:
+            assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getnframes()) == (22050, 1, 2, 22050)
+            assert wav.readframes(11025) == struct.pack("<h", 300) * 11025
+            assert wav.readframes(4410) == struct.pack("<h", -5700) * 4410
+            assert wav.readframes(6615) == struct.pack("<h", 300) * 6615
     elif model:
         assert not calls.exists(), "a local model must not use Codex"
         if "assets/lamp.sculta" in commands[-1]:
@@ -265,29 +298,36 @@ def measure(codec, task, name, calls, root, replayed):
                 elapsed_seconds=round(elapsed, 3), tool_calls=len(calls))
 
 
-def benchmark(parent, cli, destination, sculta=None, blender=None, *, models=False):
+def benchmark(parent, cli, destination, sculta=None, blender=None, *, models=False, ffmpeg=None):
     import tiktoken
     codec = tiktoken.get_encoding("o200k_base")
-    alternative = "pinned" if models else "lazy"
+    alternative = "pinned" if models or ffmpeg else "lazy"
     rows = {"shell": [], "default": [], alternative: []}
     for task in ("idle", "known", "cold"):
-        variants = [
-            ("shell", None, ["sculta spec", MODEL_SHELL] if task == "cold" else [MODEL_SHELL]),
-            ("default", {}, [MODEL_LOOKUP, MODEL]),
-            ("pinned", {"pin": ["image", "model"]}, [MODEL]),
-        ] if models else [
-            ("shell", None, ["codex-image ai-help --json", SHELL] if task == "cold" else [SHELL]),
-            ("default", {}, [IMAGE]),
-            ("lazy", {"pin": []}, [LOOKUP, IMAGE]),
-        ]
+        if models or ffmpeg:
+            tool, help_cmd, shell, lookup, call = (
+                ("model", "sculta spec", MODEL_SHELL, MODEL_LOOKUP, MODEL) if models else
+                ("mix", "ffmpeg -hide_banner -h filter=amix", MIX_SHELL, MIX_LOOKUP, MIX)
+            )
+            variants = [
+                ("shell", None, [help_cmd, shell] if task == "cold" else [shell]),
+                ("default", {}, [lookup, call]),
+                ("pinned", {"pin": ["image", tool]}, [call]),
+            ]
+        else:
+            variants = [
+                ("shell", None, ["codex-image ai-help --json", SHELL] if task == "cold" else [SHELL]),
+                ("default", {}, [IMAGE]),
+                ("lazy", {"pin": []}, [LOOKUP, IMAGE]),
+            ]
         for name, options, calls in reversed(variants) if task == "cold" else variants:
             if task == "idle":
                 calls = []
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                result = replay(Path(tmp), cli, calls, options=options, sculta=sculta, blender=blender)
+                result = replay(Path(tmp), cli, calls, options=options, sculta=sculta, blender=blender, ffmpeg=ffmpeg)
                 rows[name].append(measure(codec, task, name, calls, tmp, result))
     for mode in ("default", alternative):
-        prefix = "model-" if models else ""
+        prefix = "model-" if models else "mix-" if ffmpeg else ""
         (destination / f"{prefix}{mode}.json").write_text(encode({"baseline": rows["shell"], "candidate": rows[mode]}))
     if models:
         comparison = {"baseline": [], "candidate": []}
@@ -309,6 +349,7 @@ if __name__ == "__main__":
     parser.add_argument("--sculta", type=Path, help="Also verify local GLB generation using this native Sculta")
     parser.add_argument("--blender", type=Path, help="Also verify Blender-only GLB and .blend exports")
     parser.add_argument("--voice", help="Also verify two speech rates using this installed macOS voice or locale")
+    parser.add_argument("--ffmpeg", type=Path, help="Benchmark mixes against this FFmpeg executable")
     parser.add_argument("--benchmark", type=Path, help="Write matched replay counts to a new directory")
     args = parser.parse_args()
     parent = Path(tempfile.gettempdir()).resolve()
@@ -323,6 +364,8 @@ if __name__ == "__main__":
         benchmark(parent, cli, args.benchmark, sculta, blender)
         if sculta:
             benchmark(parent, cli, args.benchmark, sculta, blender, models=True)
+        if args.ffmpeg:
+            benchmark(parent, cli, args.benchmark, sculta, blender, ffmpeg=args.ffmpeg.resolve(strict=True))
     else:
         for deny in (None, "edit", "generate_image"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
@@ -337,6 +380,10 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, ['return tools.assets.sfx({path:"assets/rain.wav",effect:"rain"})'],
                        options={}, local_only=True, deny=deny)
+        for deny in (None, "assets_mix", "assets_sound", "edit", "read"):
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                replay(Path(tmp), cli, [MIX_LOOKUP, MIX], options={}, local_only=True,
+                       deny=deny, resource="clips/cue.wav" if deny == "read" else None)
         for suffix, deny in (("sculta", None), ("glb", "assets_model"), ("png", "generate_image")):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [MODEL_LOOKUP, MODEL.replace(".glb", "." + suffix)],
@@ -352,7 +399,7 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [preview], options={}, deny="generate_image", resource=resource,
                        sculta=stub, blender=stub)
-        print("PASS: V2 discovery, Codex PNG, permission denials, music + SFX → JSON, engine-free 3D source")
+        print("PASS: V2 discovery, Codex PNG, permission denials, music + SFX → JSON, WAV mix, engine-free 3D source")
         if args.voice:
             speech = ('return Promise.all([130,220].map(wpm=>tools.assets.speech({'
                       'path:`assets/cue-${wpm}.wav`,text:"Checkpoint reached. The next level is ready.",'
