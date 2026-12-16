@@ -2405,6 +2405,25 @@ Across 108 other handoffs timed during token lookup, open or verification,
 redundant polls fell from 108 to zero and median elapsed time fell from
 34.4 to 9.3 ms. This measures owner turnover, not ordinary write latency.
 
+### Bounded settings reads
+
+The layered reader checks the size of the open file before reading it.
+It accepts up to 4 MiB of UTF-8 input. If the file grows, reports zero
+size or returns a short read, the reader checks for more data and stops
+after at most one byte over the limit. Each command opens its inputs anew.
+
+On macOS against `1145272d`, 36 paired `quality status --json` runs with
+a 32 MiB override reduced median peak RSS from 50.4 to 18.4 MiB. Median
+paired elapsed time and CPU time both fell 12.2%. Both execution orders
+improved on Python 3.11, 3.12 and 3.14. The standalone reader rejected
+this input 98.0% faster and a file one byte over the limit 90.9% faster.
+The exit status and size error matched.
+
+With warm bytecode and fresh processes, 144 pairs using small JSON,
+commented JSONC, a 22 KB profile and a 128 KiB file measured a 0.3%
+increase in elapsed time. Another 18 pairs accepted exactly 4 MiB.
+Across all sizes, 84 same-version controls measured a 1.1% decrease.
+
 ### Gateway writer handoff
 
 When a Gateway writer releases its lock during another writer's token
