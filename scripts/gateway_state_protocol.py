@@ -586,15 +586,21 @@ def _validate_lock_directory(metadata: os.stat_result) -> None:
         )
 
 
-def _inspect_existing_lock(authority: _StateAuthority) -> str:
+def _stat_lock_directory(authority: _StateAuthority) -> os.stat_result | None:
     assert authority.directory_fd is not None
     try:
-        metadata = os.stat(
+        return os.stat(
             LOCK_DIRECTORY_NAME,
             dir_fd=authority.directory_fd,
             follow_symlinks=False,
         )
     except FileNotFoundError:
+        return None
+
+
+def _inspect_existing_lock(authority: _StateAuthority) -> str:
+    metadata = _stat_lock_directory(authority)
+    if metadata is None:
         return "missing"
     if (
         not stat.S_ISDIR(metadata.st_mode)
@@ -637,7 +643,7 @@ def _inspect_existing_lock(authority: _StateAuthority) -> str:
         if (
             not stat.S_ISREG(token_metadata.st_mode)
             or token_metadata.st_uid != os.geteuid()
-            or token_metadata.st_nlink != 1
+            or token_metadata.st_nlink > 1
             or stat.S_IMODE(token_metadata.st_mode) & 0o077
             or token_metadata.st_size > TOKEN_TEXT_BYTES
         ):
@@ -646,8 +652,11 @@ def _inspect_existing_lock(authority: _StateAuthority) -> str:
                 "gateway state lock token is unsafe",
                 phase="lock_acquire",
             )
+        # A concurrent release can unlink the token during stat. Never read
+        # an unlinked token or assume its directory has been removed.
         if (
-            stat.S_IMODE(token_metadata.st_mode) != PRIVATE_FILE_MODE
+            token_metadata.st_nlink == 0
+            or stat.S_IMODE(token_metadata.st_mode) != PRIVATE_FILE_MODE
             or token_metadata.st_size < TOKEN_TEXT_BYTES
         ):
             return "initializing"
@@ -752,6 +761,10 @@ def _acquire_lock(
             )
         except FileExistsError:
             state = _inspect_existing_lock(authority)
+            # An incomplete token can also mean the owner was leaving. Skip
+            # the poll only if the directory is gone; mkdir still decides ownership.
+            if state == "initializing" and _stat_lock_directory(authority) is None:
+                state = "missing"
             if time.monotonic() >= deadline:
                 raise _error(
                     "gateway_state_lock_timeout",
