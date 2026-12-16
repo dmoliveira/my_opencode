@@ -8,11 +8,11 @@ from config_reader import resolve_write_path  # type: ignore
 from task_graph_runtime import graph_snapshot, load_state, now_iso, with_locked_state  # type: ignore
 
 
-def _task_graph_write_path() -> Path:
+def _task_graph_write_path(write_path: Path | None = None) -> Path:
     def valid_path_text(text: str) -> bool:
         return all(token not in text for token in ("{", "}", "[", "]"))
 
-    value = resolve_write_path()
+    value = resolve_write_path() if write_path is None else write_path
     if isinstance(value, Path):
         candidate = str(value)
         if valid_path_text(candidate):
@@ -28,8 +28,8 @@ def task_graph_runtime_path() -> Path:
     return load_state(_task_graph_write_path()).runtime_path
 
 
-def task_graph_status_snapshot() -> dict[str, Any]:
-    locked = load_state(_task_graph_write_path())
+def task_graph_status_snapshot(write_path: Path | None = None) -> dict[str, Any]:
+    locked = load_state(_task_graph_write_path(write_path))
     tasks = [item for item in locked.state.get("tasks", []) if isinstance(item, dict)]
     snapshot = graph_snapshot(tasks)
     return {

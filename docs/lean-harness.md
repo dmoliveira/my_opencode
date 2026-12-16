@@ -2357,6 +2357,33 @@ sequence. All 22 version checks still ran. The same comparison with a V1
 stub on Python 3.14 also preserved the results. Timing depends on the
 host; these are local measurements, not CI estimates.
 
+### Autopilot configuration reads
+
+Each Autopilot command selects its configuration after parsing arguments.
+The layered reader returns the highest-priority file it actually read, or
+the default user path if none exists. The runtime, task graph and routing
+fallback use that selection, including on error reports. Adding a project
+config during `pause` cannot redirect the write to a different run. The
+next command discovers layers again, and each routing decision still checks
+the current sidecar. Commands load execution dependencies only as needed.
+
+In an 11-command fixture with base, user and project layers, discovery
+passes fell from 64 to 11 and file opens from 24 to 11 per layer. All
+eight routing-sidecar reads still ran. The fixture also checked destination
+changes, missing state, graph errors, and fresh routing across commands.
+
+On macOS against `9ff94785`, 576 paired warm CLI runs on Python 3.11,
+3.12 and 3.14 reduced median paired wall time by 4.4% and CPU time by
+4.6%. Both execution orders improved. The 144 pairs with a 54 KB commented
+layer saved 10.6% wall time and 11.4% CPU. Another 48 pairs with fresh
+bytecode caches saved 5.7% wall time. These are local measurements; small
+differences can fall within timing noise.
+
+The comparison covered Doctor, idle and active status, missing and active
+reports, pause, start and go. Each pair used the same paths and reset
+state. Mutating cases used a fixed clock. Exits, output and resulting files
+matched, including checkpoint integrity checks.
+
 ### Checkpoint history reads
 
 Autopilot counts readable checkpoint objects as it scans them. Health

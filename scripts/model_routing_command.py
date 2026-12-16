@@ -103,9 +103,12 @@ def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
 
 
 def load_state_snapshot(
-    *, persist_missing: bool = False
+    *, persist_missing: bool = False, config: dict[str, Any] | None = None
 ) -> tuple[dict[str, Any], dict[str, Any], Path]:
-    config, _ = load_layered_config()
+    if config is None:
+        config, _ = load_layered_config()
+
+    # The sidecar can change independently of the command's config layers.
     if LEGACY_ENV_SET and CONFIG_PATH.exists():
         loaded = _load_json_file(CONFIG_PATH)
         if loaded is not None:
@@ -369,11 +372,12 @@ def run_resolve(state: dict[str, Any], argv: list[str]) -> dict[str, Any]:
 def resolve_for_entrypoint(
     entrypoint: str,
     *,
+    config: dict[str, Any] | None = None,
     requested_category: str | None = None,
     available_models: set[str] | None = None,
     user_overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    _, state, _ = load_state_snapshot(persist_missing=False)
+    _, state, _ = load_state_snapshot(config=config)
     schema = default_schema()
     problems = validate_schema(schema)
     if problems:
