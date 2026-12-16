@@ -1,16 +1,133 @@
 # Changelog
 
-[Latest release](https://github.com/dmoliveira/my_opencode/releases/latest) · [v0.4 release history](docs/plan/v0.4-release-index.md) · [All GitHub releases](https://github.com/dmoliveira/my_opencode/releases)
+[On main](#unreleased) · [Published highlights](#published-highlights) · [Every v0.4 release](docs/plan/v0.4-release-index.md) · [Upgrade guide](docs/upgrade.md)
+
+**Looking for V2?** Use `main` for the lean profile and optional plugins.
+The April [v0.4.22 release](#v0422---2026-04-18) predates them.
+Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
 ### OpenCode V2 on `main`
 
-- [Install the lean profile](docs/quickstart.md#native-v2-profile) for `/review`, `/check`, `/handoff` and `/pickup`.
-- [Generate project assets](docs/asset-tools.md) with the optional V2 plugin. Use a Codex subscription for images and local tools for WAV audio and JSON data.
-- [Capture an idea or browse tasks](docs/ideas.md) with the optional idea plugin. Fold the Codememory sidebar to hide counts.
-- [Run a bounded goal](docs/persistent-mode.md) or [check on a tmux job](docs/parallel-wt-playbook.md#visible-jobs).
-- [Find a command](https://dmoliveira.github.io/my_opencode/#commands) by task or source. The [V2 tool reference](docs/lean-tools.md) covers advanced examples.
+Start with the [lean profile](docs/quickstart.md#native-v2-profile) for the first two workflows.
+Add the optional plugins only for the features you need.
+
+| What changed | Try it | Pull requests |
+| --- | --- | --- |
+| **Review a change** | [Preview tests](docs/lean-tools.md#validate-a-change) with `/check plan`, then use the read-only `/review` and run `/check`. | [#826](https://github.com/dmoliveira/my_opencode/pull/826) · [#853](https://github.com/dmoliveira/my_opencode/pull/853) |
+| **Resume work** | [Summarize the chat](docs/lean-tools.md#hand-off-work) with `/handoff`. For a saved Codememory task, use `/pickup`. | [#832](https://github.com/dmoliveira/my_opencode/pull/832) · [#861](https://github.com/dmoliveira/my_opencode/pull/861) |
+| **Save an idea** | With the [idea plugin](docs/ideas.md#enable), send `/idea Add a CSV export` while the agent works. Browse `/tasks` without a model call. | [#891](https://github.com/dmoliveira/my_opencode/pull/891) · [#929](https://github.com/dmoliveira/my_opencode/pull/929) |
+| **See what’s waiting** | Open `/idea pending` to see what blocked a task. Click the [Codememory sidebar](docs/ideas.md#codememory-sidebar) to fold the counters. | [#931](https://github.com/dmoliveira/my_opencode/pull/931) · [#935](https://github.com/dmoliveira/my_opencode/pull/935) |
+| **Follow a long job** | Pick a deadline in [Persistent mode](docs/persistent-mode.md#start-a-run), or check [tmux panes](docs/parallel-wt-playbook.md#visible-jobs) for CLI exits and worker activity. | [#846](https://github.com/dmoliveira/my_opencode/pull/846) · [#933](https://github.com/dmoliveira/my_opencode/pull/933) |
+| **Create project assets** | Ask the [assets plugin](docs/asset-tools.md) for a file. Images use a Codex subscription. WAV audio and JSON data are generated locally. | [#940](https://github.com/dmoliveira/my_opencode/pull/940) |
+
+The Persistent plugin also adds [Ultra for eligible GPT models](docs/persistent-mode.md#gpt-ultra)
+([#869](https://github.com/dmoliveira/my_opencode/pull/869)) and [session or global access settings](docs/persistent-mode.md#session-permissions)
+([#934](https://github.com/dmoliveira/my_opencode/pull/934)). Neither needs a running goal.
+
+### What changed behind the scenes
+
+- **Faster reviews.** [Batching Git reads](https://github.com/dmoliveira/my_opencode/pull/832)
+  cut Git calls from **499 to 202** in a [50-commit macOS replay](docs/lean-harness.md#offline-review-replay).
+  Median local preview time fell from **47.6 to 21.7 ms**. The replay excludes model latency.
+- **Delivery.** [Python and gateway CI](https://github.com/dmoliveira/my_opencode/pull/920)
+  run in parallel and both must pass. The [command finder](https://dmoliveira.github.io/my_opencode/#commands)
+  now shows where each command comes from ([#938](https://github.com/dmoliveira/my_opencode/pull/938)).
+- **Local data.** The [SQLite dashboard](docs/sqlite-status-dashboard.md) shows
+  locations and retention for four stores. [Offline previews](docs/local-data-lifecycle.md#what-is-available)
+  turn a request file into a plan without opening a database.
+  [#702](https://github.com/dmoliveira/my_opencode/pull/702) · [#758](https://github.com/dmoliveira/my_opencode/pull/758) · [#760](https://github.com/dmoliveira/my_opencode/pull/760)
+- **Task coordination.** [Codememory dependencies](docs/specs/intent-control-plane.md#task-graph-projection)
+  show which tasks are ready. [Leases](docs/specs/intent-control-plane.md#fenced-task-leases)
+  keep two workers from claiming the same task. The [planner](docs/specs/intent-control-plane.md#proposal-only-intake-planner)
+  can propose tasks before saving them.
+  [#713](https://github.com/dmoliveira/my_opencode/pull/713) · [#717](https://github.com/dmoliveira/my_opencode/pull/717) · [#755](https://github.com/dmoliveira/my_opencode/pull/755)
+- **V1 workflows.** [Plan images](docs/image-design-workflow.md),
+  [connect a local KVForge server](docs/command-handbook.md#kvforge-native-connect)
+  or [snapshot session history](docs/command-handbook.md#session-index-and-handoff-inside-opencode-).
+  [#526](https://github.com/dmoliveira/my_opencode/pull/526) · [#557](https://github.com/dmoliveira/my_opencode/pull/557) · [#695](https://github.com/dmoliveira/my_opencode/pull/695)
+
+<details>
+<summary><strong>Trace the review back to Git</strong> · April 18 to December 16, 2026</summary>
+
+This review covers 426 first-parent commits on `main` through [#940](https://github.com/dmoliveira/my_opencode/pull/940).
+The `v0.4.22` tag was cut on a separate line of development. Its last
+shared commit with this snapshot is [#508](https://github.com/dmoliveira/my_opencode/pull/508).
+The release includes work from [#510](https://github.com/dmoliveira/my_opencode/pull/510),
+which closed without merging. Use the first command to trace the main branch,
+the second for tag-only commits and the third for the actual file differences.
+
+```sh
+git --no-pager log --first-parent --oneline v0.4.22..8a4cbe2c
+git --no-pager log --oneline 8a4cbe2c..v0.4.22
+git --no-pager diff --stat v0.4.22 8a4cbe2c
+```
+
+</details>
+
+## Published highlights
+
+[Session recovery](#v0422---2026-04-18) · [Review and delivery](#v041---2026-03-01) · [CLI and planning](#v030---2026-02-19) · [First release](#v010---2026-02-11)
+
+Dates use GitHub publication time in UTC. See the [latest release](https://github.com/dmoliveira/my_opencode/releases/latest)
+for the current tag and the [field guide](docs/index.md) for setup.
+
+## v0.4.22 - 2026-04-18
+
+**Stalled sessions can resume.** Recovery handles idle turns and avoids
+false alarms on protected branches and reviewed dependency retries. Self-tests
+restore local configuration and the docs summary after validation.
+
+The release also includes the OX prompt pack and browser readiness guidance.
+[Release notes](docs/plan/release-notes-2026-04-18-v0-4-22.md) · [Commit timeline](docs/plan/v0.4.22-flow-milestones-changelog.md)
+
+## v0.4.21 - 2026-03-11
+
+**Find out why a session stopped.** Diagnostics surface stale tool calls
+and mismatched parent and child tasks. Validation handles structured output,
+and the docs workflow can publish to GitHub Pages.
+
+The `v0.4.20` draft was folded into this release. There is no separate
+`v0.4.20` tag. [Release notes](docs/plan/release-notes-2026-03-11-v0-4-21.md) · [Full PR review](docs/plan/release-notes-2026-03-11-post-v0-4-19-rollup.md)
+
+## March 1 · v0.4.2 through v0.4.19
+
+- **Review and ship:** [v0.4.2](docs/plan/v0.4.2-flow-milestones-changelog.md) added
+  reviewer routing and release drafts. [v0.4.4](docs/plan/v0.4.4-flow-milestones-changelog.md)
+  added checksums to publish summaries.
+- **Publish docs:** [v0.4.5](docs/plan/v0.4.5-flow-milestones-changelog.md) introduced
+  wiki and Pages automation. [v0.4.9](docs/plan/v0.4.9-flow-milestones-changelog.md)
+  automated the [release index](docs/plan/v0.4-release-index.md).
+  [v0.4.10 through v0.4.19](https://github.com/dmoliveira/my_opencode/compare/v0.4.9...v0.4.19)
+  changed only documentation, including the status of project plans.
+
+## v0.4.1 - 2026-03-01
+
+**Take a review through to a PR.** Added hotfix postmortems, PR preparation,
+saved checklists and diagnostic exports. [Why the original notes say v0.4.0](docs/plan/release-notes-2026-03-01-v0-4-1.md)
+
+## v0.4.0 - 2026-02-23
+
+**Fewer commands to remember.** The V1 catalog consolidated aliases around
+`/autoflow`, `/continuation-stop`, `/session handoff` and `/init-deep`.
+[Release notes](docs/plan/release-notes-2026-02-24-v0-4-0.md)
+
+## v0.3.0 - 2026-02-19
+
+**Inspect a project before changing it.** Added a packaged CLI, optional
+tmux helpers, planning specialists and language-server previews. The gateway
+also gained memory-pressure controls and audit log rotation.
+[GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v0.3.0) · [Packaged CLI](https://github.com/dmoliveira/my_opencode/pull/261) · [Code actions](https://github.com/dmoliveira/my_opencode/pull/264)
+
+<details>
+<summary><strong>Implementation archive</strong> · February 2026</summary>
+
+These engineering notes were already present in the
+[v0.3.0 changelog](https://github.com/dmoliveira/my_opencode/blob/v0.3.0/CHANGELOG.md#unreleased)
+under “Unreleased”. Two `/autoflow` descriptions incorporate the later
+[documentation correction](https://github.com/dmoliveira/my_opencode/pull/601).
+For current command names, use the [V1 handbook](docs/command-handbook.md).
 
 ### Adds
 - Added `pressure-escalation-guard` to block non-essential subagent task escalations under high continuation pressure, with blocker/critical override patterns.
@@ -211,20 +328,16 @@
 - Added `/health` command integration with status/trend/drift reporting, JSON export outputs, doctor/install smoke wiring, and score-bucket remediation guidance; marked Epic 26 Task 26.3 complete in the roadmap.
 - Expanded health verification coverage for deterministic score stability, precise policy-drift attribution, and install-smoke drift refresh checks; marked Epic 26 Task 26.4 and exit criteria complete in the roadmap.
 
-## v0.4.22 - 2026-04-18
-
-### Fixes
-
-- Recovered stalled conversations and reduced false positives in protected-branch and dependency checks.
-- Restored local configuration and the docs summary after self-tests so release checks leave the checkout clean.
-
-[Release notes and validation](docs/plan/release-notes-2026-04-18-v0-4-22.md) · [Tagged source](https://github.com/dmoliveira/my_opencode/tree/v0.4.22)
+</details>
 
 ## v0.2.0 - 2026-02-12
 
+**Follow a session after it ends.** [GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v0.2.0) · [Notifications](https://github.com/dmoliveira/my_opencode/pull/17) · [Digests](https://github.com/dmoliveira/my_opencode/pull/18)
+
+<details>
+<summary>Notification, digest and policy changes</summary>
+
 ### Adds
-- Added `pressure-escalation-guard` to block non-essential subagent task escalations under high continuation pressure, with blocker/critical override patterns.
-- Added gateway event audit rotation controls (`MY_OPENCODE_GATEWAY_EVENT_AUDIT_MAX_BYTES`, `MY_OPENCODE_GATEWAY_EVENT_AUDIT_MAX_BACKUPS`) to preserve longer histories safely.
 - Added `/notify` command with granular controls (global, channel, event, and per-event channel), plus shortcut commands and presets.
 - Added `/digest` command enhancements including `--run-post`, plus a session wrapper script for digest on exit/Ctrl+C.
 - Added `/telemetry` command for LangGraph/local endpoint forwarding with endpoint, timeout, per-event toggles, and diagnostics.
@@ -240,11 +353,16 @@
 ### Fixes
 - Hardened notification config parsing to safely handle invalid/non-boolean values.
 
-## v0.1.1 - 2026-02-12
+</details>
+
+## v0.1.1 - 2026-02-11
+
+**Make setup testable.** [GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v0.1.1) · [JSON diagnostics, CI and Make](https://github.com/dmoliveira/my_opencode/pull/14)
+
+<details>
+<summary>Automation and maintenance changes</summary>
 
 ### Adds
-- Added `pressure-escalation-guard` to block non-essential subagent task escalations under high continuation pressure, with blocker/critical override patterns.
-- Added gateway event audit rotation controls (`MY_OPENCODE_GATEWAY_EVENT_AUDIT_MAX_BYTES`, `MY_OPENCODE_GATEWAY_EVENT_AUDIT_MAX_BACKUPS`) to preserve longer histories safely.
 - Added `/plugin doctor --json` output for automation and CI integrations.
 - Added plugin command next-step suggestions and `/plugin help` guidance output.
 - Added autocomplete-friendly shortcut commands for plugin toggles and profiles.
@@ -257,11 +375,16 @@
 ### Fixes
 - Added `.gitignore` entries for Python cache artifacts.
 
+</details>
+
 ## v0.1.0 - 2026-02-11
 
+**First public release.** [GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v0.1.0) · [Installer, profiles and setup keys](https://github.com/dmoliveira/my_opencode/pull/12)
+
+<details>
+<summary>Original installation and plugin controls</summary>
+
 ### Adds
-- Added `pressure-escalation-guard` to block non-essential subagent task escalations under high continuation pressure, with blocker/critical override patterns.
-- Added gateway event audit rotation controls (`MY_OPENCODE_GATEWAY_EVENT_AUDIT_MAX_BYTES`, `MY_OPENCODE_GATEWAY_EVENT_AUDIT_MAX_BACKUPS`) to preserve longer histories safely.
 - Added portable OpenCode config with global symlink-based install flow.
 - Added `/mcp` command with internal toggles for `context7` and `gh_grep`.
 - Added `/plugin` command with stable/experimental plugin management.
@@ -280,3 +403,7 @@
 ### Fixes
 - Improved plugin management safety so `/plugin enable all` only targets stable plugins.
 - Added clearer troubleshooting guidance for missing API key prerequisites.
+
+</details>
+
+[↑ Back to current work](#unreleased) · [All GitHub releases](https://github.com/dmoliveira/my_opencode/releases)
