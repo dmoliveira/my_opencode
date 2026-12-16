@@ -15,6 +15,11 @@ The project uses `build` as the default agent. Delegation, memory, plugins and M
 
 **[🚀 Set up V2](docs/quickstart.md)** · [Upgrade](docs/quickstart.md#preview-a-workflow-refresh) · [Commands](https://dmoliveira.github.io/my_opencode/#commands) · [All guides](docs/index.md)
 
+## 🆕 What’s new
+
+- **[Unreleased on `main`](CHANGELOG.md#unreleased)** — use the V2 shortcuts below, [browse tasks](docs/ideas.md#browse-tasks) or [watch jobs in tmux](docs/parallel-wt-playbook.md#visible-jobs).
+- **[v0.4.22](docs/plan/release-notes-2026-04-18-v0-4-22.md)** — resumes stalled sessions and reduces false Git warnings. [Release history](docs/plan/v0.4-release-index.md)
+
 ## ⚡ Your first change
 
 With the [lean V2 profile](profiles/lean-v2.json), type these in OpenCode:
@@ -56,4 +61,4 @@ The V1 gateway does not protect V2 sessions.
 
 </details>
 
-[Shared instructions](https://github.com/dmoliveira/agents.md) · [Releases][latest] · [Support the project](https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00)
+[Shared instructions](https://github.com/dmoliveira/agents.md) · [Latest release][latest] · [Support the project](https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00)

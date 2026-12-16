@@ -8,8 +8,8 @@ With [OpenCode](https://opencode.ai/docs/) installed, run `opencode` in your
 project and ask `Which tests cover the last change?` The built-in `build`
 agent works directly. No tracking session, plugin or setup prompt is required.
 
-To try this repository’s tools, start in a directory where you keep projects.
-You’ll need Git, Make and Python 3.11+. Skip any checkout you already have.
+For the V2 tools, use the `main` branch. You’ll need Git, Make and Python
+3.11+. Start in your projects directory and skip any checkout you already have.
 
 ```sh
 git clone https://github.com/dmoliveira/agents.md.git agents_md

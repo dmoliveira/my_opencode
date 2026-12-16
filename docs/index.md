@@ -49,6 +49,7 @@ The [migration inventory](plan/doing/opencode-v2-migration.md) explains the diff
 
 - [Reliability review](plan/opencode-reliability-review-runbook.md) · [Handoff semantics](specs/e8-plan-handoff-continuity-mapping.md) · [Upstream differences](upstream-divergence-registry.md)
 - [Owner admission proposal](specs/opencode-v2-owner-admission-proposal.md) · [Redaction experiment](specs/opencode-v2-auxiliary-redaction-probe.md) · [Background artifact design](specs/background-artifact-authority.md)
-- [Project plans](plan/) · [Historical implementation notes](readme-deep-notes.md) · [Releases](https://github.com/dmoliveira/my_opencode/releases)
+- [Project plans](plan/) · [Historical implementation notes](readme-deep-notes.md)
+- **Releases:** [Unreleased changes](../CHANGELOG.md#unreleased) · [Latest release](https://github.com/dmoliveira/my_opencode/releases/latest) · [v0.4 history](plan/v0.4-release-index.md) · [Prepare a release](plan/release-milestone-automation-runbook.md)
 
 [Field guide](https://dmoliveira.github.io/my_opencode/) · [Publishing workflow](../.github/workflows/docs-automation.yml)
