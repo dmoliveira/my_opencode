@@ -2,16 +2,28 @@
 
 [On main](#unreleased) · [Published highlights](#published-highlights) · [Every v0.4 release](docs/plan/v0.4-release-index.md) · [Upgrade guide](docs/upgrade.md)
 
-**Looking for V2?** Use `main` for the lean profile and optional plugins.
-The April [v0.4.22 release](#v0422---2026-04-18) predates them.
+**Looking for OpenCode V2?** Start with the [lean profile](docs/quickstart.md#native-v2-profile).
 Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
-### OpenCode V2 on `main`
+See the [commit history](https://github.com/dmoliveira/my_opencode/commits/main/) for work after the release cutoff.
 
-Start with the [lean profile](docs/quickstart.md#native-v2-profile) for the first two workflows.
-Add the optional plugins only for the features you need.
+## v1.0.0 - candidate
+
+**Review a change and pick it up tomorrow.** The first native OpenCode V2 profile
+brings review, checks and handoffs together. Add plugins for long jobs, tasks or assets.
+[Release notes](docs/plan/release-notes-2026-12-16-v1-0-0.md) · [Milestones and Git history](docs/plan/v1.0.0-flow-milestones-changelog.md)
+
+### Changed
+
+- **Breaking change for V1 installations:** the default config no longer loads
+  the command catalog. All 60 previous names are in [optional/commands.json](optional/commands.json).
+  Follow the [upgrade guide](docs/upgrade.md) before updating a linked checkout.
+- Session digests on exit and gateway event logging are opt-in. See the
+  [wrapper settings](docs/command-handbook.md#session-digest-inside-opencode-).
+
+### Added
 
 | Workflow | What changed |
 | --- | --- |
@@ -20,13 +32,13 @@ Add the optional plugins only for the features you need.
 | **Ideas** | With the [idea plugin](docs/ideas.md#enable), send `/idea Add a CSV export` while the agent works. Browse `/tasks` without a model call. [#891](https://github.com/dmoliveira/my_opencode/pull/891) · [#929](https://github.com/dmoliveira/my_opencode/pull/929) |
 | **Pending work** | Open `/idea pending` to see what blocked a task. Click the [Codememory sidebar](docs/ideas.md#codememory-sidebar) to fold the counters. [#931](https://github.com/dmoliveira/my_opencode/pull/931) · [#935](https://github.com/dmoliveira/my_opencode/pull/935) |
 | **Long jobs** | Pick a deadline in [Persistent mode](docs/persistent-mode.md#start-a-run), or check [tmux panes](docs/parallel-wt-playbook.md#visible-jobs) for CLI exits and worker activity. [#846](https://github.com/dmoliveira/my_opencode/pull/846) · [#933](https://github.com/dmoliveira/my_opencode/pull/933) |
-| **Assets** | Ask the [assets plugin](docs/asset-tools.md) for a file. Images use a Codex subscription. WAV audio and JSON data are generated locally. [#940](https://github.com/dmoliveira/my_opencode/pull/940) |
+| **Assets** | Ask the [assets plugin](docs/asset-tools.md) for Codex images, local music, sound effects, macOS speech, JSON or 3D scenes. Reuse a saved scene for another export. [#940](https://github.com/dmoliveira/my_opencode/pull/940) · [#943](https://github.com/dmoliveira/my_opencode/pull/943) · [#945](https://github.com/dmoliveira/my_opencode/pull/945) · [#948](https://github.com/dmoliveira/my_opencode/pull/948) |
 
 The Persistent plugin also adds [Ultra for eligible GPT models](docs/persistent-mode.md#gpt-ultra)
 ([#869](https://github.com/dmoliveira/my_opencode/pull/869)) and [session or global access settings](docs/persistent-mode.md#session-permissions)
 ([#934](https://github.com/dmoliveira/my_opencode/pull/934)). Neither needs a running goal.
 
-### What changed behind the scenes
+### Performance and tooling
 
 - **Faster reviews.** [Batching Git reads](https://github.com/dmoliveira/my_opencode/pull/832)
   cut Git calls from **499 to 202** in a [50-commit macOS replay](docs/lean-harness.md#offline-review-replay).
@@ -48,23 +60,18 @@ The Persistent plugin also adds [Ultra for eligible GPT models](docs/persistent-
   or [snapshot session history](docs/command-handbook.md#session-index-and-handoff-inside-opencode-).
   [#526](https://github.com/dmoliveira/my_opencode/pull/526) · [#557](https://github.com/dmoliveira/my_opencode/pull/557) · [#695](https://github.com/dmoliveira/my_opencode/pull/695)
 
-<details>
-<summary><strong>Trace the review back to Git</strong> · April 18 to December 16, 2026</summary>
+### Removed
 
-This review covers 426 first-parent commits on `main` through [#940](https://github.com/dmoliveira/my_opencode/pull/940).
-The `v0.4.22` tag was cut on a separate line of development. Its last
-shared commit with this snapshot is [#508](https://github.com/dmoliveira/my_opencode/pull/508).
-The release includes work from [#510](https://github.com/dmoliveira/my_opencode/pull/510),
-which closed without merging. Use the first command to trace the main branch,
-the second for tag-only commits and the third for the actual file differences.
+- Removed Firecrawl from the bundled MCP configuration. The V1 plugin helper
+  now accepts `notifier`, `morph` and `worktree` only for [disabling existing entries](docs/command-handbook.md#plugin-control-inside-opencode-).
 
-```sh
-git --no-pager log --first-parent --oneline v0.4.22..8a4cbe2c
-git --no-pager log --oneline 8a4cbe2c..v0.4.22
-git --no-pager diff --stat v0.4.22 8a4cbe2c
-```
+### Fixed
 
-</details>
+- [Session recovery](https://github.com/dmoliveira/my_opencode/pull/663) handles large provider payloads and
+  [PNG collisions](https://github.com/dmoliveira/my_opencode/pull/666). Index updates reject ambiguous matches.
+- [Legacy setup](https://github.com/dmoliveira/my_opencode/pull/765) detects V2 before changing files.
+  The V1 helpers also refuse native MCP and plugin configurations.
+- Release checks read the exact version heading. A past breaking change no longer blocks a new patch.
 
 ## Published highlights
 
@@ -105,7 +112,7 @@ The `v0.4.20` draft was folded into this release. There is no separate
 ## v0.4.1 - 2026-03-01
 
 **Take a review through to a PR.** Added hotfix postmortems, PR preparation,
-saved checklists and diagnostic exports. [Why the original notes say v0.4.0](docs/plan/release-notes-2026-03-01-v0-4-1.md)
+saved checklists and diagnostic exports. [Release notes](docs/plan/release-notes-2026-03-01-v0-4-1.md)
 
 ## v0.4.0 - 2026-02-23
 

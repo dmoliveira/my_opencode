@@ -352,14 +352,16 @@ install-test-full: ## Run the full installer self-check in disposable HOME
 	HOME="$$TMP_HOME" REPO_URL="$$SOURCE_SNAPSHOT" REPO_REF="$$SOURCE_REF" ./install.sh --non-interactive --self-check-profile full; \
 	if [ -f "$$SOURCE_REPO/scripts/.install-test-ci-untracked.py" ]; then test -f "$$SOURCE_SNAPSHOT/scripts/.install-test-ci-untracked.py"; test -f "$$TMP_HOME/.config/opencode/my_opencode/scripts/.install-test-ci-untracked.py"; fi
 
-release-check: validate selftest gateway-resume-redaction-e2e ## Verify release prerequisites
+RELEASE_BREAKING_FLAG = $(if $(filter 1,$(BREAKING_CHANGE)),--breaking-change)
+
+release-check: validate selftest gateway-resume-redaction-e2e ## Verify release prerequisites (BREAKING_CHANGE=1 for a major release)
 	@test -n "$(VERSION)" || (echo "VERSION is required, eg: make release-check VERSION=0.1.1" && exit 2)
 	@git diff --quiet && git diff --cached --quiet || (echo "working tree must be clean before release" && exit 1)
 	@git ls-files --error-unmatch CHANGELOG.md >/dev/null 2>&1 || (echo "CHANGELOG.md is missing" && exit 1)
 	@git diff-tree --no-commit-id --name-only -r HEAD | grep -qx "CHANGELOG.md" || (echo "latest commit must update CHANGELOG.md before release" && exit 1)
-	@$(PYTHON) scripts/release_train_command.py prepare --version "$(VERSION)" --json >/dev/null || (echo "release-train preflight failed" && exit 1)
+	@$(PYTHON) scripts/release_train_command.py prepare --version "$(VERSION)" $(RELEASE_BREAKING_FLAG) --json >/dev/null || (echo "release-train preflight failed" && exit 1)
 	@echo "release-check: PASS"
 
 release: release-check ## Create and publish release (VERSION=0.1.1)
 	@test -n "$(VERSION)" || (echo "VERSION is required, eg: make release VERSION=0.1.1" && exit 2)
-	$(PYTHON) scripts/release_train_command.py publish --version "$(VERSION)" --profile runtime --confirm
+	$(PYTHON) scripts/release_train_command.py publish --version "$(VERSION)" $(RELEASE_BREAKING_FLAG) --profile runtime --confirm

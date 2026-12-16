@@ -17,7 +17,7 @@ The project uses `build` as the default agent. Delegation, memory, plugins and M
 
 ## 🆕 What’s new
 
-- **[Unreleased on `main`](CHANGELOG.md#unreleased)** — use the V2 shortcuts below, [browse tasks](docs/ideas.md#browse-tasks) or [watch jobs in tmux](docs/parallel-wt-playbook.md#visible-jobs).
+- **[v1.0.0](docs/plan/release-notes-2026-12-16-v1-0-0.md) candidate** — review and hand off changes in OpenCode V2, [capture ideas](docs/ideas.md) or [generate project assets](docs/asset-tools.md).
 - **[v0.4.22](docs/plan/release-notes-2026-04-18-v0-4-22.md)** — resumes stalled sessions and reduces false Git warnings.
 
 [Release highlights](CHANGELOG.md#published-highlights) · [Which version do I need?](docs/upgrade.md#choose-a-path) · [Missing a command?](docs/upgrade.md#missing-a-command)

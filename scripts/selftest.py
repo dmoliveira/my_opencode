@@ -16438,7 +16438,9 @@ jobs:
         )
 
         (release_repo / "CHANGELOG.md").write_text(
-            "## v1.0.0\n\n- baseline release\n\n## v1.0.1\n\n- patch follow-up\n",
+            "## v1.0.10 - candidate\n\n- breaking: different version\n\n"
+            "## v1.0.1 - candidate\n\n### Fixed\n\n- patch follow-up\n\n"
+            "## v1.0.0\n\n- breaking: previous release\n",
             encoding="utf-8",
         )
         subprocess.run(
