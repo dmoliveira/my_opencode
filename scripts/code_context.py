@@ -126,6 +126,21 @@ def python_definitions(tree: ast.Module, keys: tuple[str, ...]):
             yield from bindings(node, keys)
 
 
+def may_import(data: bytes, name: bytes) -> bool:
+    # Avoid parsing large scripts for "tool.py", scripts/tool or tool_suffix.
+    # Preserve dotted imports, explicit continuations and parenthesized lists.
+    if not name:
+        return True
+    start = data.find(name)
+    while start != -1:
+        end = start + len(name)
+        if ((start == 0 or data[start - 1] in b" \t\f\r\n(.,")
+                and (end == len(data) or data[end] in b" \t\f\r\n.),;#\\")):
+            return True
+        start = data.find(name, end)
+    return False
+
+
 def package_prefixes(target: Path, *, allow_nested_roots: bool = False) -> tuple[tuple[str, ...], ...]:
     """A submodule loads each parent package. Keep src/pkg/ui qualified as pkg.ui, not ui."""
     if target.name != "__init__.py":
@@ -828,6 +843,7 @@ def scan(mode: str, query: str, scope: Path, limit: int,
     total = skipped = scanned = 0
     capped = False
     packages = ()
+    import_name = python_keys[0].encode() if mode == "impact" and target.suffix == ".py" else None
     paths = sources([target] if target else [], scope if mode != "outline" else None, python_only=mode == "callers")
     for index, path in enumerate(paths):
         if index >= FILE_COUNT or scanned >= SCAN_LIMIT:
@@ -843,14 +859,18 @@ def scan(mode: str, query: str, scope: Path, limit: int,
             python = path.suffix == ".py"
             names = python_keys if python else keys
             if path == target and mode == "impact":
+                # sources() puts the target first. Check its ancestors only after source() verified the path.
                 packages = package_prefixes(target)
             elif path != target and not nearby:
                 probe = unicodedata.normalize("NFKC", text) if python else text
                 pattern = python_word if python else word
-                if not present(k in probe for k in names) or (pattern and not pattern.search(probe)):
+                if import_name is not None:
                     # "from .child import X" need not mention the enclosing package.
-                    if not (packages and path.is_relative_to(target.parent) and re.search(r"from[\s\\]*\.", text)):
+                    if not (may_import(data if probe is text else probe.encode(), import_name)
+                            or packages and path.is_relative_to(target.parent) and re.search(r"from[\s\\]*\.", text)):
                         continue
+                elif not present(k in probe for k in names) or (pattern and not pattern.search(probe)):
+                    continue
             test = (nearby or "tests" in path.parts or "test" in path.parts or path.name.startswith("test_")
                     or path.stem.endswith(("_test", ".test", ".spec")))
             found = False

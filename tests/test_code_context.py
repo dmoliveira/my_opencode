@@ -290,6 +290,17 @@ class CodeContextTest(unittest.TestCase):
         self.assertIn("3/3 results; 0 skipped", package)
         self.assertIn("1/1 results", self.run_cli("impact", "src/pkg/views/__init__.py", "--scope", "unrelated.py"))
 
+    def test_impact_keeps_wrapped_imports_and_ignores_unrelated_broken_scripts(self):
+        (self.root / "pkg").mkdir()
+        (self.root / "pkg/item.py").touch()
+        (self.root / "aliases.py").write_text("import sys,pkg.item\\\n as module\n")
+        (self.root / "list.py").write_text("from pkg import (ｉtem,)\n")
+        (self.root / "unfinished.py").write_text("path = 'pkg/item.py'\ndef unfinished(\n")
+        self.assertEqual(self.run_cli("impact", "pkg/item.py").splitlines(), [
+            "pkg/item.py:1 source", "aliases.py:1 import item", "list.py:1 import item",
+            "3/3 results; 0 skipped",
+        ])
+
     def test_limit_keeps_late_definitions_and_counts_matches_without_repeating_declarations(self):
         (self.root / "a.ts").write_text("// setting\n" + "use(setting);\n" * 250)
         (self.root / "z.py").write_text("setting: int = 42\n")

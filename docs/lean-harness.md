@@ -1827,6 +1827,19 @@ package layout. Each client counted once per initializer, excluding
 self-imports. This tests import paths, not runtime branches or dynamic
 loads.
 
+The initial fix (`4644407c`) did extra parsing. Sharing the checker's
+import-name filter with `impact` kept all 1,028 importer/file pairs from
+an unfiltered AST walk of 255 repository and 298 library files. In 12
+alternating rounds of eight `impact` commands, all 96 output pairs were
+byte-identical. The median paired time per round fell 5.54% including
+Python startup. `bounded_subprocess.py --scope scripts` rose 2.32%.
+
+Against `3c96cf53`, four in-process repository queries parsed 38 → 26
+files in total and took 15.59% less time. The `email`, `xml` and `asyncio`
+initializer queries found 32 more clients and took 9.50% longer.
+Two `importing_tests` queries selected the same tests and took 3.48%
+longer. These are median paired changes over 12 alternating rounds.
+
 ### Python identifier coverage
 
 Python normalizes identifiers before recording them in the AST. A search

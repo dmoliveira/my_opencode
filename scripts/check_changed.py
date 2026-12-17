@@ -135,21 +135,6 @@ def import_probe(data: bytes) -> bytes | None:
     return data if normalized == text else normalized.encode()
 
 
-def may_import(data: bytes, name: bytes) -> bool:
-    # Avoid parsing large scripts for "tool.py", scripts/tool or tool_suffix.
-    # Preserve dotted imports, explicit continuations and parenthesized lists.
-    if not name:
-        return True
-    start = data.find(name)
-    while start != -1:
-        end = start + len(name)
-        if ((start == 0 or data[start - 1] in b" \t\f\r\n(.,")
-                and (end == len(data) or data[end] in b" \t\f\r\n.),;#\\")):
-            return True
-        start = data.find(name, end)
-    return False
-
-
 def python_entrypoint(path: Path) -> bool:
     return (path.parent == Path("scripts") and path.suffix == ".py"
             or path.parent == Path("tests") and path.match("benchmark_*.py"))
@@ -157,6 +142,8 @@ def python_entrypoint(path: Path) -> bool:
 
 def import_candidates(target: Path, pending: set[Path], probes: dict[Path, bytes | None],
                       mentions: dict[Path, set[Path]]):
+    from code_context import may_import
+
     name = target.stem.encode() if target.name != "__init__.py" else b""
     paths = pending & mentions[target] if target in mentions else pending
     test = Path("tests") / f"test_{target.name}"
