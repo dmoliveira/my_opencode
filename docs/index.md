@@ -57,5 +57,7 @@ and [project skills](lean-tools.md#project-skills).
 
 [Changes on main](../CHANGELOG.md#unreleased) · [Latest release](https://github.com/dmoliveira/my_opencode/releases/latest) · [Release highlights](../CHANGELOG.md#published-highlights) · [Stable tags through v1.0.0](plan/v1.0.0-flow-milestones-changelog.md#stable-release-history)
 
-The repository tag [v1.0.0](plan/release-notes-2026-12-16-v1-0-0.md) introduced the
-V2 profile. It also preserves the [OpenCode 1.x guides and plans](https://github.com/dmoliveira/my_opencode/tree/v1.0.0/docs).
+- [v2.0.0](plan/release-notes-2026-12-17-v2-0-0.md) requires OpenCode 2.x and adds
+  six [Studio skills](studio-skills.md#enable), 3D previews and soundtrack mixing.
+- [v1.0.0](plan/release-notes-2026-12-16-v1-0-0.md) introduced the V2 profile.
+  It preserves the [OpenCode 1.x guides and plans](https://github.com/dmoliveira/my_opencode/tree/v1.0.0/docs).

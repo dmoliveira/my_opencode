@@ -1,6 +1,6 @@
 # v2.0.0 · Studio skills for games, science and delivery
 
-**Release candidate** · [Milestones](v2.0.0-flow-milestones-changelog.md) · [Release history](../../CHANGELOG.md#published-highlights)
+[GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v2.0.0) · [Milestones](v2.0.0-flow-milestones-changelog.md) · [Release history](../../CHANGELOG.md#published-highlights)
 
 Check whether a game matches its concept, a simulation agrees with a reference
 or a release works on the public site. Six optional skills bring those checks
@@ -56,6 +56,7 @@ and check that the fix preserves steering.
 ## Milestone Sources
 
 - [Timeline and commit ranges](v2.0.0-flow-milestones-changelog.md)
+- [All 224 commits since v1.0.0](https://github.com/dmoliveira/my_opencode/compare/v1.0.0...v2.0.0)
 - [Previous release](https://github.com/dmoliveira/my_opencode/releases/tag/v1.0.0)
 
 ## Included PRs
@@ -76,9 +77,14 @@ Selected starting points for each workflow:
 - #1024 · [Respect stop requests](https://github.com/dmoliveira/my_opencode/pull/1024)
 - #1045 · [Open manual idea pages sooner](https://github.com/dmoliveira/my_opencode/pull/1045)
 - #1046 · [Studio skills and live prompt checks](https://github.com/dmoliveira/my_opencode/pull/1046)
+- #1047 · [Release packaging](https://github.com/dmoliveira/my_opencode/pull/1047)
 
 ## Validation Evidence
 
+- `make release-check VERSION=2.0.0 BREAKING_CHANGE=1` passed, including
+  1,038 tests (5 skipped), selftest and the isolated OpenCode 2.5.1 install.
+  The [release build](https://github.com/dmoliveira/my_opencode/actions/runs/50164105110)
+  passed on the [tagged merge](https://github.com/dmoliveira/my_opencode/commit/6c74a4594e6bbdeec3d32a0c3cefa58267f9e434).
 - All 18 checks on [#1046](https://github.com/dmoliveira/my_opencode/pull/1046/checks)
   passed. The merge at `2a15fb7f` has the same tree as the tested head.
 - `python3 tests/benchmark_lean_prompt.py --studio` on OpenCode 2.5.1:

@@ -2,9 +2,10 @@
 
 [Check your setup](#check-your-setup) · [Choose a path](#choose-a-path) · [Missing a command?](#missing-a-command) · [Release history](../CHANGELOG.md#published-highlights)
 
-**`main` requires OpenCode 2.x.** The app and this repository have separate
-versions. The repository tag [v1.0.0](plan/release-notes-2026-12-16-v1-0-0.md)
-introduced the native V2 profile and was the last snapshot with OpenCode 1.x support.
+**[v2.0.0](plan/release-notes-2026-12-17-v2-0-0.md) and `main` require OpenCode 2.x.**
+The app and this repository have separate versions. The repository tag
+[v1.0.0](plan/release-notes-2026-12-16-v1-0-0.md) introduced the native V2
+profile and was the last snapshot with OpenCode 1.x support.
 
 ## Check your setup
 
@@ -36,6 +37,8 @@ git tag --points-at HEAD
 
 Already using V2 from `v1.0.0`? Run `make lean-refresh BASE=cb0307d7`
 to preview the workflow changes. The refresh understands the earlier split profile.
+To add [Studio skills](studio-skills.md#enable), point the project's `skills`
+array at the group you want in your updated checkout.
 
 **Verify V2:** run `opencode debug agents --standalone` in a neutral
 directory and in your project. Look for `build` and `reviewer`. Then
@@ -45,7 +48,7 @@ or reports a clean checkout. It doesn’t run tests.
 ## From v0.4.x to v1.0.0
 
 The [v1.0.0 tag](https://github.com/dmoliveira/my_opencode/tree/v1.0.0) kept
-the old command catalog as an option. `main` removed the V1 installer, gateway,
+the old command catalog as an option. v2.0.0 removed the V1 installer, gateway,
 sidebar, agent pack, templates and session repair tools.
 
 1. Inspect `~/.config/opencode/my_opencode` and `~/.config/opencode/opencode.json`.

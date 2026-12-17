@@ -7,11 +7,20 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
-## v2.0.0 - candidate
+[Changes since v2.0.0](https://github.com/dmoliveira/my_opencode/compare/v2.0.0...main)
+
+## Published highlights
+
+[Studio skills](#v200---2026-12-17) · [Lean V2](#v100---2026-12-16) · [Session recovery](#v0422---2026-04-18) · [Review and delivery](#v041---2026-03-01) · [CLI and planning](#v030---2026-02-19) · [First release](#v010---2026-02-11)
+
+Dates use GitHub publication time in UTC. See the [latest release](https://github.com/dmoliveira/my_opencode/releases/latest)
+for the current tag and the [field guide](docs/index.md) for setup.
+
+## v2.0.0 - 2026-12-17
 
 **Breaking change:** this is the first OpenCode 2.x-only release. Check the
 [upgrade guide](docs/upgrade.md) before updating a linked installation.
-[Release notes](docs/plan/release-notes-2026-12-17-v2-0-0.md) · [Milestones](docs/plan/v2.0.0-flow-milestones-changelog.md)
+[Release notes](docs/plan/release-notes-2026-12-17-v2-0-0.md) · [GitHub release](https://github.com/dmoliveira/my_opencode/releases/tag/v2.0.0) · [Milestones](docs/plan/v2.0.0-flow-milestones-changelog.md)
 
 - **Added:** [Studio skills](docs/studio-skills.md) for game art and playtesting,
   scientific validation and benchmarks, and QA and Pages verification. Load
@@ -120,14 +129,7 @@ Repository tags and OpenCode CLI versions are independent.
   Combine local music, effects and narration into one WAV, setting the start time
   and gain for each track. [#951](https://github.com/dmoliveira/my_opencode/pull/951)
 
-[Changes since v1.0.0](https://github.com/dmoliveira/my_opencode/compare/v1.0.0...main)
-
-## Published highlights
-
-[Lean V2](#v100---2026-12-16) · [Session recovery](#v0422---2026-04-18) · [Review and delivery](#v041---2026-03-01) · [CLI and planning](#v030---2026-02-19) · [First release](#v010---2026-02-11)
-
-Dates use GitHub publication time in UTC. See the [latest release](https://github.com/dmoliveira/my_opencode/releases/latest)
-for the current tag and the [field guide](docs/index.md) for setup.
+[Compare v1.0.0 → v2.0.0](https://github.com/dmoliveira/my_opencode/compare/v1.0.0...v2.0.0)
 
 ## v1.0.0 - 2026-12-16
 

@@ -38,7 +38,7 @@ to preview the checks for your branch without running them.
 
 ## 🆕 What’s new
 
-- **[v2.0.0](docs/plan/release-notes-2026-12-17-v2-0-0.md) · Candidate** — six optional [Studio skills](docs/studio-skills.md), 3D previews and soundtrack mixing. Requires OpenCode 2.x. [Upgrade guide](docs/upgrade.md)
+- **[v2.0.0](docs/plan/release-notes-2026-12-17-v2-0-0.md)** — six optional [Studio skills](https://dmoliveira.github.io/my_opencode/#studio-skills), 3D previews and soundtrack mixing. Requires OpenCode 2.x. [Upgrade guide](docs/upgrade.md)
 - **[v1.0.0](docs/plan/release-notes-2026-12-16-v1-0-0.md)** — the first repository release with the native V2 profile and the last with OpenCode 1.x support. [Check linked installations before updating](docs/upgrade.md#from-v04x-to-v100).
 
 ## Contributing

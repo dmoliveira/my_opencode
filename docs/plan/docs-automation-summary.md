@@ -14,7 +14,7 @@ See [deployment runs](https://github.com/dmoliveira/my_opencode/actions/workflow
 
 ## Workflow configuration
 
-- generated_at_utc: 2026-12-16T07:56:11Z
+- generated_at_utc: 2026-12-17T21:43:25Z
 - publication_target_coverage: 3/3
 - target_wiki_sync_job: ok
 - target_pages_deploy_job: ok
@@ -26,13 +26,13 @@ See [deployment runs](https://github.com/dmoliveira/my_opencode/actions/workflow
 Only dated notes with a matching GitHub release link are counted.
 
 - index_source: docs/plan/release-notes-YYYY-MM-DD-vX-Y-Z.md
-- indexed_release_count: 23
-- latest_indexed_release: v1.0.0
+- indexed_release_count: 24
+- latest_indexed_release: v2.0.0
 
 ### Most recent
 
+- v2.0.0
 - v1.0.0
 - v0.4.22
 - v0.4.21
 - v0.4.19
-- v0.4.18
