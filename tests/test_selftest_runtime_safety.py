@@ -118,9 +118,9 @@ class SelftestRuntimeSafetyTest(unittest.TestCase):
     def external_state(self) -> dict[str, tuple[bytes, int, int, int]]:
         return self.path_state(self.paths)
 
-    def run_python(self, program: str, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_python(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, "-c", program, *args],
+            [sys.executable, *args],
             cwd=self.root,
             env=self.env,
             stdin=subprocess.DEVNULL,
@@ -171,7 +171,7 @@ class SelftestRuntimeSafetyTest(unittest.TestCase):
             "'listing_exit': listing.returncode, 'listing_stdout': listing.stdout, "
             "'listing_stderr': listing.stderr}))\n"
         )
-        result = self.run_python(program, str(owned), str(plan))
+        result = self.run_python("-c", program, str(owned), str(plan))
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report["exit"], 0, report["stderr"])
@@ -200,26 +200,11 @@ class SelftestRuntimeSafetyTest(unittest.TestCase):
         self.assertEqual(self.checkout_before, self.path_state(self.checkout_paths))
 
     def test_main_binds_paths_before_first_child_fixture(self) -> None:
-        program = (
-            "import json, os\n"
-            "from pathlib import Path\n"
-            "import selftest\n"
-            "class StopBeforeChildren(Exception): pass\n"
-            "def before_config(*args, **kwargs):\n"
-            "  print(json.dumps({name: os.environ.get(name) for name in "
-            "('MY_OPENCODE_CLAIMS_PATH', 'MY_OPENCODE_AGENT_POOL_PATH', 'MY_OPENCODE_AUDIT_PATH', "
-            "'MY_OPENCODE_WORKFLOW_STATE_PATH', 'MY_OPENCODE_DAEMON_STATE_PATH', "
-            "'MY_OPENCODE_DELIVERY_STATE_PATH', 'MY_OPENCODE_TASK_GRAPH_PATH', "
-            "'MY_OPENCODE_TASK_GRAPH_LOCK_PATH', 'MY_OPENCODE_BG_DIR')}))\n"
-            "  raise StopBeforeChildren()\n"
-            "selftest.shutil.copy2 = before_config\n"
-            "try: selftest.main()\n"
-            "except StopBeforeChildren: pass\n"
-        )
-        result = self.run_python(program)
+        names = (*STATE_VARS, GRAPH_LOCK_VAR, BG_VAR)
+        result = self.run_python(str(ROOT / "tests/fixtures/selftest_setup.py"), *names)
         self.assertEqual(result.returncode, 0, result.stderr)
-        bindings = json.loads(result.stdout)
-        for name in (*STATE_VARS, GRAPH_LOCK_VAR, BG_VAR):
+        bindings = json.loads(result.stdout)["values"]
+        for name in names:
             self.assertIsInstance(bindings[name], str)
             path = Path(bindings[name])
             self.assertTrue(path.is_relative_to(self.tmp), path)

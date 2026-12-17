@@ -66,9 +66,9 @@ class SelftestEnvironmentSafetyTest(unittest.TestCase):
             for name, path in self.paths.items()
         }
 
-    def run_python(self, program: str, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_python(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, "-c", program, *args],
+            [sys.executable, *args],
             cwd=self.root,
             env=self.env,
             stdin=subprocess.DEVNULL,
@@ -108,29 +108,12 @@ class SelftestEnvironmentSafetyTest(unittest.TestCase):
             "assert meta.exists()\n"
             "thread.join()\n"
         )
-        result = self.run_python(program, str(self.root / "bg"))
+        result = self.run_python("-c", program, str(self.root / "bg"))
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_main_rebinds_environment_before_child_fixtures(self) -> None:
         names = (*UNTRUSTED_VARS, *XDG_VARS, "HOME", "TMPDIR", "MY_OPENCODE_CLAIMS_PATH")
-        program = (
-            "import json, os, tempfile\n"
-            "from pathlib import Path\n"
-            "import selftest\n"
-            "class StopBeforeChildren(Exception): pass\n"
-            "def before_config(*args, **kwargs):\n"
-            f"  values = {{name: os.environ.get(name) for name in {names!r}}}\n"
-            "  print(json.dumps({'values': values, 'tempfile_dir': tempfile.gettempdir(), "
-            "'xdg_runtime_exists': Path(values['XDG_RUNTIME_DIR']).is_dir()}))\n"
-            "  raise StopBeforeChildren()\n"
-            "def unexpected_child(*args, **kwargs):\n"
-            "  raise AssertionError('selftest started a child before the environment probe')\n"
-            "selftest.subprocess.Popen = unexpected_child\n"
-            "selftest.load_json_file = before_config\n"
-            "try: selftest.main()\n"
-            "except StopBeforeChildren: pass\n"
-        )
-        result = self.run_python(program)
+        result = self.run_python(str(ROOT / "tests/fixtures/selftest_setup.py"), *names)
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
         values = report["values"]
@@ -165,7 +148,7 @@ class SelftestEnvironmentSafetyTest(unittest.TestCase):
             "print(json.dumps({"
             "'autopilot': result.get('result'), 'runtime': result.get('runtime_path')}))\n"
         )
-        result = self.run_python(program, str(owned), str(home), str(config), str(locks))
+        result = self.run_python("-c", program, str(owned), str(home), str(config), str(locks))
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report["autopilot"], "PASS")
