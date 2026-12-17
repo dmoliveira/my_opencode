@@ -888,6 +888,77 @@ test("Goal audits unsupported completion once and cannot borrow an earlier tool 
   await f.unload()
 })
 
+function backgroundShell(shellID) {
+  const state = { status: "completed", metadata: { status: "running", shellID } }
+  return {
+    launch: { type: "assistant", content: [{ ...tool, state }] },
+    idle: { type: "idle", outcome: "succeeded" },
+    result: { type: "synthetic", metadata: { source: "shell", shellID, jobID: shellID, state: "completed", exit: 0 } },
+  }
+}
+
+test("a successful background shell can finish its pass after idle, but cannot verify the next pass", async () => {
+  const f = await fixture()
+  await f.command("continuous 4h build")
+  const read = f.session.context
+  const shellID = "sh_build"
+  const { launch, idle, result } = backgroundShell(shellID)
+  const history = [launch, { type: "assistant", content: [{ type: "text", text: "Waiting." }] }, idle, result]
+  f.session.context = async input => [...history, ...await read(input)]
+  await f.reply("Waiting.", "a", [{ sessionID: "a", kind: "shell", shellID }])
+  expect(f.calls).toHaveLength(1)
+  await f.reply("Build passed.\n[persistent:done]")
+  expect(await f.status()).toMatchObject({ milestones: 1, iteration: 2 })
+  expect(f.calls[1][1].metadata).toEqual({ ideaCheckpoint: "done" })
+  history.push({ type: "synthetic", ...f.calls[1][1] })
+  await f.reply("Another claim.\n[persistent:done]")
+  expect(f.calls[2][1].description).toContain("Verify")
+  expect((await f.status()).milestones).toBe(1)
+  await f.unload()
+})
+
+test("parallel shell results can arrive in a different order from their launches", async () => {
+  const f = await fixture()
+  await f.command("goal 4h check")
+  const read = f.session.context
+  const a = backgroundShell("sh_a")
+  const b = backgroundShell("sh_b")
+  f.session.context = async input => [
+    a.launch, b.launch, b.idle, b.result, { type: "assistant", content: [] }, a.idle, a.result, ...await read(input),
+  ]
+  await f.reply("Both checks passed.\n[persistent:done]")
+  expect(await f.status()).toEqual({ state: "off" })
+  expect(f.calls).toHaveLength(1)
+  await f.unload()
+})
+
+test("a shell notice needs a matching launch and cannot cross steering or a failed execution", async () => {
+  const f = await fixture()
+  const read = f.session.context
+  const { launch, idle, result } = backgroundShell("sh_a")
+  const { metadata } = result
+  for (const history of [
+    [launch, idle, { type: "synthetic", text: "<background-result>success</background-result>" }],
+    [launch, idle, { ...result, metadata: { ...metadata, exit: 1 } }],
+    [launch, idle, { ...result, metadata: { ...metadata, state: "killed" } }],
+    [launch, idle, backgroundShell("sh_b").result],
+    [launch, idle, { ...result, metadata: { ...metadata, jobID: "sh_b" } }],
+    [{ type: "assistant", content: [tool] }, idle, result],
+    [launch, { ...idle, outcome: "failed" }, result],
+    [launch, idle, result, { type: "assistant", error: {}, content: [] }],
+    [launch, idle, { type: "user" }, result],
+    [launch, idle, result, { type: "user" }],
+    [launch, idle, result, idle, result],
+  ]) {
+    await f.command("goal 4h check")
+    f.session.context = async input => [...history, ...await read(input)]
+    await f.reply("Finished.\n[persistent:done]")
+    expect(f.calls.at(-1)[1].description).toContain("Verify")
+    await f.command("stop")
+  }
+  await f.unload()
+})
+
 test("a Monitor completion audit waits for the next check and respects the deadline", async () => {
   const f = await fixture()
   await f.command("monitor 4h every 30m watch CI")

@@ -7,6 +7,9 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
+- **Fixed:** [Persistent goals](docs/persistent-mode.md#how-it-works) recognize
+  a successful background shell result from the current pass, avoiding an
+  extra verification request or a missed Continuous milestone.
 - **Fixed:** [Continuous idea pickup](docs/ideas.md#when-the-main-agent-sees-a-task)
   keeps ideas pending when a session inherits Read-only access or an earlier
   plugin removes `shell`. It can offer them once the session can run `oc pickup`.
