@@ -485,6 +485,12 @@ Report recall and noise separately: aggregate passes can hide lost bugs.
 `visible` means a specific changed line appeared in a successful tool result,
 not that the model understood it or saw all relevant context.
 
+`failed_by_tool` breaks down failed calls by tool name. `failed_only_turns`
+counts turns that attempted tools but got no successful result. Two failed
+calls in one turn count once; a failed shell call alongside a successful
+read counts as a failure but not a lost turn. Both fields are `null` for
+older runs that recorded only the total.
+
 This is a pilot, not a default-selection gate. Grow toward 20 verified
 introducing PRs and 20 comparable controls. Reserve about a third outside
 tuning, repeat the unchanged baseline to estimate variability, then compare
@@ -512,6 +518,11 @@ The candidate saw the target lines for #834 and #861 but missed both
 defects. Strict evaluation failed: 11 more turns, 20 more calls, 106,136
 more tokens and 45.302 more seconds at the same 3/6 passes. Uncached
 input rose on every case. Prices were unavailable. Keep the rule experimental.
+
+Replaying the 12 archived trials identified six denied shell calls per
+arm. Each occupied a separate turn without a successful tool result.
+Eleven attempted Git commands and one attempted `ls` and `sed`. All 24
+`read` calls succeeded. The replay reproduced the usage and scores above.
 
 ### Local navigation
 
