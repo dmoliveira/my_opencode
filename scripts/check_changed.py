@@ -345,6 +345,9 @@ def checks(paths: set[str], *, explain: bool = False) -> list[list[str]]:
             plan.append([PYTHON, f"scripts/{check}.py"])
         if sources:
             plan.append([PYTHON, "-m", "py_compile", *sorted(sources)])
+            scripts = sorted(path for path in sources if path.startswith("scripts/"))
+            if scripts:
+                plan.append([PYTHON, "scripts/check_config_writer_inventory.py", "--scripts", *scripts])
         if tests:
             plan.append([PYTHON, "scripts/isolated_unittest.py", *sorted(tests)])
     if paths & RUNTIME_INPUTS:
@@ -379,6 +382,8 @@ def summary(commands: list[list[str]]) -> str:
             labels.append("make " + command[1])
         elif command[:3] == [PYTHON, "-m", "py_compile"]:
             labels.append("compile " + count(len(command) - 3, "file"))
+        elif command[:2] == [PYTHON, "scripts/check_config_writer_inventory.py"]:
+            labels.append("writer inventory")
         elif command[:2] == [PYTHON, "scripts/isolated_unittest.py"]:
             labels.append("unittest " + count(len(command) - 2, "file"))
         elif len(command) == 2 and command[0] == PYTHON and command[1].endswith("_check.py"):
