@@ -152,6 +152,34 @@ class ChangedChecksTest(unittest.TestCase):
             files[Path("tests/test_batch.py")] = b"argv = ['tests/benchmark_count.py'\n"
             self.assertIsNone(check_changed.importing_tests(sources))
 
+    def test_indirect_cli_checks_require_a_script_launch(self):
+        files = {
+            Path("scripts/value.py"): b"LIMIT = 1\n",
+            Path("scripts/helper.py"): b"from value import LIMIT\n",
+            Path("scripts/command.py"): b"import helper\n",
+            Path("tests/test_search.py"): (
+                b"import subprocess, sys\nSCRIPT = ROOT / 'scripts' / 'command.py'\n"
+                b"def run(*args): return subprocess.run([sys.executable, '-B', str(SCRIPT), *args])\n"
+            ),
+            Path("tests/test_cached.py"): (
+                b"import sys\n# from value import LIMIT\nargv = (sys.executable, './scripts/command.py')\n"
+            ),
+            Path("tests/test_direct.py"): b"names = ['value.py', 'command.py']\n",
+            Path("tests/test_inventory.py"): b"names = ['command.py']\n",
+            Path("tests/test_module.py"): b"note = 'command.py'\nargv = [sys.executable, '-I', '-m', 'unrelated']\n",
+            Path("tests/test_inline.py"): b"note = 'command.py'\nargv = [sys.executable, '-c', code]\n",
+            Path("tests/test_comment.py"): b"# 'command.py'\nargv = [sys.executable, 'other_command.py']\n",
+            Path("tests/test_other.py"): b"note = 'command.py'\nargv = [sys.executable, 'other.py', note]\n",
+            Path("tests/test_path.py"): b"note = 'command.py'\nargv = [sys.executable, str(ROOT / 'other.py')]\n",
+            Path("tests/test_opaque.py"): b"note = 'command.py'\nargv = [sys.executable, *args]\n",
+        }
+        with patch.object(check_changed, "import_sources", return_value=files):
+            self.assertEqual(check_changed.importing_tests({"scripts/value.py"}), (
+                {"tests/test_direct.py"}, {"tests/test_search.py", "tests/test_cached.py"},
+            ))
+            files[Path("tests/test_search.py")] = b"argv = [sys.executable, 'scripts/command.py'\n"
+            self.assertIsNone(check_changed.importing_tests({"scripts/value.py"}))
+
     def test_indirect_consumers_include_cli_siblings_and_follow_helpers_through_cycles(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory).resolve()

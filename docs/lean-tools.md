@@ -136,8 +136,14 @@ A test can also run a CLI or inspect its source without importing it.
 For each edited script, the checker looks for its filename as a string
 literal in `test_*.py`, such as `"git_diff_paths.py"`,
 `"scripts/git_diff_paths.py"` or `"./scripts/git_diff_paths.py"`.
-A matching name can also select a mock. The filename check applies
-only to edited scripts. Import checks still follow indirect dependencies.
+A matching name can also select a mock.
+
+For a script that **imports** the edited code, the checker looks for a
+Python command such as `[sys.executable, "-B", str(SCRIPT)]` in a test.
+It prefers a filename in the script argument. If that argument uses a
+variable, it looks for the filename elsewhere in the test file, which
+can include unrelated fixtures. A filename alone, `python -c` or
+`python -m` does not establish a script launch.
 After editing a widely shared module, preview the extra direct and
 indirect test counts with `/check local plan`.
 
