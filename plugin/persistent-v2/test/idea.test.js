@@ -448,6 +448,43 @@ test("explicit pickup checks exact session receipts even if unrelated history is
   f.unload()
 })
 
+test("a decisive match skips the label queue; a later offer can still need it", async () => {
+  const f = await fixture()
+  const later = { ...row, id: "task_8", priority: "P2" }
+  f.tracker.existing = async () => [row.id, later.id]
+  await f.send(text)
+  const queries = []
+  f.tracker.queue = async label => {
+    queries.push(label ?? "all")
+    return { rows: label ? [later] : [row], more: !label }
+  }
+  expect(await f.send("status")).toContain("P1 task_7")
+  expect(await f.turn("done")).toContain("oc pickup --task task_7")
+  expect(queries).toEqual(["all", "all"])
+  // A previous offer is a weaker status match than an unoffered ready idea.
+  expect(await f.send("status")).toContain("P2 task_8")
+  expect(await f.turn("done")).toContain("oc pickup --task task_8")
+  expect(queries.slice(2)).toEqual(["all", "idea", "all", "idea"])
+  f.unload()
+})
+
+test("default pickup can use the first ready match despite an older missing link", async () => {
+  const f = await fixture()
+  f.status.state = "off"
+  f.tracker.existing = async () => [row.id, "task_8"]
+  await f.send(text)
+  const queries = []
+  f.tracker.queue = async label => {
+    queries.push(label ?? "all")
+    return { rows: label ? [] : [row], more: !label }
+  }
+  expect(await f.send("pickup")).toContain("Offered task_7")
+  expect(queries).toEqual(["all"])
+  expect(await f.send("pickup")).toContain("No new ready")
+  expect(queries.slice(1)).toEqual(["all", "idea"])
+  f.unload()
+})
+
 test("covered checkpoints keep truncated pointers and fall back when a task moves out of view", async () => {
   const f = await fixture()
   f.tracker.existing = async () => [row.id]
