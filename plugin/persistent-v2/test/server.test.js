@@ -93,9 +93,9 @@ async function fixture(storage = new Map(), now = start, directory = "/work", pr
     list: () => rpc.list({}, { signal: new AbortController().signal }),
     command: (text, sessionID = "a") =>
       commands.get("persistent")({ sessionID, prompt: { text }, delivery: "steer" }),
-    context(sessionID = "a", name = "context") {
+    context(sessionID = "a", name = "context", messages = []) {
       const system = []
-      for (const hook of hooks[name]) hook({ sessionID, system, tools: {} })
+      for (const hook of hooks[name]) hook({ sessionID, system, tools: {}, messages })
       return system
     },
     reply(text, sessionID = "a", background = [], finish = "stop", id = `msg_${++replies}`) {
@@ -885,6 +885,59 @@ test("Goal audits unsupported completion once and cannot borrow an earlier tool 
   await f.command("resume")
   await f.reply("Evidence: version in the published manifest matches the tag.\n[persistent:done]")
   expect(await f.status()).toEqual({ state: "off" })
+  await f.unload()
+})
+
+const compacted = { type: "compaction", status: "completed", reason: "auto", summary: "The tests passed." }
+const toolStep = [
+  { role: "assistant", id: "msg_check", content: [{ type: "tool-call", name: "shell", id: "check" }] },
+  { role: "tool", content: [{ type: "tool-result", name: "shell", id: "check", result: { type: "text", value: "OK" } }] },
+]
+const failedRead = { role: "tool", content: [{ type: "tool-result", name: "read", id: "file", result: { type: "error" } }] }
+
+test("an automatic compaction can preserve a verified step for just its own pass in either event order", async () => {
+  for (const [early, messages] of [
+    [false, toolStep], [true, [...toolStep, failedRead]],
+    [false, [...toolStep, { role: "assistant", id: "msg_read" }, failedRead]],
+  ]) {
+    const f = await fixture()
+    const read = f.session.context
+    f.session.context = async input => [compacted, ...await read(input)]
+    await f.command("continuous 4h check")
+    const success = () => f.event("session.tool.success", { assistantMessageID: "msg_check", id: "check" })
+    if (early) await success()
+    f.context("a", "compaction", messages)
+    if (!early) await success()
+    f.context()
+    await f.reply("First check.\n[persistent:done]")
+    expect(f.calls.at(-1)[1].metadata).toEqual({ ideaCheckpoint: "done" })
+    expect(JSON.stringify([...f.storage])).not.toContain("msg_check")
+    await f.reply("Another claim.\n[persistent:done]")
+    expect(f.calls.at(-1)[1].description).toContain("Verify")
+    expect((await f.status()).milestones).toBe(1)
+    await f.unload()
+  }
+})
+
+test("a summary needs a matching completed step and cannot bypass a new input or failed turn", async () => {
+  const f = await fixture()
+  const read = f.session.context
+  for (const { step = toolStep, message = compacted, extra = [], success = {}, steer } of [
+    { step: [] }, { step: [toolStep[0], failedRead] }, { step: [...toolStep, { role: "user" }] },
+    { success: { assistantMessageID: "msg_other" } }, { success: { metadata: { status: "running" } } },
+    { message: { ...compacted, reason: "manual" } }, { message: { ...compacted, status: "failed" } },
+    { extra: [{ type: "user" }] }, { extra: [{ type: "synthetic" }] },
+    { extra: [{ type: "assistant", error: {}, content: [] }] }, { steer: true },
+  ]) {
+    await f.command("goal 4h check")
+    f.session.context = async input => [message, ...extra, ...await read(input)]
+    await f.event("session.tool.success", { assistantMessageID: "msg_check", id: "check", ...success })
+    f.context("a", "compaction", step)
+    if (steer) await f.event("session.inbox.enqueued", { item: { type: "user" } })
+    await f.reply("Finished.\n[persistent:done]")
+    expect(f.calls.at(-1)[1].description).toContain("Verify")
+    await f.command("stop")
+  }
   await f.unload()
 })
 
