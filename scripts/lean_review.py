@@ -189,6 +189,12 @@ def batch_patches(diff: list[str], paths: list[str]) -> tuple[bytes, dict[str, b
         return patch, {}
     if len(raw) > limit and parts and len(parts[-1]) <= SAMPLE_LIMIT:
         parts.pop()  # incomplete even for a sample; fetch it separately
+    if len(raw) <= limit:
+        # The diff line already names both paths. For ordinary text edits,
+        # spend the preview budget on hunks instead of hashes and repeated
+        # names. Keep the original parts for sampling if it still won't fit.
+        patch = re.sub(rb"(?m)^(diff --git .+\n)index [0-9a-f]+\.\.[0-9a-f]+ 100(?:644|755)\n"
+                       rb"--- .+\n\+\+\+ .+\n(?=@@ -\d)", rb"\1", patch)
     return patch, dict(zip(ordered, parts, strict=False))
 
 

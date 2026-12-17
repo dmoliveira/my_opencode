@@ -174,6 +174,29 @@ class ReviewTest(unittest.TestCase):
         self.assertNotIn("excluded content", output)
         self.assertLessEqual(len(output.encode()), 12000)
 
+    def test_compact_batch_fits_all_edits_and_preserves_non_text_headers(self):
+        names = [f"edit{i:02}" for i in range(28)] + ["quoted\nname", "removed", "script"]
+        for name in names:
+            (self.repo / name).write_text("before\n")
+        (self.repo / "binary").write_bytes(b"\0before")
+        self.git("add", "--", ".")
+        self.git("commit", "-qm", "base")
+        for name in names:
+            (self.repo / name).write_text("after\n")
+        (self.repo / "removed").unlink()
+        (self.repo / "new").write_text("created\n")
+        (self.repo / "binary").write_bytes(b"\0after")
+        self.git("add", "--", ".")
+        self.git("update-index", "--chmod=+x", "--", "script")
+
+        output = self.view("staged")
+        self.assertNotIn("partial preview", output)
+        self.assertEqual(output.count("+after\n"), 30)
+        self.assertIn(r'diff --git "a/quoted\nname" "b/quoted\nname"', output)
+        for notice in ("new file mode", "deleted file mode", "new mode 100755", "Binary files"):
+            self.assertIn(notice, output)
+        self.assertIn("--- a/edit00", self.view("staged", "file", "2"))
+
     def test_balances_files_and_expands_only_the_selected_staged_hunk(self):
         source = self.repo / "z.py"
         source.write_text("old\n" + "unchanged\n" * 12 + "last\n")
