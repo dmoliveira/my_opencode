@@ -161,6 +161,43 @@ class ReviewTest(unittest.TestCase):
         self.assertLessEqual(len(output.splitlines()), 220)
         self.assertLessEqual(len(output.encode()), 12000)
 
+    def test_untracked_sample_skips_a_replacement_between_inspection_and_open(self):
+        sample = runpy.run_path(str(HELPER))["untracked_sample"]
+        item = self.repo / "item"
+        item.write_text("first\n")
+        replacement = self.repo / "other"
+        replacement.write_text("later\n")
+        real_open = os.open
+
+        def replace_then_open(path, flags):
+            replacement.replace(item)
+            return real_open(path, flags)
+
+        with chdir(self.repo):
+            with patch.object(os, "open", replace_then_open):
+                self.assertIn(b"non-regular; skipped", sample("item", {}))
+            self.assertEqual(sample("item", {}), b"later\n")
+
+    def test_untracked_sample_skips_linked_ancestors_and_hard_links(self):
+        sample = runpy.run_path(str(HELPER))["untracked_sample"]
+        real_open = os.open
+
+        def link_then_open(path, flags):
+            # Preserve the file identity: only the path to it changes.
+            Path("dir").rename("moved")
+            Path("dir").symlink_to("moved")
+            return real_open(path, flags)
+
+        with chdir(self.repo):
+            Path("dir").mkdir()
+            Path("dir/file").write_text("ordinary\n")
+            with patch.object(os, "open", link_then_open):
+                self.assertIn(b"non-regular; skipped", sample("dir/file", {}))
+            self.assertIn(b"non-regular; skipped", sample("dir/file", {}))
+            self.assertEqual(sample("moved/file", {}), b"ordinary\n")
+            Path("other").hardlink_to("moved/file")
+            self.assertIn(b"non-regular; skipped", sample("moved/file", {}))
+
     def test_replaced_file_never_selects_a_filtered_descendant(self):
         node = self.repo / "node"
         node.write_text("old\n")

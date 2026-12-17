@@ -16,6 +16,7 @@ from bisect import bisect_left
 GIT = ["git", "--no-pager", "--no-optional-locks", "--literal-pathspecs",
        "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
 ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1")
+NOFOLLOW_ANY = getattr(os, "O_NOFOLLOW_ANY", 0)
 PATH_LIMIT = 2_000_000
 PAGE_SIZE = 40
 SAMPLE_LIMIT = 16 * 1024
@@ -156,15 +157,33 @@ def overlaps_directory(path: str, ordered: list[str]) -> bool:
     return i < len(ordered) and ordered[i].startswith(prefix)
 
 
-def new_file(path: str) -> bytes:
-    from pathlib import Path
+def open_untracked(path: str) -> int:
+    """Refuse linked ancestors even when a directory changes during the preview."""
+    flags = os.O_RDONLY | os.O_NONBLOCK
+    if NOFOLLOW_ANY or os.sep not in path:
+        return os.open(path, flags | (NOFOLLOW_ANY or os.O_NOFOLLOW))
+    first, *parents, name = path.split(os.sep)
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(first, directory_flags)
+    try:
+        for part in parents:
+            child = os.open(part, directory_flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        return os.open(name, flags | os.O_NOFOLLOW, dir_fd=directory)
+    finally:
+        os.close(directory)
 
-    file = Path(path)
-    if file.resolve() != Path.cwd() / file or not stat.S_ISREG(file.lstat().st_mode):
-        raise ValueError("non-regular file")
-    with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+
+def new_file(path: str) -> bytes:
+    if os.path.isabs(path) or ".." in path.split(os.sep):
+        raise ValueError("expected a relative path")
+    before = os.lstat(path)
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+        raise ValueError("not a standalone file")
+    with os.fdopen(open_untracked(path), "rb") as stream:
         metadata = os.fstat(stream.fileno())
-        if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+        if not os.path.samestat(before, metadata) or not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
             raise ValueError("not a standalone file")
         data = stream.read(8193)
     if b"\0" in data:
