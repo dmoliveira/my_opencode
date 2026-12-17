@@ -52,7 +52,9 @@ In crowded previews, long additions and deletions yield space to later hunks
 at a line break. Hard limits can still cut a line. Git provides one line of
 context. A clipped hunk marked `[samples]` shows
 removed and added lines that may not be adjacent. Use `file N hunk M` to
-read the hunk in order. Expansion scans at most 256 KiB per tracked file.
+read the hunk in order. `[selected hunk complete]` applies only to that
+hunk. Other hunks or files may still need review. Expansion scans at most
+256 KiB per tracked file.
 **Check reported gaps** before treating a review as complete.
 
 The helper reads selectors from the child request through the local V2 API;
