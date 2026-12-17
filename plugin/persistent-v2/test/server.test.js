@@ -1012,6 +1012,42 @@ test("a compacted launch needs the same shell, call, step and pass as the succes
   await f.unload()
 })
 
+test("a running job cannot postpone a stop acknowledgement or a request for input", async () => {
+  const f = await fixture()
+  const jobs = [{ sessionID: "a", kind: "shell", shellID: "sh_build" }]
+  await f.command("continuous 4h build")
+  await f.reply("Started.\n[persistent:continue]", "a", jobs)
+  await f.event("session.inbox.enqueued", { item: { type: "user" } })
+  await f.reply("Stopped as requested.\n[persistent:stop]", "a", jobs)
+  expect(await f.status()).toEqual({ state: "off" })
+  await f.reply("Build finished.\n[persistent:continue]")
+  expect(f.calls).toHaveLength(1)
+
+  await f.command("monitor 4h check")
+  await f.reply("Choose a target.\n[persistent:blocked]", "a", jobs)
+  await f.reply("Build finished.\n[persistent:continue]")
+  expect(await f.status()).toMatchObject({ state: "paused", activity: "Input needed" })
+  expect(f.calls).toHaveLength(2)
+  await f.advance(minute)
+  await f.command("resume")
+  expect(await f.status()).toMatchObject({ state: "active", deadline: start + 4 * hour })
+  await f.unload()
+})
+
+test("background work still defers ordinary, unfinished and ambiguous reports", async () => {
+  const f = await fixture()
+  await f.command("continuous 4h build")
+  const jobs = [{ sessionID: "a", kind: "shell", shellID: "sh_build" }]
+  for (const report of ["Waiting.", "Done.\n[persistent:done]", "Later.\n[persistent:wait 5m]",
+    "[persistent:stop]\nNot the last line.", "[persistent:stop]\n[persistent:blocked]"]) {
+    await f.reply(report, "a", jobs)
+  }
+  await f.reply("[persistent:stop]", "a", jobs, "length")
+  expect(await f.status()).toMatchObject({ state: "active", iteration: 1, milestones: 0, activity: "Waiting for shell" })
+  expect(f.calls).toHaveLength(1)
+  await f.unload()
+})
+
 test("a successful background shell can finish its pass after idle, but cannot verify the next pass", async () => {
   const f = await fixture()
   await f.command("continuous 4h build")
