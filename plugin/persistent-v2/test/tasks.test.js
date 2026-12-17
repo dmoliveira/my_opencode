@@ -65,7 +65,7 @@ JSON
       insert into event values (1,'task_4','task','failed','2026-12-10T02:25:00Z','private reason');
       insert into event values (2,'task_4','task','updated','2026-12-13T02:25:00Z','private update');
     `)
-    await run({ browse, counts, ctx, db, storage, install, oc, database, directory })
+    await run({ browse, counts, ctx, db, storage, install, oc, database, directory, settings })
   } finally {
     db.close()
     await rm(directory, { recursive: true, force: true })
@@ -121,6 +121,32 @@ test.concurrent("both kinds of sessions use scoped evidence and exact ID tokens,
     storage.delete("offers/ses_fixture/task_2")
     storage.set("handled/ses_fixture/task_2", { store: identity, offered: true })
     expect(await ids("session")).toEqual(["task_1", "task_2"])
+  }))
+
+test.concurrent("pending checks readiness but only waits for Persistent on pages with automatic offers", () =>
+  fixture(async ({ ctx, db, storage, database, settings }) => {
+    db.exec(`insert into task(id, priority, labels) values
+      ('task_7','P2','["idea"]'), ('task_8','P3','[]'), ('task_9','P1','[]')`)
+    storage.set("offers/ses_fixture/task_8", "store")
+    storage.set("handled/ses_fixture/task_9", { store: "store", offered: true })
+    let checks = 0
+    ctx.rpc = () => ({ status: async () => { checks++; return { state: "active", mode: "continuous", access: "read-only" } } })
+    const rows = db.query("select id, priority, status from task").all().map(row => ({ ...row, ready: true }))
+    const store = { scope, database, identity: "store", queue: async () => ({ rows, more: false }) }
+    const reader = taskReader(ctx, settings, id => id, async () => store)
+    const page = async priority => (await reader.read({
+      sessionID, offset: 0, status: "open", ideas: "pending", priority,
+    }, AbortSignal.timeout(4000))).rows.map(task => task.handoff)
+    expect(await page()).toEqual([
+      "Offered · not started · /idea pickup task_9",
+      "Repo idea · manual here · /idea pickup task_7",
+      "Manual backlog · /idea pickup task_8",
+    ])
+    storage.set("offers/ses_fixture/task_7", "store")
+    expect(await page("P3")).toEqual(["Manual backlog · /idea pickup task_8"])
+    expect(checks).toBe(0)
+    expect((await page())[1]).toContain("Waiting · Read-only")
+    expect(checks).toBe(1)
   }))
 
 test.concurrent("one scoped aggregate counts beyond a page, including only exact idea labels, and fails closed", () =>

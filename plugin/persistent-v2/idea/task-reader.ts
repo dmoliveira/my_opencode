@@ -115,7 +115,12 @@ export function taskReader(ctx: Plugin.Context, settings: Settings, sessionKey: 
       const rows: Task[] = page.rows
       const waiting = pending ? rows.filter(task => task.status === "not-started") : []
       if (waiting.length) {
-        const [queue, status] = await Promise.all([ranked(store, waiting.map(task => task.id)), goal(ctx, sessionID, signal)])
+        // Only a waiting automatic offer can display Continuous or read-only feedback.
+        const needsGoal = waiting.some(task => task.priority !== "P3" && linked.get(task.id) === "waiting")
+        const [queue, status] = await Promise.all([
+          ranked(store, waiting.map(task => task.id)),
+          needsGoal ? goal(ctx, sessionID, signal) : undefined,
+        ])
         const byID = new Map(queue.rows.map(row => [row.id, row]))
         for (const task of rows) {
           const row = byID.get(task.id)
