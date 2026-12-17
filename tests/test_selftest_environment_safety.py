@@ -123,7 +123,10 @@ class SelftestEnvironmentSafetyTest(unittest.TestCase):
             "  print(json.dumps({'values': values, 'tempfile_dir': tempfile.gettempdir(), "
             "'xdg_runtime_exists': Path(values['XDG_RUNTIME_DIR']).is_dir()}))\n"
             "  raise StopBeforeChildren()\n"
-            "selftest.shutil.copy2 = before_config\n"
+            "def unexpected_child(*args, **kwargs):\n"
+            "  raise AssertionError('selftest started a child before the environment probe')\n"
+            "selftest.subprocess.Popen = unexpected_child\n"
+            "selftest.load_json_file = before_config\n"
             "try: selftest.main()\n"
             "except StopBeforeChildren: pass\n"
         )
