@@ -798,6 +798,21 @@ class CodeContextTest(unittest.TestCase):
         self.assertIn("3: price: 77\n[excerpt clipped]", result)
         self.assertNotIn("more:", result)
 
+    def test_focus_keeps_a_late_qualifier_only_when_the_suffix_fits(self):
+        (self.root / "queue.py").write_text(
+            "ok = " + "active and " * 35 + "队列.refresh(item)\n"
+            + "send(" + "item, " * 55 + 'label = "refresh")\n'
+            + "ok = " + "valid and " * 42 + 'notes.refresh("' + "a" * 120 + '")\n'
+        )
+        args = ("focus", "queue.py", "refresh", "--limit", "1", "--max-bytes", "128")
+        self.assertIn("...队列.refresh(item)\n[excerpt clipped]\n[more: --line 2]", self.run_cli(*args))
+        second = self.run_cli(*args, "--resume", "2")
+        self.assertIn('...label = "refresh")\n[excerpt clipped]\n[more: --line 3]', second)
+        last = self.run_cli(*args, "--resume", "3")
+        self.assertIn('3: ...refresh("aaaa', last)
+        self.assertEqual(len(last.encode()), 128)
+        self.assertIn("1: ...refresh(item)", self.run_cli(*args, "--context", "0"))
+
     def test_focus_rejects_an_ineligible_batch_before_printing_text(self):
         (self.root / "secrets.md").write_text("# Private\nreturn\n")
         (self.root / "broken.py").write_text("def return(")

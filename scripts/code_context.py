@@ -392,6 +392,23 @@ def bounded(text: str, budget: int) -> bytes:
     return raw[:budget - 3].decode(errors="ignore").encode() + b"..."
 
 
+def clipped_match(text: str, offset: int, budget: int, *, qualify: bool) -> bytes:
+    """Preserve the hit and its suffix before adding context on the left."""
+    if not offset or len(text.encode()) <= budget:
+        return bounded(text, budget)
+    tail = text[offset:]
+    if qualify and len(tail) + 3 < budget:
+        # Look for an adjacent name, flag or assignment. Skip a name that
+        # reaches the edge of the window: it could be part of a longer one.
+        left = text[max(0, offset - 32):offset]
+        prefix = re.search(r"(?:[\w.-]*\w|--)[^\w\s]*(?:\s*[:=]\s*[^\w\s]*)?\Z", left)
+        if prefix and prefix.start():
+            expanded = ("..." + prefix[0] + tail).encode()
+            if len(expanded) <= budget:
+                return expanded
+    return bounded("..." + tail, budget)
+
+
 class Page(NamedTuple):
     """A source line or a match with its neighbors is one indivisible result."""
     header: str
@@ -419,7 +436,7 @@ class Page(NamedTuple):
                 best = i
         return best
 
-    def render(self, count: int, budget: int, *, keep_clipped_owner: bool = True) -> bytes:
+    def render(self, count: int, budget: int, *, use_spare: bool = True) -> bytes:
         if self.size(count) <= budget:
             return self.header.encode() + b"\n" + b"".join(self.rows[:count]) + self.more(count)
         output = bytearray(bounded(self.header, budget // 3) + b"\n")
@@ -442,14 +459,12 @@ class Page(NamedTuple):
                 # Prefer the matching line over its context, even for a late hit on a wide line.
                 footer = b"[excerpt clipped]\n" + self.more(1)
                 room = budget - len(output) - len(footer)
-                if keep_clipped_owner and self.matches and len(self.matches[0]) <= room:
+                if use_spare and self.matches and len(self.matches[0]) <= room:
                     return bytes(output) + self.matches[0] + footer
                 prefix = f"{self.numbers[0]}: ".encode()
                 room -= len(prefix) + 1
-                text, offset = self.anchor
-                if offset and len(text.encode()) > room:
-                    text = "..." + text[offset:]
-                return bytes(output) + prefix + bounded(text, room) + b"\n" + footer
+                hit = clipped_match(*self.anchor, room, qualify=use_spare and bool(self.matches))
+                return bytes(output) + prefix + hit + b"\n" + footer
             else:
                 # Never point a caller back to the same oversized line.
                 more = f"; more: --line {self.numbers[1]}" if len(self.numbers) > 1 else ""
@@ -780,8 +795,8 @@ def render_pages(results: list[Page], limit: int, budget: int, *, whole: bool = 
             order = sorted(range(len(items)), key=sizes.__getitem__)
             for i in order:
                 room = budgets[i] + spare
-                # An optional owner on a clipped donor could displace a later hit.
-                chunks[i] = items[i].render(counts[i], room, keep_clipped_owner=i == order[-1])
+                # Optional labels or qualifiers on a donor could displace a later hit.
+                chunks[i] = items[i].render(counts[i], room, use_spare=i == order[-1])
                 spare = room - len(chunks[i])
             return b"".join(chunks)
     return b"".join(item.render(count, portion)
