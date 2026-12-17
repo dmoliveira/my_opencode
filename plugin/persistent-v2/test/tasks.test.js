@@ -98,6 +98,9 @@ test.concurrent("both kinds of sessions use scoped evidence and exact ID tokens,
     db.exec(`
       insert into session values ('session_1','owner/repo','task_3','Issue ses_fixture','opencode');
       insert into session values ('session_2','other/repo','task_6','Issue ses_fixture','opencode');
+      insert into session values ('session_3','owner/repo','task_2','Issue ses_fixture-extra','opencode');
+      insert into session values ('session_4','owner/repo','task_2','Issue ses_fixture','cli');
+      insert into session values ('session_5','owner/repo','task_2','Issue session_1','opencode');
       insert into link values ('session_1','session','active-task','task_1','task');
       insert into session_file_change values ('session_1','task_4');
       insert into event values (3,'task_5','task','noted',null,'owner/repo#12 session_1 ses_other pane');
@@ -107,6 +110,7 @@ test.concurrent("both kinds of sessions use scoped evidence and exact ID tokens,
     expect(await ids("session_1 all")).toEqual(["task_1", "task_3", "task_4", "task_5"])
     expect((await browse("session_2")).error).toContain("not found")
     expect(await ids("session")).toEqual(["task_1"])
+    expect(await ids("ses_fixture-extra")).toEqual(["task_2"])
     expect(await ids("ses_other all")).toEqual(["task_5"])
     storage.set("offers/ses_fixture/task_2", "another store")
     expect(await ids("session")).toEqual(["task_1"])
