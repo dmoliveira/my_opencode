@@ -4,7 +4,9 @@ import ast
 import collections
 import sys
 import unittest
+from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -201,21 +203,17 @@ def _assigned_loop_executable(
     return None
 
 
-def _resolved_executable(
-    call: ast.Call,
-    parents: dict[ast.AST, ast.AST],
-) -> str | None:
-    if not call.args or not isinstance(call.args[0], (ast.List, ast.Tuple)):
-        return _assigned_loop_executable(call, parents)
-    return _literal_executable(call.args[0])
-
-
-def _parent_functions(tree: ast.AST) -> dict[ast.AST, ast.AST]:
-    return {
-        child: parent
-        for parent in ast.walk(tree)
-        for child in ast.iter_child_nodes(parent)
-    }
+def _calls(tree: ast.AST) -> Iterator[tuple[ast.Call, dict[ast.AST, ast.AST]]]:
+    # Each call's ancestors are already linked when we reach it.
+    parents = {}
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Call):
+            yield node, parents
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+            pending.append(child)
 
 
 def _containing_function(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> str:
@@ -227,31 +225,58 @@ def _containing_function(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> str:
     return "module"
 
 
-class BoundedSubprocessInventoryTest(unittest.TestCase):
-    def test_direct_git_github_calls_are_exhaustively_dispositioned(self) -> None:
-        discovered: collections.Counter[DirectCallKey] = collections.Counter()
-        for path in sorted(SCRIPTS_DIR.glob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            parents = _parent_functions(tree)
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call) or not _is_direct_subprocess_run(node):
-                    continue
-                executable = _resolved_executable(node, parents)
-                if executable is None:
-                    continue
-                discovered[
-                    DirectCallKey(
-                        path.name,
-                        _containing_function(node, parents),
-                        executable,
-                        any(keyword.arg == "timeout" for keyword in node.keywords),
-                    )
-                ] += 1
+def _direct_key(path: Path, call: ast.Call, parents: dict[ast.AST, ast.AST]) -> DirectCallKey | None:
+    if not _is_direct_subprocess_run(call):
+        return None
+    if call.args and isinstance(call.args[0], (ast.List, ast.Tuple)):
+        executable = _literal_executable(call.args[0])
+    else:
+        executable = _assigned_loop_executable(call, parents)
+    if executable is None:
+        return None
+    return DirectCallKey(
+        path.name,
+        _containing_function(call, parents),
+        executable,
+        any(keyword.arg == "timeout" for keyword in call.keywords),
+    )
 
+
+@cache
+def _inventory() -> tuple[collections.Counter[DirectCallKey], collections.Counter[str], set[tuple[str, str]]]:
+    direct_calls = collections.Counter()
+    operations = collections.Counter()
+    wrappers = set()
+    for path in sorted(SCRIPTS_DIR.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node, parents in _calls(tree):
+            if key := _direct_key(path, node, parents):
+                direct_calls[key] += 1
+            call_name = _call_name(node)
+            if call_name not in RECOGNIZED_BOUNDED_CALLS:
+                continue
+            operation = next(
+                (keyword.value for keyword in node.keywords if keyword.arg == "operation"),
+                None,
+            )
+            if isinstance(operation, ast.Constant) and isinstance(operation.value, str):
+                operations[operation.value] += 1
+            elif isinstance(operation, ast.Name) and call_name == "run_bounded":
+                wrappers.add((path.name, _containing_function(node, parents)))
+    return direct_calls, operations, wrappers
+
+
+class BoundedSubprocessInventoryTest(unittest.TestCase):
+    @classmethod
+    def tearDownClass(cls) -> None:
+        _inventory.cache_clear()
+
+    def test_direct_git_github_calls_are_exhaustively_dispositioned(self) -> None:
+        direct_calls, _, _ = _inventory()
         expected = collections.Counter(
             {key: disposition.count for key, disposition in DIRECT_CALL_DISPOSITIONS.items()}
         )
-        self.assertEqual(expected, discovered)
+        self.assertEqual(expected, direct_calls)
         for key, disposition in DIRECT_CALL_DISPOSITIONS.items():
             self.assertTrue(disposition.rationale)
             if disposition.category == "already_bounded":
@@ -260,35 +285,12 @@ class BoundedSubprocessInventoryTest(unittest.TestCase):
                 self.assertFalse(key.explicit_timeout)
 
     def test_registered_operations_are_each_used_once(self) -> None:
-        operations: collections.Counter[str] = collections.Counter()
-        wrappers_with_dynamic_operation: set[tuple[str, str]] = set()
-        for path in sorted(SCRIPTS_DIR.glob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            parents = _parent_functions(tree)
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                call_name = _call_name(node)
-                if call_name not in RECOGNIZED_BOUNDED_CALLS:
-                    continue
-                operation = next(
-                    (keyword.value for keyword in node.keywords if keyword.arg == "operation"),
-                    None,
-                )
-                if isinstance(operation, ast.Constant) and isinstance(
-                    operation.value, str
-                ):
-                    operations[operation.value] += 1
-                elif isinstance(operation, ast.Name) and call_name == "run_bounded":
-                    wrappers_with_dynamic_operation.add(
-                        (path.name, _containing_function(node, parents))
-                    )
-
+        _, operations, wrappers = _inventory()
         self.assertEqual(
             collections.Counter({operation: 1 for operation in OPERATION_CLASSES}),
             operations,
         )
-        self.assertEqual(BOUNDED_WRAPPER_DEFINITIONS, wrappers_with_dynamic_operation)
+        self.assertEqual(BOUNDED_WRAPPER_DEFINITIONS, wrappers)
 
     def test_disposition_sets_are_disjoint(self) -> None:
         categories = collections.defaultdict(set)
