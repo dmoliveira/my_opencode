@@ -7,6 +7,9 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
+- **Fixed:** [Persistent mode](docs/persistent-mode.md#how-it-works) honors
+  stop acknowledgements and pauses for input even when a background job
+  is still running. Its result can no longer restart the timed goal.
 - **Fixed:** Simultaneous [idea submissions](docs/ideas.md#what-gets-saved)
   respect the 12-item session limit, keeping every saved retry reference
   visible. A concurrent discard can no longer remove an idea being retried.

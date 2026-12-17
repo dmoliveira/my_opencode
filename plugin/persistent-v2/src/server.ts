@@ -559,10 +559,6 @@ export async function setup(ctx: Plugin.Context, time = clock) {
     const run = local(id)
     if (!run || !live(id, run) || run.rest) return
     const jobs = background.filter(job => job.sessionID === id)
-    if (jobs.length) {
-      activity(id, run, jobs.length === 1 ? `Waiting for ${jobs[0].kind}` : `Waiting for ${jobs.length} background jobs`)
-      return
-    }
     // Reading a long conversation must not hold the lock needed by stop or expiry.
     const revision = run.revision
     const messages = await ctx.session.context({ sessionID: id }, request(run.work.signal)).catch(() => undefined)
@@ -572,12 +568,18 @@ export async function setup(ctx: Plugin.Context, time = clock) {
       // The native success event can arrive on either side of the compaction hook.
       const pass = lastPass(messages ?? [], run)
       if (pass.id && pass.id === run.lastReply) return
+      const { text } = pass
+      const next = checkpoint(text)
+      // A job can wake the session again. Honor explicit stops and blockers
+      // now, but leave other reports and their tool evidence for that wake.
+      if (jobs.length && next !== "stop" && next !== "blocked") {
+        activity(id, run, jobs.length === 1 ? `Waiting for ${jobs[0].kind}` : `Waiting for ${jobs.length} background jobs`)
+        return
+      }
       clearEvidence(run)
       run.lastReply = pass.id
       run.revision++
       run.window.lastActivity = time.now()
-      const { text } = pass
-      const next = checkpoint(text)
       const { mode, interval } = run.window
       if (next === "stop") return end(id, "Stopped.")
       if (!next) return end(id, "Paused · no valid checkpoint. Review the last reply.", { pause: "checkpoint" })

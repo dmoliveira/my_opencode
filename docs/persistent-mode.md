@@ -255,9 +255,14 @@ The model reports progress and ends a successful reply with a checkpoint:
   verification, rests 15 minutes after a second unsupported report, and
   pauses after a third. If no useful in-scope work remains, the model is
   instructed to explain why and block.
-- `[persistent:stop]` acknowledges a user's stop request. `[persistent:blocked]`,
-  missing or malformed checkpoints, repeated progress reports, or more than
-  eight immediate continuations in a minute pause automatic work.
+- `[persistent:stop]` acknowledges a user's stop request and ends the goal.
+  `[persistent:blocked]` pauses it for input. Both take effect even while
+  background jobs are running. A later job result can wake OpenCode, but
+  it won't restart the goal.
+
+Once background work finishes, a missing or malformed checkpoint pauses
+automatic work. Repeated progress reports or more than eight immediate
+continuations in a minute also pause it.
 
 Model support for those instructions affects how reliably a goal continues.
 Execution failure, interruption or a rejected permission pauses the goal.
