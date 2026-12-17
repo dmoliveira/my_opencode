@@ -36,6 +36,7 @@ Repository tags and OpenCode CLI versions are independent.
 - **Improved:** The [reviewer](docs/lean-tools.md#expand-a-preview) uses
   the review helper for its single shell call. A clipped single-file preview
   can now suggest a hunk with unseen edits instead of repeating the file.
+  Expansions mark a fully displayed hunk as `[selected hunk complete]`.
 - **Improved:** [Editable Blender models](docs/asset-tools.md#3d-scenes) open
   centered in the saved layout, including small parts and off-center designs.
 - **Fixed:** The file browser in [editable Blender scenes](docs/asset-tools.md#3d-scenes)

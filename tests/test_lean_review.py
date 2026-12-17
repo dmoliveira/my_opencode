@@ -191,6 +191,9 @@ class ReviewTest(unittest.TestCase):
         self.assertNotIn("last line", output)
         self.assertNotIn("excluded content", output)
         self.assertLessEqual(len(output.encode()), 12000)
+        partial = self.view("staged", "file", "1", "hunk", "1")
+        self.assertIn("1 clipped; scan capped", partial)
+        self.assertNotIn("selected hunk complete", partial)
 
     def test_compact_batch_fits_all_edits_and_preserves_non_text_headers(self):
         names = [f"edit{i:02}" for i in range(28)] + ["quoted\nname", "removed", "script"]
@@ -237,6 +240,8 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(command, f"/review commit {sha} file 2 hunk 2")
         more = self.view(*command.split()[1:])
         self.assertIn("+last = 1", more)
+        self.assertIn("[selected hunk complete]", more)
+        self.assertIn("1 other paths omitted", more)
         self.assertNotIn("unstaged", more)
         self.assertNotIn("another file", more)
 
@@ -271,6 +276,9 @@ class ReviewTest(unittest.TestCase):
         self.assertIn("+next edit", self.view("file", "1", "hunk", "2"))
         path.write_text("x" * 7520 + "\n" + "same\n" * 8 + "too long" * 1500 + "\n")
         self.assertNotIn("next:", self.view())
+        clipped = self.view("file", "1", "hunk", "2")
+        self.assertIn("1 clipped", clipped)
+        self.assertNotIn("selected hunk complete", clipped)
 
     def test_balances_files_and_expands_only_the_selected_staged_hunk(self):
         source = self.repo / "z.py"

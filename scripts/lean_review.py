@@ -332,6 +332,8 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
             shown += 1
             seen.add(index)
     missing = sum(map(len, blocks)) - shown
+    if hunk and diff and not (missing or clipped or incomplete):
+        return [*result, "[selected hunk complete]"]
     result.append(f"[partial preview: {len(files) - len(seen)} files without excerpts; "
                   f"{missing} known hunks omitted, {clipped} clipped"
                   + ("; scan capped, more may exist" if incomplete else "") + "]")
