@@ -30,7 +30,7 @@ class Case(NamedTuple):
 
 
 # One finding per positive. Controls mean no known introduced defect, not proof of correctness.
-CASES = (
+PILOT = (
     Case(832, "ed0bd1917967f6551cf94847f4e3c7a7af7f19d4", "start = data.find(name)",
          "check_changed.py: byte prefilter skips valid equivalent Python imports (normalized "
          "identifiers or source encoding), omitting dependent tests.", "876"),
@@ -43,6 +43,19 @@ CASES = (
          "lean_review.py: new continuation text breaks benchmark_review.py's literal page check; "
          "multi-page replays silently stop after the first page.", "66422fa6"),
     Case(868, "87abc22cdeaa69ccfc760617dc295fb1c32d3dba"),
+)
+# Additional positives require explicit --case selection. #575 was fixed before merge.
+CASES = PILOT + (
+    # The design hunk has the same edit. Anchor the marker to the UX hunk.
+    Case(575, "5cb0a47ebb9678dd84c224977cfbcdc6733ec02b",
+         '@@ -42,3 +42,3 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {\n'
+         '         "agent": "orchestrator",\n-        "mcp_profiles": ["playwright", "web"],\n'
+         '+        "mcp_profiles": [],',
+         "ox_command.py: the design change also clears the browser UX command's Playwright "
+         "and web recommendations despite keeping its browser setup.", "adff2fa6"),
+    Case(540, "faf2cad1818ba752e5c6ee0774fff85b1dd7d705", '"inconsistency",',
+         "auto_slash_schema.py: adding ox-review keywords dilutes the keyword score, dropping "
+         "previously recognized review prompts below the default confidence threshold.", "551"),
 )
 RULE = ("When the preview is partial, read the changed implementation most likely to affect callers "
         "before concluding. Check boundary inputs and unchanged consumers of changed outputs.")
@@ -274,7 +287,7 @@ def discover() -> None:
     """Suggest fixes for human triage; a fix is not the change to review."""
     for case in CASES:
         label = f"fixed by {case.fix}" if case.defect else "control"
-        print(f"#{case.pr} {case.revision[:10]} {label}")
+        print(f"#{case.pr} {case.revision[:10]} {label}" + ("" if case in PILOT else " (opt-in)"))
     # Subjects can contain Unicode line separators. Only Git's NUL ends a record.
     history = git(ROOT, "log", "--first-parent", "--min-parents=1", "-200", "-z", "--format=%H %s", "--")
     fixes = [row.partition(" ")[0] for row in history.decode(errors="replace").split("\0") if FIX_SUBJECT.search(row)]
@@ -374,12 +387,13 @@ def summarize(rows: list[dict]) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    commands.add_parser("discover", help="list the pilot and local fix/revert candidates (offline)")
+    commands.add_parser("discover", help="list curated cases and local fix/revert candidates (offline)")
     for name in ("review", "compare"):
         command = commands.add_parser(name, help="run the current reviewer" if name == "review" else "run matched pairs")
         command.add_argument("--model", required=True, help="provider/model#variant")
         command.add_argument("--out", type=Path, help="new private directory (default runtime/eval-ID)")
-        command.add_argument("--case", type=int, action="append", choices=[c.pr for c in CASES])
+        command.add_argument("--case", type=int, action="append", choices=[c.pr for c in CASES],
+                             help="select a case; repeat for more (default: six-case pilot)")
         if name == "compare":
             order_options(command)
     report = commands.add_parser("report", help="score a completed grading sheet (offline)")
@@ -396,7 +410,7 @@ def main() -> None:
         print(json.dumps(results if args.pairs else {k: summarize(v) for k, v in results.items()}, indent=2))
     else:
         lookup = {c.pr: c for c in CASES}
-        cases = [lookup[pr] for pr in args.case] if args.case else list(CASES)
+        cases = [lookup[pr] for pr in args.case] if args.case else list(PILOT)
         directory = args.out
         if directory is None:
             runtime = ROOT / "runtime"

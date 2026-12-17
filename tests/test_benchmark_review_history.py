@@ -14,6 +14,13 @@ from benchmark_lean_flow import git
 
 
 class HistoricalReviewTests(unittest.TestCase):
+    def test_additional_cases_require_explicit_selection_before_spending_reviews(self):
+        for args, expected in [([], [832, 874, 860, 834, 861, 868]), (["--case", "575", "--case", "540"], [575, 540])]:
+            argv = ["benchmark_review_history.py", "compare", "--model", "demo/mock", "--out", "unused", *args]
+            with patch.object(sys, "argv", argv), patch.object(history, "collect") as collect, patch("builtins.print"):
+                history.main()
+            self.assertEqual([c.pr for c in collect.call_args.args[0]], expected)
+
     def test_snapshot_excludes_the_fix_runtime_config_and_untracked_context(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

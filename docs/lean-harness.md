@@ -430,7 +430,7 @@ python3 -B tests/benchmark_review_history.py discover
 python3 -B tests/benchmark_review_history.py compare --model 'openai/gpt-6.3-astra#low'
 ```
 
-`discover` lists the pilot and up to 12 new leads. It examines up to 32
+`discover` lists curated cases and up to 12 new leads. It examines up to 32
 fix, revert or rollback subjects among the last 200 first-parent commits.
 For each fix it traces one replaced Python line. `prior` is the commit
 that last changed that line. `comparison` is a separate change from the
@@ -453,8 +453,9 @@ Controls #874, #860 and #868 cover check receipts, batched lookups and
 handoff configuration. They have no known introduced defect for this pilot.
 They are not guaranteed bug-free.
 
-On four overlapping 200-commit windows ending at `3c96cf53`, `439aa13d`,
-`c00a41f5` and `d41d34ef`, the original 12-fix search returned 48 rows.
+Before adding the two opt-in cases below, we compared discovery on four
+overlapping 200-commit windows ending at `3c96cf53`, `439aa13d`,
+`c00a41f5` and `d41d34ef`. The original 12-fix search returned 48 rows.
 Only two were new, distinct owners within their window that passed the
 original snapshot builder. Batching and screening returned 15 usable rows
 (seven unique revisions) and six possible same-file comparisons. The
@@ -462,6 +463,24 @@ median combined time rose from 552 ms to 1,136 ms. Widening the old
 search to the same 32-fix limit found the same owners in 124 rows,
 took 1,463 ms and used 318 Git calls versus 122. These are offline
 discovery costs over six runs per window, not reviewer performance.
+
+Two **opt-in positives** came from the same-file search. To review
+only these revisions:
+
+```sh
+python3 -B tests/benchmark_review_history.py review --case 575 --case 540 --model 'openai/gpt-6.3-astra#low'
+```
+
+- **#575** targets intermediate commit `5cb0a47e`, fixed in `adff2fa6`
+  before merge. The historical `ox_command.py ux --json` lost both
+  `recommended_mcp_profiles` (`playwright`, `web`) while still recommending
+  browser setup. Clearing the design profiles alone was intentional.
+- **#540** (`faf2cad1`) looked like a possible comparison until replay
+  exposed a separate regression. More `ox-review` keywords increased the
+  scoring denominator. With an empty config, the historical auto-slash
+  detector scored `review and improve` at 0.7929 on the parent,
+  0.6346 on the change (below 0.75), then 0.8492 after #551. The old
+  end-to-end self-test still matched because it hit two phrases.
 
 `review` runs only the baseline. `compare` alternates which arm goes first,
 changing just one instruction: on partial previews, inspect changed code
