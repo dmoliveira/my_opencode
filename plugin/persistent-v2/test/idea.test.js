@@ -548,6 +548,27 @@ test.each(["open", "truncated", "closed", "P3"])("failed offer cleanup does not 
   f.unload()
 })
 
+test.each(["set", "delete"])("inactive idea cleanup cannot block a ready offer: %s", async operation => {
+  const f = await fixture()
+  const later = { ...row, id: "task_8", priority: "P0" }
+  f.tracker.existing = async () => [row.id, later.id]
+  await f.send(text)
+  f.tracker.rows = [later] // task_7 closed before it could be offered.
+  const original = f.storage[operation].bind(f.storage)
+  f.storage[operation] = (key, ...args) => {
+    if (key.endsWith("/task_7")) throw Error("private cleanup details")
+    return original(key, ...args)
+  }
+  expect(await f.turn("continue")).toContain("oc pickup --task task_8")
+  expect(f.notices.at(-1)).toContain("inactive idea links")
+  expect(f.notices.join(" ")).not.toContain("private cleanup details")
+  expect([...f.storage.keys()].filter(key => key.startsWith("offers/"))).toHaveLength(1)
+  f.storage[operation] = original
+  expect(await f.turn("done")).toBe("Continue.")
+  expect([...f.storage.keys()].some(key => key.startsWith("offers/"))).toBe(false)
+  f.unload()
+})
+
 test("default pickup can use the first ready match despite an older missing link", async () => {
   const f = await fixture()
   f.status.state = "off"
