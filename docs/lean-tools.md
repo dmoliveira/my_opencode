@@ -119,8 +119,9 @@ indirect test counts with `/check local plan`.
 
 The selector takes a [fresh snapshot](lean-harness.md#faster-python-check-selection)
 of tracked and non-ignored Python files without importing them. A linked
-file or ancestor in the scan, an incomplete read or a parse error in a candidate
-selects full validation (1,200 files, 1 MiB each, 8 MiB total). Dynamic
+file or ancestor in the scan, an incomplete read, a parse error in a candidate
+or a selector dependency that fails to import triggers full validation
+(1,200 files, 1 MiB each, 8 MiB total). Dynamic
 loading and subprocess calls without a matching test name may need additional checks.
 Unmerged index entries stop validation until the resolution is staged.
 

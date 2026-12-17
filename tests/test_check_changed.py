@@ -182,6 +182,9 @@ class ChangedChecksTest(unittest.TestCase):
             (repo / "tests/test_module.py").touch()
             middle = repo / "scripts/bridge.py"
             with patch.object(check_changed, "ROOT", repo):
+                with patch.dict(sys.modules, code_context=None):
+                    plan = check_changed.checks({"scripts/module.py"})
+                    self.assertEqual([cmd[:2] for cmd in plan], [["make", "validate"]])
                 for body in (b"from module import (\n", b"x" * (1024 * 1024 + 1)):
                     middle.write_bytes(body)
                     plan = check_changed.checks({"scripts/module.py"})

@@ -160,9 +160,10 @@ def import_candidates(target: Path, pending: set[Path], probes: dict[Path, bytes
 
 def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
     """Walk reverse imports, parsing each candidate at most once. None requests full validation."""
-    from code_context import imports_target, package_prefixes, statements, transient_ast
-
     try:
+        # The selector's own dependencies can be among the files being edited.
+        from code_context import imports_target, package_prefixes, statements, transient_ast
+
         files = import_sources()
         frontier = {Path(p) for p in sources}
         if not frontier <= files.keys():
@@ -197,7 +198,7 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
             mentions = {p: mentions[p] for p in consumers if p in mentions}
             frontier = consumers
             layer_tests = indirect
-    except (OSError, RuntimeError, SyntaxError, ValueError, subprocess.SubprocessError):
+    except (ImportError, OSError, RuntimeError, SyntaxError, ValueError, subprocess.SubprocessError):
         return None
     return direct, indirect - direct
 
