@@ -57,7 +57,7 @@ const usage = "Use /persistent [goal|continuous|monitor] 4h|12h|24h|48h|7d <task
 
 function lastPass(messages: Awaited<ReturnType<Plugin.Context["session"]["context"]>>) {
   // Moving during a model request can append one or more control records
-  // after its reply. Never skip steering, a synthetic prompt or a failed turn.
+  // after its reply. Never skip steering or a failed turn.
   let index = messages.length - 1
   while (messages[index]?.type === "location-switched") index--
   const reply = messages[index]
@@ -66,13 +66,30 @@ function lastPass(messages: Awaited<ReturnType<Plugin.Context["session"]["contex
     ? reply.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n").trim() : ""
   // Check the native transcript, not the delivery order of tool events.
   // A previous iteration's tool cannot substantiate a later text-only claim.
+  let shellID: string | undefined
   for (; index >= 0; index--) {
     const message = messages[index]
     if (message?.type === "location-switched") continue
-    if (message?.type !== "assistant") break
-    if (message.content.some(part => part.type === "tool" && part.state?.status === "completed")) {
-      return { id: reply.id, text, tool: true }
+    if (message?.type === "synthetic") {
+      // V2 wakes the session with a shell result. Match the latest successful
+      // notice to its actual launch, even if other shells finished in between.
+      const result = message.metadata
+      if (result?.source !== "shell" || result.state !== "completed" || result.exit !== 0 ||
+          typeof result.shellID !== "string" || !result.shellID || result.shellID !== result.jobID ||
+          result.shellID === shellID) break
+      shellID ??= result.shellID
+      const idle = messages[index - 1]
+      if (idle?.type === "idle" && idle.outcome === "succeeded" && !idle.error) index--
+      continue
     }
+    if (message?.type !== "assistant" || message.error) break
+    const completed = message.content.some(part => {
+      if (part.type !== "tool" || part.state?.status !== "completed") return false
+      if (!shellID) return true
+      const meta = part.state.metadata
+      return part.name === "shell" && meta?.status === "running" && meta.shellID === shellID
+    })
+    if (completed) return { id: reply.id, text, tool: true }
   }
   return { id: reply?.id, text, tool: false }
 }
