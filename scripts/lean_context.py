@@ -80,9 +80,16 @@ def step_read(step: dict) -> int | None:
     if not isinstance(step, dict):
         return None
     prompt, read = step.get("prompt"), step.get("cacheRead")
-    if type(prompt) is int and prompt > 0 and type(read) is int and 0 <= read <= prompt:
-        return read
-    return None
+    if type(prompt) is not int or prompt <= 0 or type(read) is not int or not 0 <= read <= prompt:
+        return None
+    # The non-read part includes cache writes. Older snapshots may omit the split.
+    uncached = prompt - read
+    for key in ("input", "cacheWrite"):
+        if key in step and (type(step[key]) is not int or not 0 <= step[key] <= uncached):
+            return None
+    if "input" in step and "cacheWrite" in step and step["input"] + step["cacheWrite"] != uncached:
+        return None
+    return read
 
 
 def cache_followups(steps: list[dict]) -> str | None:

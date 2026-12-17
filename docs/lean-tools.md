@@ -356,8 +356,10 @@ the service. It includes the **first** request, which may carry a large
 checkpoint, plus comparable follow-ups and any **unpaired** requests
 such as shrinking prompts or later compactions. Those unpaired requests
 do not count toward growth or gaps. `Known uncached` marks a partial sum
-when counters are missing or invalid. A first step marked `compaction`
-is the cost of reading the new window, not of generating its summary.
+when counters are missing or invalid. When a step reports both input and
+cache writes, their sum must equal the prompt size minus cache reads.
+A first step marked `compaction` is the cost of reading the new window,
+not of generating its summary.
 
 ### Interpret unpaired requests
 

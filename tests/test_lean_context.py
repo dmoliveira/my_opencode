@@ -173,6 +173,21 @@ class ContextTests(unittest.TestCase):
         self.assertIn("gap 1,261 at step 2 (shell)", text)
         self.assertNotIn("PRIVATE", text)
 
+    def test_cache_view_excludes_contradictory_splits_without_losing_valid_writes(self):
+        first = {"prompt": 5000, "input": 1000, "cacheRead": 0, "cacheWrite": 4000}
+        next_step = {"prompt": 5300, "input": 200, "cacheRead": 4800, "cacheWrite": 300}
+        self.assertIn("Window uncached: 5,500; first 5,000", cache_breakdown([first, next_step]))
+        for split in ({"cacheWrite": 501}, {"cacheWrite": -1}, {"cacheWrite": False},
+                      {"input": 501}, {"input": 199, "cacheWrite": 300}, {"input": 201, "cacheWrite": 300}):
+            with self.subTest(split=split):
+                steps = [first, {"prompt": 5300, "cacheRead": 4800, **split}]
+                lines = cache_breakdown(steps, brief=True)
+                self.assertIn("Known uncached (missing steps: 1): 5,000; first 5,000", lines[0])
+                self.assertIn("no comparable follow-ups", lines[-1])
+                line, peak = recent_growth(steps, 5300)
+                self.assertEqual(peak, 300)
+                self.assertNotIn("uncached", line)
+
     def test_cache_view_credits_reads_above_previous_size_and_excludes_resets(self):
         steps = [
             {"prompt": 8000, "seq": 1},
