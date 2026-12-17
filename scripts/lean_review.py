@@ -17,6 +17,9 @@ GIT = ["git", "--no-pager", "--no-optional-locks", "--literal-pathspecs",
        "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
 ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_NO_LAZY_FETCH="1")
 NOFOLLOW_ANY = getattr(os, "O_NOFOLLOW_ANY", 0)
+CAN_OPEN_NOFOLLOW = bool(NOFOLLOW_ANY) or (
+    os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+)
 PATH_LIMIT = 2_000_000
 PAGE_SIZE = 40
 SAMPLE_LIMIT = 16 * 1024
@@ -157,14 +160,16 @@ def overlaps_directory(path: str, ordered: list[str]) -> bool:
     return i < len(ordered) and ordered[i].startswith(prefix)
 
 
-def open_untracked(path: str) -> int:
-    """Refuse linked ancestors even when a directory changes during the preview."""
+def open_nofollow(path: str) -> int:
+    """Open a file without following links, including in its parent directories."""
     flags = os.O_RDONLY | os.O_NONBLOCK
     if NOFOLLOW_ANY or os.sep not in path:
         return os.open(path, flags | (NOFOLLOW_ANY or os.O_NOFOLLOW))
     first, *parents, name = path.split(os.sep)
-    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    directory = os.open(first, directory_flags)
+    # Traversal only needs search permission, not a directory listing.
+    search = getattr(os, "O_SEARCH", getattr(os, "O_PATH", os.O_RDONLY))
+    directory_flags = search | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(first or os.sep, directory_flags)
     try:
         for part in parents:
             child = os.open(part, directory_flags, dir_fd=directory)
@@ -181,7 +186,7 @@ def new_file(path: str) -> bytes:
     before = os.lstat(path)
     if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
         raise ValueError("not a standalone file")
-    with os.fdopen(open_untracked(path), "rb") as stream:
+    with os.fdopen(open_nofollow(path), "rb") as stream:
         metadata = os.fstat(stream.fileno())
         if not os.path.samestat(before, metadata) or not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
             raise ValueError("not a standalone file")

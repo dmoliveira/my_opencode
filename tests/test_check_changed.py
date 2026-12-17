@@ -336,7 +336,7 @@ class ChangedChecksTest(unittest.TestCase):
             self.assertIsNone(check_changed.importing_tests({"scripts/value.py"}))
 
     def test_snapshot_rejects_linked_parents_hardlinks_and_incomplete_reads(self):
-        import code_context
+        import lean_review
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -350,8 +350,8 @@ class ChangedChecksTest(unittest.TestCase):
             paths = b"scripts/value.py\0tests/test_client.py\0"
             with (patch.object(check_changed, "ROOT", root), patch.object(check_changed, "git", return_value=paths)):
                 tests.symlink_to(root / "real", target_is_directory=True)
-                for flag in {0, code_context.NOFOLLOW_ANY}:
-                    with self.subTest(flag=flag), patch.object(code_context, "NOFOLLOW_ANY", flag):
+                for flag in {0, lean_review.NOFOLLOW_ANY}:
+                    with self.subTest(flag=flag), patch.object(lean_review, "NOFOLLOW_ANY", flag):
                         self.assertIsNone(check_changed.importing_tests({"scripts/value.py"}))
                 tests.unlink()
                 tests.mkdir()
@@ -361,6 +361,34 @@ class ChangedChecksTest(unittest.TestCase):
                 self.assertEqual(check_changed.importing_tests({"scripts/value.py"}), ({"tests/test_client.py"}, set()))
                 with patch.object(os, "read", return_value=b""):
                     self.assertIsNone(check_changed.importing_tests({"scripts/value.py"}))
+
+    @unittest.skipUnless(os.open in os.supports_dir_fd, "requires directory-relative opens")
+    def test_snapshot_rejects_a_link_to_the_same_parent_at_open_time(self):
+        import lean_review
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            scripts = root / "scripts"
+            scripts.mkdir()
+            (scripts / "value.py").write_text("LIMIT = 1\n")
+            moved = root / "moved"
+            real_open = os.open
+
+            def link_then_open(*args, **kwargs):
+                if not moved.exists():
+                    scripts.rename(moved)
+                    scripts.symlink_to(moved, target_is_directory=True)
+                return real_open(*args, **kwargs)
+
+            with (
+                patch.object(check_changed, "ROOT", root),
+                patch.object(check_changed, "git", return_value=b"scripts/value.py\0"),
+                patch.object(lean_review, "NOFOLLOW_ANY", 0),
+            ):
+                self.assertEqual(check_changed.import_sources(), {Path("scripts/value.py"): b"LIMIT = 1\n"})
+                with patch.object(os, "open", link_then_open):
+                    self.assertIsNone(check_changed.importing_tests({"scripts/value.py"}))
+                self.assertTrue(scripts.is_symlink())
 
     def test_nested_consumers_and_parse_fallback_preserve_collection_state(self):
         files = {
