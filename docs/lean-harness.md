@@ -793,7 +793,10 @@ Use `focus` for smaller anchored reads; `cat` has lower startup overhead.
 tight, it can omit neighbors in some files to keep all selected matches.
 If those still won't fit, each file gets its share of the budget and
 drops context only if that shows more hits. Unused bytes from shorter
-excerpts can fit extra matches in longer ones. Results and `--resume`
+excerpts can fit extra matches in longer ones. If a neighbor is too long,
+`focus` can still show the owner and the complete matching line together.
+`[excerpt clipped]` can mean a neighbor or part of the matching line was
+omitted. Results and `--resume`
 positions stay in request order. Use explicit `--context N` when the
 answer is *beside* the literal.
 

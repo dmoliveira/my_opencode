@@ -723,6 +723,18 @@ class CodeContextTest(unittest.TestCase):
         self.assertNotIn("more:", last)
         self.assertNotIn("api.py", last)
 
+    def test_focus_keeps_a_clipped_owner_without_displacing_later_hits(self):
+        (self.root / "queue.md").write_text("# Rate limits\nX = 7\n" + "z" * 128 + "\n")
+        (self.root / "guide.md").write_text(
+            "# Jobs\n" + "".join(f"X{i}: {'y' * 15}\n" for i in range(1, 9))
+        )
+        solo = self.run_cli("focus", "queue.md", "X", "--max-bytes", "128")
+        self.assertIn("@ 1 Rate limits\n2: X = 7\n[excerpt clipped]", solo)
+        batch = self.run_cli("focus", "queue.md", "guide.md", "-e", "X", "--max-bytes", "256")
+        self.assertLessEqual(len(batch.encode()), 256)
+        self.assertIn("2: X = 7\n[excerpt clipped]\nguide.md:", batch)
+        self.assertIn("7: X6: " + "y" * 15 + "\n[more: --line 8]", batch)
+
     def test_focus_shared_literal_handles_flags_and_files_with_no_matches(self):
         (self.root / "cli.py").write_text("def run():\n    return '--force'\n")
         (self.root / "guide.md").write_text("# CLI\nUse --force carefully.\n")
