@@ -529,9 +529,12 @@ python3 scripts/code_context.py focus scripts/lean_context.py tests/test_lean_co
 `-e` / `--literal` applies each literal to every path. Without it, list
 one path and its literals, then use `--also PATH TEXT` for other lookups.
 Use up to eight file/literal pairs. Matching is case-sensitive, including
-comments and strings. `@` labels the enclosing Python definition or
-nearest Markdown heading. `:` marks hits and `-` marks nearby lines
-within that owner.
+comments and strings. `:` marks hits and `-` marks nearby lines.
+
+`@` labels the enclosing Python definition or nearest Markdown heading.
+For Markdown, the number immediately after `@` is the heading line,
+followed by the title. For example, `@ 2 42 Queue` means the heading
+`42 Queue` starts on line 2. Use `42 Queue` as the title in `show`.
 
 The default page shares 25 matching lines and 3,200 bytes across files.
 It starts with one neighboring line on each side. On a crowded page it
