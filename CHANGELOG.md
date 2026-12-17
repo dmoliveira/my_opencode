@@ -7,12 +7,19 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
+- **Improved:** [Named idea pickup](docs/ideas.md#when-the-main-agent-sees-a-task)
+  reads two session keys instead of scanning the full history. Pickup, status,
+  pending pages and checkpoints skip a second queue lookup when the first
+  already includes every task they need.
 - **Documentation:** The [V2 field guide](https://dmoliveira.github.io/my_opencode/)
   and [docs index](docs/index.md) now separate profile shortcuts, optional plugins
   and standalone tools. The publishing summary includes releases after v0.4.x.
 - **Standalone tools:** Python settings now default to `my_opencode.json`,
   separate from the native profile. The old config provisioner and digest
   hooks are gone. See [how to update existing scripts](docs/upgrade.md#if-you-use-the-python-tools).
+- **Fixed:** [Idea intake and pickup](docs/ideas.md#failures-and-recovery)
+  retry an interrupted SQLite read once when another process updates the
+  store, reducing spurious configuration errors.
 - **Breaking:** `main` requires OpenCode 2.x. The V1 installer, command templates,
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
