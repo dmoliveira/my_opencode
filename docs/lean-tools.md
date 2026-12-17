@@ -28,10 +28,11 @@ scope when you already know what changed.
 
 ### Expand a preview
 
-Use a `page N` command only when the preview header shows `next:`. A
-single page can still contain clipped hunks. In that case, keep the scope
-and expand a numbered file or hunk. File numbers span sections and pages
-but can change after edits. Check the path before expanding.
+Use `page N` only when the preview header shows `next:`. If a single
+tracked file is clipped, look for a `next:` command at the end. It points
+to a hunk with an edit missing from the preview. Selecting the same file
+again can repeat the preview. File numbers span sections and pages but
+can change after edits. Check the path before expanding.
 
 ```text
 /review page 2
