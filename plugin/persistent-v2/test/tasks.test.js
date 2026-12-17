@@ -71,7 +71,7 @@ JSON
   }
 }
 
-test("repo and priority filters, closure evidence, unknown time and elapsed vs running", () => fixture(async ({ browse }) => {
+test.concurrent("repo and priority filters, closure evidence, unknown time and elapsed vs running", () => fixture(async ({ browse }) => {
   const { rows } = await browse("")
   expect(rows.map(t => t.id)).toEqual(["task_1", "task_2"])
   expect(rows[1].description).toBe("Fix CSV output")
@@ -92,7 +92,7 @@ test("repo and priority filters, closure evidence, unknown time and elapsed vs r
   }
 }))
 
-test("both kinds of sessions use scoped evidence and exact ID tokens, including retired offers", () =>
+test.concurrent("both kinds of sessions use scoped evidence and exact ID tokens, including retired offers", () =>
   fixture(async ({ browse, db, storage, database }) => {
     db.exec(`
       insert into session values ('session_1','owner/repo','task_3','Issue ses_fixture','opencode');
@@ -118,7 +118,7 @@ test("both kinds of sessions use scoped evidence and exact ID tokens, including 
     expect(await ids("session")).toEqual(["task_1", "task_2"])
   }))
 
-test("one scoped aggregate counts beyond a page, including only exact idea labels, and fails closed", () =>
+test.concurrent("one scoped aggregate counts beyond a page, including only exact idea labels, and fails closed", () =>
   fixture(async ({ counts, ctx, db, browse, oc, install }) => {
     db.exec(`with recursive n(i) as (select 1 union all select i+1 from n where i<${pageSize + 5})
              insert into task(id, labels) select 'task_'|| (1000+i), '["idea","idea-123"]' from n;
@@ -144,7 +144,7 @@ test("one scoped aggregate counts beyond a page, including only exact idea label
     expect((await browse("ideas closed")).error).toContain("schema")
   }))
 
-test("page boundaries are stable, and --find searches beyond the page as literal text", () =>
+test.concurrent("page boundaries are stable, and --find searches beyond the page as literal text", () =>
   fixture(async ({ db, browse }) => {
     db.exec(`with recursive n(i) as (select 1 union all select i+1 from n where i<${pageSize})
              insert into task(id) select 'task_'|| (1000+i) from n`)
@@ -158,7 +158,7 @@ test("page boundaries are stable, and --find searches beyond the page as literal
     expect((await browse("all --find ' or 1=1 --")).rows).toEqual([])
   }))
 
-test("read errors are distinct from empty results, bounded, private and recoverable without init", () =>
+test.concurrent("read errors are distinct from empty results, bounded, private and recoverable without init", () =>
   fixture(async ({ browse, ctx, db, directory, oc, install, database }) => {
     ctx.permission.assert = async () => { throw Error("private reason") }
     expect((await browse("all --find secret")).error).toContain("denied")

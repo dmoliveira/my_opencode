@@ -16,7 +16,7 @@ const row = { id: "task_7", title: "Generate order CSV", priority: "P1", ready: 
 const build = (plan, input = text) =>
   proposal(JSON.stringify(plan), parseIdea(input), "owner/repo", digest(text), [row.id])
 
-test("first use requires opt-in, a new submission, and an unambiguous missing config", async () => {
+test.concurrent("first use requires opt-in, a new submission, and an unambiguous missing config", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "idea-store-"))
   const oc = join(cwd, "oc")
   const settings = { cwd, oc, initRoot: cwd }
@@ -45,7 +45,7 @@ exit 5
   }
 })
 
-test.each([
+test.concurrent.each([
   ["modified", 2], ["journal", 2], ["busy", 2], ["stable", 1],
   ["swapped", 1], ["redirected", 1], ["other-error", 1],
 ])("SQLite read contention: %s", async (mode, attempts) => {
