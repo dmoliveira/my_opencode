@@ -29,11 +29,12 @@ to preview the checks for your branch without running them.
 
 [Shortcut options](docs/command-handbook.md) · [Shell equivalents](docs/tooling-quick-ref.md) · [Missing a command?](docs/upgrade.md#missing-a-command)
 
-## Optional plugins
+## Optional tools
 
 - [Ideas and tasks](docs/ideas.md) — capture a request with `/idea` or browse `/tasks` without a model call.
 - [Persistent mode](docs/persistent-mode.md) — use `/persistent` to work toward a goal or monitor CI.
 - [Project assets](docs/asset-tools.md) — ask for images, audio, 3D models or JSON files in plain language.
+- [Studio skills](docs/studio-skills.md) — compare a game to its art, validate a scientific result or verify a live release. Enable one pair or all six.
 
 ## 🆕 What’s new
 

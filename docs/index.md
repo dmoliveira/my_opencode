@@ -24,6 +24,9 @@ Use **OpenCode 2.x** with `main`. The [native profile](../opencode.json) adds
 
 ## Optional V2 tools
 
+Choose [Studio skills](studio-skills.md) for game art and playtesting,
+scientific validation and benchmarks, or QA and GitHub Pages releases.
+
 The profile loads no plugins. Enable each one separately.
 
 | Plugin | What it adds |

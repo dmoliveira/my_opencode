@@ -7,6 +7,9 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
+- **Added:** [Studio skills](docs/studio-skills.md) for game art and playtesting,
+  scientific validation and benchmarks, and QA and Pages verification. Load
+  one pair or all six. The art skill includes a local WebP comparison tool.
 - **Fixed:** [Continuous idea pickup](docs/ideas.md#when-the-main-agent-sees-a-task)
   can offer the next ready idea even if cleanup of a previous offer failed.
   Closing and reopening the earlier task no longer causes a repeat hint.
