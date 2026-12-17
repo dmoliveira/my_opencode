@@ -53,7 +53,8 @@ Repository tags and OpenCode CLI versions are independent.
   now find Python clients that load a package's `__init__.py` by importing
   one of its submodules. They also follow `importlib.import_module` calls
   with literal absolute module names. Targeted checks run differently
-  named tests that refer to an edited script by its literal filename.
+  named tests that refer to an edited script by its literal filename or
+  launch a Python CLI that depends on the edited code.
 - **Improved:** The [WAV mixer](docs/asset-tools.md#mixing-a-soundtrack)
   now applies volume changes once per clip in a sequence, making long
   repeats faster while preserving the balance between tracks.

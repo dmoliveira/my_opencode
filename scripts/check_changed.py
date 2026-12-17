@@ -162,6 +162,41 @@ def import_candidates(target: Path, pending: set[Path], probes: dict[Path, bytes
             yield path
 
 
+def script_literals(tree: ast.AST) -> set[str]:
+    return {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)
+            and isinstance(n.value, str) and n.value.endswith(".py")}
+
+
+def launched_scripts(tree: ast.Module) -> set[str]:
+    """Look for Python argv lists and tuples, excluding inline code and module runs."""
+    names = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.List, ast.Tuple)) or not node.elts:
+            continue
+        exe = node.elts[0]
+        if not (isinstance(exe, ast.Attribute) and exe.attr == "executable"
+                and isinstance(exe.value, ast.Name) and exe.value.id == "sys"):
+            continue
+        for arg in node.elts[1:]:
+            if isinstance(arg, ast.Starred):
+                break
+            if isinstance(arg, ast.Constant):
+                if not isinstance(arg.value, str) or arg.value.startswith(("-c", "-m")) or arg.value == "-":
+                    break
+                if arg.value.startswith("-"):
+                    continue
+                names.add(arg.value)
+            else:
+                # Prefer str(ROOT / "tool.py"). For str(SCRIPT) or a helper
+                # parameter the filename can be elsewhere in the same test file.
+                paths = script_literals(arg)
+                if not paths:
+                    return script_literals(tree)
+                names.update(paths)
+            break
+    return names
+
+
 def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
     """Walk reverse imports, parsing each candidate at most once. None requests full validation."""
     try:
@@ -178,23 +213,43 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
         imports = {}
         mentions = {}
         direct, indirect = set(), set()
+        named_tests = {Path("tests") / f"test_{p.name}" for p in frontier}
+        candidates = test_files - named_tests
+        launchers = {p for p in candidates if probes[p] is None or b"executable" in probes[p] and b".py" in files[p]}
+        affected_scripts = set()
+        launches = {}
 
-        def parse(path: Path, scripts: set[str] | None = None) -> None:
+        def references(paths: set[Path], tests: set[Path]) -> tuple[set[str], set[Path]]:
+            names = {name for p in paths for name in (p.name, p.as_posix(), "./" + p.as_posix())}
+            filenames = {p.name.encode() for p in paths}
+            return names, {p for p in tests if probes[p] is None or any(name in files[p] for name in filenames)}
+
+        edited, direct_candidates = references(frontier, candidates)
+
+        def scan(path: Path, target: Path | None = None, packages=()) -> bool:
+            def matches() -> bool:
+                return target is not None and any(imports_target(n, path, target, packages) for n in imports[path])
+
+            if path in imports:
+                return matches()
             with transient_ast(path):
                 tree = ast.parse(files[path])
                 imports[path] = list(python_imports(tree))
-                if scripts and any(isinstance(n, ast.Constant) and n.value in scripts for n in ast.walk(tree)):
+                found = matches()
+                if path in direct_candidates and any(
+                    isinstance(n, ast.Constant) and n.value in edited for n in ast.walk(tree)
+                ):
                     direct.add(str(path))
+                elif not found and path in launchers:
+                    # A later import hop can reach a script named by an already parsed test.
+                    launches[path] = launched_scripts(tree)
                 del tree  # Release the rest of the tree before cyclic collection resumes.
+                return found
 
         # CLI and source-inventory tests can name an edited script without
         # importing it. Confirm whole string literals, not comments or prose.
-        named_tests = {Path("tests") / f"test_{p.name}" for p in frontier}
-        filenames = {p.name.encode() for p in frontier}
-        scripts = {name for p in frontier for name in (p.name, p.as_posix(), "./" + p.as_posix())}
-        for path in test_files - named_tests:
-            if probes[path] is None or any(name in files[path] for name in filenames):
-                parse(path, scripts)
+        for path in direct_candidates:
+            scan(path)
 
         layer_tests = direct
         while frontier:
@@ -203,15 +258,14 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
                 # Test suites can add a nested directory to sys.path. Keep all possible roots.
                 packages = package_prefixes(target, allow_nested_roots=True)
                 for path in import_candidates(target, pending, probes, mentions):
-                    if path not in imports:
-                        parse(path)
-                    if any(imports_target(node, path, target, packages) for node in imports[path]):
+                    if scan(path, target, packages):
                         consumers.add(path)
             for path in consumers:
                 if path in test_files:
                     layer_tests.add(str(path))
                 elif python_entrypoint(path):
                     # CLI tests often launch the consumer rather than importing it.
+                    affected_scripts.add(path)
                     named = Path("tests") / f"test_{path.name}"
                     if named in files:
                         indirect.add(str(named))
@@ -219,6 +273,14 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
             mentions = {p: mentions[p] for p in consumers if p in mentions}
             frontier = consumers
             layer_tests = indirect
+
+        # Indirect filenames alone also match inventories and mock fixtures.
+        if affected_scripts:
+            names, remaining = references(affected_scripts, launchers - imports.keys())
+            for path in remaining:
+                if str(path) not in indirect:
+                    scan(path)
+            indirect.update(str(p) for p, paths in launches.items() if names & paths)
     except (ImportError, OSError, RuntimeError, SyntaxError, ValueError, subprocess.SubprocessError):
         return None
     return direct, indirect - direct
