@@ -16,7 +16,7 @@
     "@opencode/theme": "2.5.1",
     "@opentui/core": "0.9.17",
     "@opentui/solid": "0.9.17",
-    "@types/node": "24.12.2",
+    "@types/node": "26.6.12",
     "solid-js": "1.9.20",
     "typescript": "5.8.2"
   }
