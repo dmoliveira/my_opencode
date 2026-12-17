@@ -301,6 +301,29 @@ class CodeContextTest(unittest.TestCase):
             "3/3 results; 0 skipped",
         ])
 
+    def test_impact_follows_literal_importlib_loads_without_running_them(self):
+        (self.root / "pkg").mkdir()
+        (self.root / "pkg/__init__.py").touch()
+        (self.root / "pkg/item.py").write_text("raise RuntimeError('do not execute')\n")
+        (self.root / "client.py").write_text(
+            "import importlib\n"
+            "def load():\n"
+            "    return importlib.reload(importlib.import_module(\n"
+            "        'pkg.item'))\n"
+        )
+        (self.root / "noise.py").write_text(
+            "import importlib\n"
+            "name = 'pkg.item'\n"
+            "importlib.import_module(name)\n"
+            "other.import_module('pkg.item')\n"
+            "importlib.import_module('other.item')\n"
+            "# importlib.import_module('pkg.item')\n"
+        )
+        for target, key in (("pkg/item.py", "item"), ("pkg/__init__.py", "pkg")):
+            self.assertEqual(self.run_cli("impact", target).splitlines(), [
+                f"{target}:1 source", f"client.py:3 import {key}", "2/2 results; 0 skipped",
+            ])
+
     def test_limit_keeps_late_definitions_and_counts_matches_without_repeating_declarations(self):
         (self.root / "a.ts").write_text("// setting\n" + "use(setting);\n" * 250)
         (self.root / "z.py").write_text("setting: int = 42\n")

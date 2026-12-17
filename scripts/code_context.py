@@ -91,7 +91,7 @@ def signature(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> Hi
 
 
 def statement_scopes(tree: ast.Module):
-    # Outlines and imports don't need to visit expression trees.
+    # Outlines and import statements don't need to visit expression trees.
     stack = [(tree, "", tree)]
     while stack:
         node, name, owner = stack.pop()
@@ -132,13 +132,41 @@ def may_import(data: bytes, name: bytes) -> bool:
     if not name:
         return True
     start = data.find(name)
+    quoted = -1
     while start != -1:
         end = start + len(name)
         if ((start == 0 or data[start - 1] in b" \t\f\r\n(.,")
                 and (end == len(data) or data[end] in b" \t\f\r\n.),;#\\")):
             return True
+        if start and end < len(data) and data[start - 1] in b"'.\"" and data[end] in b"'.\"":
+            quoted = start
         start = data.find(name, end)
-    return False
+    # A literal module argument follows its loader. Check the prefix once,
+    # even for a common name in a large file.
+    return quoted != -1 and data.find(b"import_module", 0, quoted) != -1
+
+
+def python_imports(tree: ast.Module):
+    """Keep the statement-only walk unless the file imports importlib."""
+    has_importlib = False
+    for node, _ in statements(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            yield node
+            if isinstance(node, ast.Import) and not has_importlib:
+                has_importlib = any(a.name == "importlib" and not a.asname for a in node.names)
+    if not has_importlib:
+        return
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call) or not call.args:
+            continue
+        fn, arg = call.func, call.args[0]
+        if (isinstance(fn, ast.Attribute) and fn.attr == "import_module"
+                and isinstance(fn.value, ast.Name) and fn.value.id == "importlib"
+                and isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+                and arg.value and not arg.value.startswith(".")):
+            # Resolve as an absolute import at the call site. Python string
+            # values, unlike identifiers, must retain their original spelling.
+            yield ast.copy_location(ast.Import(names=[ast.alias(name=arg.value)]), call)
 
 
 def package_prefixes(target: Path, *, allow_nested_roots: bool = False) -> tuple[tuple[str, ...], ...]:
@@ -810,8 +838,7 @@ def file_hits(path: Path, text: str, mode: str, target: Path | None, keys: tuple
         return sorted(set(python_definitions(tree, keys)))
     if mode == "callers":
         return sorted(python_symbols(tree, keys, calls={}, together=together))
-    line = min((node.lineno for node, _ in statements(tree)
-                if isinstance(node, (ast.Import, ast.ImportFrom)) and imports_target(node, path, target, packages)),
+    line = min((node.lineno for node in python_imports(tree) if imports_target(node, path, target, packages)),
                default=None)
     return [Hit(line, "import")] if line else []
 

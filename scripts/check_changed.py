@@ -142,9 +142,13 @@ def python_entrypoint(path: Path) -> bool:
 
 def import_candidates(target: Path, pending: set[Path], probes: dict[Path, bytes | None],
                       mentions: dict[Path, set[Path]]):
+    import unicodedata
+
     from code_context import may_import
 
-    name = target.stem.encode() if target.name != "__init__.py" else b""
+    # Match the normalized probe here, then compare the actual import or
+    # literal string against the original path in imports_target.
+    name = unicodedata.normalize("NFKC", target.stem).encode() if target.name != "__init__.py" else b""
     paths = pending & mentions[target] if target in mentions else pending
     test = Path("tests") / f"test_{target.name}"
     if test in pending:
@@ -162,7 +166,7 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
     """Walk reverse imports, parsing each candidate at most once. None requests full validation."""
     try:
         # The selector's own dependencies can be among the files being edited.
-        from code_context import imports_target, package_prefixes, statements, transient_ast
+        from code_context import imports_target, package_prefixes, python_imports, transient_ast
 
         files = import_sources()
         frontier = {Path(p) for p in sources}
@@ -178,7 +182,7 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
         def parse(path: Path, scripts: set[str] | None = None) -> None:
             with transient_ast(path):
                 tree = ast.parse(files[path])
-                imports[path] = [n for n, _ in statements(tree) if isinstance(n, (ast.Import, ast.ImportFrom))]
+                imports[path] = list(python_imports(tree))
                 if scripts and any(isinstance(n, ast.Constant) and n.value in scripts for n in ast.walk(tree)):
                     direct.add(str(path))
                 del tree  # Release the rest of the tree before cyclic collection resumes.

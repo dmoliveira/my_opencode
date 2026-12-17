@@ -247,6 +247,28 @@ class ChangedChecksTest(unittest.TestCase):
                 set(), {"tests/test_qualified.py", "tests/test_short.py"},
             ))
 
+    def test_literal_importlib_consumers_reach_direct_and_indirect_tests(self):
+        files = {
+            Path("scripts/value.py"): b"LIMIT = 1\n",
+            Path("scripts/ｖalue.py"): b"LIMIT = 2\n",
+            Path("scripts/client.py"): b"from value import LIMIT\n",
+            Path("tests/test_direct.py"): b"import importlib\napi = importlib.import_module('value')\n",
+            Path("tests/test_lazy.py"): (
+                b"import importlib\ndef read():\n    return importlib.import_module('scripts.client').LIMIT\n"
+            ),
+            Path("tests/test_other.py"): b"import importlib\napi = importlib.import_module('other.value')\n",
+            Path("tests/test_name.py"): "import importlib\napi = importlib.import_module('ｖalue')\n".encode(),
+        }
+        with patch.object(check_changed, "import_sources", return_value=files):
+            self.assertEqual(check_changed.importing_tests({"scripts/value.py"}), (
+                {"tests/test_direct.py"}, {"tests/test_lazy.py"},
+            ))
+            self.assertEqual(check_changed.importing_tests({"scripts/ｖalue.py"}), (
+                {"tests/test_name.py"}, set(),
+            ))
+            files[Path("tests/test_direct.py")] = b"import importlib\napi = importlib.import_module('value'\n"
+            self.assertIsNone(check_changed.importing_tests({"scripts/value.py"}))
+
     def test_snapshot_rejects_linked_parents_hardlinks_and_incomplete_reads(self):
         import code_context
 
