@@ -173,7 +173,7 @@ def import_candidates(target: Path, pending: set[Path], probes: dict[Path, bytes
 
 def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
     """Walk reverse imports, parsing each candidate at most once. None requests full validation."""
-    from code_context import imports_target, statements, transient_ast
+    from code_context import imports_target, package_prefixes, statements, transient_ast
 
     try:
         files = import_sources()
@@ -189,12 +189,14 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
         while frontier:
             consumers = set()
             for target in frontier:
+                # Test suites can add a nested directory to sys.path. Keep all possible roots.
+                packages = package_prefixes(target, allow_nested_roots=True)
                 for path in import_candidates(target, pending, probes, mentions):
                     if path not in imports:
                         with transient_ast(path):
                             imports[path] = [n for n, _ in statements(ast.parse(files[path]))
                                              if isinstance(n, (ast.Import, ast.ImportFrom))]
-                    if any(imports_target(node, path, target) for node in imports[path]):
+                    if any(imports_target(node, path, target, packages) for node in imports[path]):
                         consumers.add(path)
             for path in consumers:
                 if path.parts[0] == "tests" and path.match("test_*.py"):

@@ -126,18 +126,37 @@ def python_definitions(tree: ast.Module, keys: tuple[str, ...]):
             yield from bindings(node, keys)
 
 
-def imports_target(node: ast.Import | ast.ImportFrom, path: Path, target: Path) -> bool:
+def package_prefixes(target: Path, *, allow_nested_roots: bool = False) -> tuple[tuple[str, ...], ...]:
+    """A submodule loads each parent package. Keep src/pkg/ui qualified as pkg.ui, not ui."""
+    if target.name != "__init__.py":
+        return ()
+    parts = target.parent.parts
+    prefixes = []
+    for i in range(len(parts)):
+        prefixes.append(parts[i:])
+        if not allow_nested_roots and os.path.lexists(Path(*parts[:i + 1], "__init__.py")):
+            break
+    return tuple(prefixes)
+
+
+def imports_target(node: ast.Import | ast.ImportFrom, path: Path, target: Path,
+                   packages: tuple[tuple[str, ...], ...]) -> bool:
     """Match package suffixes for absolute imports and resolve explicit relative imports."""
     expected = target.parent if target.name == "__init__.py" else target.with_suffix("")
     if isinstance(node, ast.ImportFrom):
         prefix = tuple(node.module.split(".")) if node.module else ()
         modules = [prefix, *(prefix + (alias.name,) for alias in node.names)]
         if node.level:
-            return node.level <= len(path.parents) and any(
-                path.parents[node.level - 1].joinpath(*parts) == expected for parts in modules
-            )
+            if node.level > len(path.parents):
+                return False
+            base = path.parents[node.level - 1]
+            if packages:
+                return any(base.joinpath(*parts).is_relative_to(expected) for parts in modules)
+            return any(base.joinpath(*parts) == expected for parts in modules)
     else:
         modules = [tuple(alias.name.split(".")) for alias in node.names]
+    if packages:
+        return any(parts[:len(name)] == name for parts in modules for name in packages)
     return any(parts and expected.parts[-len(parts):] == parts for parts in modules)
 
 
@@ -759,7 +778,7 @@ def resolve(symbols: list[str], scope: Path, line: int | None, limit: int, budge
 
 
 def file_hits(path: Path, text: str, mode: str, target: Path | None, keys: tuple[str, ...],
-              word: re.Pattern[str], together: bool):
+              word: re.Pattern[str], together: bool, packages: tuple[tuple[str, ...], ...]):
     if mode == "outline" and path.suffix.lower() in MARKDOWN:
         rows = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         return (Hit(n, f"{'#' * level} {title}", True) for n, level, title in headings(rows) if title)
@@ -777,7 +796,7 @@ def file_hits(path: Path, text: str, mode: str, target: Path | None, keys: tuple
     if mode == "callers":
         return sorted(python_symbols(tree, keys, calls={}, together=together))
     line = min((node.lineno for node, _ in statements(tree)
-                if isinstance(node, (ast.Import, ast.ImportFrom)) and imports_target(node, path, target)),
+                if isinstance(node, (ast.Import, ast.ImportFrom)) and imports_target(node, path, target, packages)),
                default=None)
     return [Hit(line, "import")] if line else []
 
@@ -808,6 +827,7 @@ def scan(mode: str, query: str, scope: Path, limit: int,
     groups = {k: ([], [], []) for k in keys}  # definitions, tests, other references
     total = skipped = scanned = 0
     capped = False
+    packages = ()
     paths = sources([target] if target else [], scope if mode != "outline" else None, python_only=mode == "callers")
     for index, path in enumerate(paths):
         if index >= FILE_COUNT or scanned >= SCAN_LIMIT:
@@ -822,16 +842,20 @@ def scan(mode: str, query: str, scope: Path, limit: int,
             nearby = mode == "impact" and path.stem in (f"test_{key}", f"{key}_test", f"{key}.test", f"{key}.spec")
             python = path.suffix == ".py"
             names = python_keys if python else keys
-            if path != target and not nearby:
+            if path == target and mode == "impact":
+                packages = package_prefixes(target)
+            elif path != target and not nearby:
                 probe = unicodedata.normalize("NFKC", text) if python else text
                 pattern = python_word if python else word
                 if not present(k in probe for k in names) or (pattern and not pattern.search(probe)):
-                    continue
+                    # "from .child import X" need not mention the enclosing package.
+                    if not (packages and path.is_relative_to(target.parent) and re.search(r"from[\s\\]*\.", text)):
+                        continue
             test = (nearby or "tests" in path.parts or "test" in path.parts or path.name.startswith("test_")
                     or path.stem.endswith(("_test", ".test", ".spec")))
             found = False
             with transient_ast(path):
-                hits = file_hits(path, text, lookup, target, names, word, together)
+                hits = file_hits(path, text, lookup, target, names, word, together, packages)
             for hit in hits:
                 found = True
                 name = key if target else hit.key

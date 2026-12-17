@@ -106,7 +106,10 @@ also run `make selftest`.
 
 For a targeted Python script, the checker follows direct and indirect
 imports through `scripts/` and `tests/`, including relative imports,
-aliases and imports inside functions. It uses Python's identifier rules:
+aliases and imports inside functions. If `pkg/__init__.py` imports the
+changed script, tests that import `pkg.client` also depend on it. The
+checker considers nested import roots because tests can change `sys.path`.
+It uses Python's identifier rules:
 `import ſample` can select a test for `sample.py`. It runs affected `test_*.py` files
 and same-named tests of affected top-level scripts, including CLI tests.
 This includes `tests/benchmark_*.py` entry points that have a matching
@@ -647,8 +650,10 @@ one function count; calls in a nested function belong to that function.
 Python uses the AST for signatures, module and class bindings, imports and
 possible references. Import aliases follow nested functions and respect
 local parameter shadowing. `impact` matches explicit imports, including
-relative Python imports, and conventional test paths. It can miss dynamic
-loading and runtime name changes. JS/TS, Rust and Go use the LSP helper's
+relative Python imports, and conventional test paths. For example,
+`impact src/pkg/__init__.py` finds both `import pkg.client` and
+`from .client import run` inside `pkg`. It can miss dynamic loading
+and runtime changes to import roots. JS/TS, Rust and Go use the LSP helper's
 patterns; `text` is a possible match. Impact stays within the language
 family. Verify hits and use the language server for precise types.
 Results include eligible tracked and non-ignored new files under the cwd.

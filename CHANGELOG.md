@@ -13,6 +13,9 @@ Repository tags and OpenCode CLI versions are independent.
 - **Standalone tools:** Python settings now default to `my_opencode.json`,
   separate from the native profile. The old config provisioner and digest
   hooks are gone. See [how to update existing scripts](docs/upgrade.md#if-you-use-the-python-tools).
+- **Fixed:** `impact` and [targeted checks](docs/lean-tools.md#how-python-tests-are-selected)
+  now find Python clients that load a package's `__init__.py` by importing
+  one of its submodules.
 - **Breaking:** `main` requires OpenCode 2.x. The V1 installer, command templates,
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2

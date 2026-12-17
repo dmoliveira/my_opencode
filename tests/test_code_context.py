@@ -262,6 +262,34 @@ class CodeContextTest(unittest.TestCase):
         scoped = self.run_cli("impact", "pkg/parser.py", "--scope", "other")
         self.assertIn("1/1 results", scoped)
 
+    def test_impact_follows_submodule_imports_through_package_initializers(self):
+        for name in ("pkg", "pkg/views", "other", "other/views"):
+            folder = self.root / "src" / name
+            folder.mkdir(parents=True)
+            (folder / "__init__.py").touch()
+            (folder / "theme.py").write_text("COLOR = 1\n")
+        (self.root / "client.py").write_text("import other.views, pkg.views.theme as colors\n")
+        (self.root / "test_ui.py").write_text("from ｐkg.views.theme import COLOR\n")
+        (self.root / "src/pkg/render.py").write_text("from . import views\n")
+        (self.root / "src/pkg/views/display.py").write_text("def draw():\n    from \\\n        .theme import COLOR\n")
+        (self.root / "src/pkg/views/parent.py").write_text("from ..theme import COLOR\n")
+        (self.root / "src/other/views/client.py").write_text("from .theme import COLOR\n")
+        (self.root / "unrelated.py").write_text("import views\nimport pkg2.views.theme as pkg\n")
+        (self.root / "test_views.py").write_text("# import pkg.views\n")
+
+        views = self.run_cli("impact", "src/pkg/views/__init__.py")
+        self.assertEqual(views.splitlines(), [
+            "src/pkg/views/__init__.py:1 source", "test_ui.py:1 test import views",
+            "test_views.py:1 test candidate", "client.py:1 import views",
+            "src/pkg/render.py:1 import views", "src/pkg/views/display.py:2 import views",
+            "6/6 results; 0 skipped",
+        ])
+        package = self.run_cli("impact", "src/pkg/__init__.py", "--scope", "src/pkg/views")
+        self.assertIn("src/pkg/views/display.py:2 import pkg", package)
+        self.assertIn("src/pkg/views/parent.py:1 import pkg", package)
+        self.assertIn("3/3 results; 0 skipped", package)
+        self.assertIn("1/1 results", self.run_cli("impact", "src/pkg/views/__init__.py", "--scope", "unrelated.py"))
+
     def test_limit_keeps_late_definitions_and_counts_matches_without_repeating_declarations(self):
         (self.root / "a.ts").write_text("// setting\n" + "use(setting);\n" * 250)
         (self.root / "z.py").write_text("setting: int = 42\n")

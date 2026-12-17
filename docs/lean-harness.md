@@ -1805,6 +1805,28 @@ scripts/code_context.py`):
 | `impact scripts/bounded_subprocess.py --scope scripts` | 193.32 ms | 165.71 ms |
 | `symbol importing_tests --scope scripts` | 62.88 ms | 57.00 ms |
 
+### Python package imports
+
+`import pkg.client` loads `pkg/__init__.py`. At `3c96cf53`, both
+`impact` and `check-changed` could miss that dependency. In a disposable
+checkout, the initializer divided by a value from the edited script.
+Setting the value to zero left its named test green. The updated selector
+also ran the two submodule clients, caught both failures and excluded the
+unrelated test. Both selectors passed a valid edit.
+
+| Explicit importer → file pairs | Before | After | Unrelated matches |
+| --- | ---: | ---: | ---: |
+| 48 synthetic clients, 5 initializers | 20/67 | 67/67 | 4 → 0 |
+| Same clients, 4 ordinary modules | 30/30 | 30/30 | 0 → 0 |
+| 298 standard-library files, 23 initializers | 128/224 | 224/224 | 0 → 0 |
+
+The synthetic reference ran each import on Python 3.12.16 and inspected
+the modules it loaded. The independent sample replayed 542 explicit
+imports from 14 standard-library trees against empty files in the same
+package layout. Each client counted once per initializer, excluding
+self-imports. This tests import paths, not runtime branches or dynamic
+loads.
+
 ### Python identifier coverage
 
 Python normalizes identifiers before recording them in the AST. A search
