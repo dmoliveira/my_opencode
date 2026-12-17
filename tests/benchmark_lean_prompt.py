@@ -67,16 +67,24 @@ def capture(path, respond):
             server.shutdown()
 
 
-def chat_response(request: dict, names: list[str], snapshots: list[Snapshot]) -> bytes:
+def chat_response(request: dict, names: list[str], snapshots: list[Snapshot], *,
+                  load_skills: tuple[str, ...] = ()) -> bytes:
     system = [m for m in request["messages"] if m["role"] in {"system", "developer"}]
     text = "\n".join(m["content"] for m in system)
     tools = request.get("tools") or []
     snapshots.append(Snapshot(text.encode(), sum(name in text for name in names),
                               len(tools), digest(system), digest(tools)))
+    message = {"role": "assistant", "content": "OK"}
+    if load_skills:
+        message = {"role": "assistant", "tool_calls": [
+            {"index": i, "id": f"load-{i}", "type": "function",
+             "function": {"name": "skill", "arguments": json.dumps({"id": name})}}
+            for i, name in enumerate(load_skills)
+        ]}
     chunks = [
         {"id": "chatcmpl-fixture", "model": "mock", "object": "chat.completion.chunk", "created": 1,
          "choices": [{"index": 0, "delta": delta, "finish_reason": reason}]}
-        for delta, reason in (({"role": "assistant", "content": "OK"}, None), ({}, "stop"))
+        for delta, reason in ((message, None), ({}, "tool_calls" if load_skills else "stop"))
     ]
     return ("".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n").encode()
 
@@ -146,6 +154,49 @@ def replay(root: Path) -> dict:
         "passed": (scoped == repeat and scoped.visible == relocated.visible == 0 and enabled.visible == len(names)
                    and 0 < len(scoped.system) < len(enabled.system) and scoped.tools > 0 and same_tools),
     }
+
+
+def replay_studio(root: Path) -> dict:
+    """Measure catalog scopes and load the actual skill bodies only on demand."""
+    catalog = ROOT / "optional/skills/studio"
+    groups = {
+        "games": ("game-art-direction", "game-playtest"),
+        "science": ("scientific-validation", "benchmark-study"),
+        "delivery": ("review-to-regression", "pages-release-proof"),
+    }
+    bodies = {name: (catalog / group / name / "SKILL.md").read_text().split("---", 2)[2].strip()
+              for group, names in groups.items() for name in names}
+    project, directory = root / "project", root / "home"
+    project.mkdir()
+    snapshots: list[Snapshot] = []
+    results = {}
+    loaded = ""
+
+    def respond(request):
+        nonlocal loaded
+        loaded = "\n".join(m["content"] for m in request["messages"] if m["role"] == "tool")
+        return chat_response(request, list(bodies), snapshots,
+                             load_skills=tuple(bodies) if scope == "all" and not snapshots else ())
+
+    with capture("/v1/chat/completions", respond) as port:
+        configure(directory, port)
+        for scope, expected in {"default": (), **groups, "all": tuple(bodies)}.items():
+            snapshots.clear()
+            if expected:
+                path = catalog if scope == "all" else catalog / scope
+                (project / "opencode.json").write_text(json.dumps({"skills": [str(path)]}))
+            run(directory, project, root / scope)
+            if len(snapshots) != (2 if scope == "all" else 1):
+                raise ValueError(f"unexpected number of requests for {scope}")
+            text = snapshots[0].system.decode()
+            visible = {name for name in bodies if f"<id>{name}</id>" in text}
+            results[scope] = {
+                "visible": len(visible), "system_bytes": len(snapshots[0].system),
+                "passed": visible == set(expected) and not any(body in text for body in bodies.values()),
+            }
+    loaded_all = all(body in loaded for body in bodies.values()) and "scripts/compare.py" in loaded
+    return {"catalogs": results, "loaded_all": loaded_all,
+            "passed": loaded_all and all(row["passed"] for row in results.values())}
 
 
 def replay_reader(root: Path) -> dict:
@@ -242,13 +293,17 @@ def replay_keys(root: Path) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--cache-key", action="store_true", help="check OpenAI Responses session keys on loopback")
-    mode.add_argument("--reader", action="store_true", help="check the tool-free attachment reader on loopback")
+    mode.add_argument("--cache-key", action="store_const", dest="probe", const=replay_keys,
+                      help="check OpenAI Responses session keys on loopback")
+    mode.add_argument("--reader", action="store_const", dest="probe", const=replay_reader,
+                      help="check the tool-free attachment reader on loopback")
+    mode.add_argument("--studio", action="store_const", dest="probe", const=replay_studio,
+                      help="check Studio skill discovery, prompt sizes and loading on loopback")
+    parser.set_defaults(probe=replay)
     args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="lean-prompt-") as directory:
-            probe = replay_keys if args.cache_key else replay_reader if args.reader else replay
-            result = probe(Path(directory).resolve())
+            result = args.probe(Path(directory).resolve())
     except (OSError, ValueError, subprocess.SubprocessError):
         print("Native prompt replay unavailable; check the local OpenCode V2 CLI.", file=sys.stderr)
         return 2
