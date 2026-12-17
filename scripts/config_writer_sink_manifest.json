@@ -91,6 +91,15 @@
   },
   {
     "language": "python",
+    "file": "agent_pool_command.py",
+    "function": "save_pool",
+    "kind": "helper.atomic_write_json",
+    "destination": "path",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
     "file": "atomic_json_state.py",
     "function": "atomic_write_json",
     "kind": "os.chmod",
@@ -436,6 +445,24 @@
     "file": "checkpoint_snapshot_manager.py",
     "function": "prune_snapshots",
     "kind": "path.unlink",
+    "destination": "path",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "claims_command.py",
+    "function": "save_agent_pool",
+    "kind": "helper.atomic_write_json",
+    "destination": "path",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "claims_command.py",
+    "function": "save_state",
+    "kind": "helper.atomic_write_json",
     "destination": "path",
     "count": 1,
     "classification": "runtime_or_artifact_exemption"
@@ -1239,6 +1266,15 @@
     "kind": "tempfile.mkstemp",
     "destination": "state_dir / 'tmp'",
     "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "intent_coordinator_command.py",
+    "function": "apply_proposal",
+    "kind": "helper.atomic_write_json",
+    "destination": "receipt_path",
+    "count": 2,
     "classification": "runtime_or_artifact_exemption"
   },
   {

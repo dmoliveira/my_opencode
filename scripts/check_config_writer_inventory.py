@@ -20,7 +20,7 @@ GLOBAL_SINK_CLASSIFICATIONS = {
     "shell_non_config_exemption",
     "supply_chain_installer",
 }
-HELPER_SINK_APIS = {"append_exempt_text_line", "atomic_write_json_unsynced"}
+HELPER_SINK_APIS = {"append_exempt_text_line", "atomic_write_json", "atomic_write_json_unsynced"}
 
 TRANSACTIONAL_WRITERS = {
     "budget_command.py",
@@ -132,7 +132,7 @@ class WriterVisitor(ast.NodeVisitor):
         elif call_name == "ConfigFileParticipant":
             self.participants[(self.filename, self.function, _render(first))] += 1
         elif call_name in HELPER_SINK_APIS:
-            self._record_sink(f"helper.{call_name}", first)
+            self._record_sink(f"helper.{call_name}", _argument(node, 0, "path"))
 
         function = node.func
         if isinstance(function, ast.Attribute):

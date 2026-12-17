@@ -1249,6 +1249,21 @@ class LayeredConfigTransactionTest(unittest.TestCase):
                     )
             self.assertFalse(sinks("text.replace('old', 'new')\nstamp.replace(year=2026)"))
 
+    def test_inventory_counts_shared_state_writes_by_destination(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / "receipts.py"
+            fixture.write_text(
+                "atomic_write_json(receipt, pending)\n"
+                "atomic_write_json(payload=done, path=receipt)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual([2], list(analyze_python(fixture).sinks.values()))
+            fixture.write_text(
+                fixture.read_text(encoding="utf-8").replace("path=receipt", "path=config"),
+                encoding="utf-8",
+            )
+            self.assertEqual([1, 1], list(analyze_python(fixture).sinks.values()))
+
     def test_inventory_rejects_unmatched_direct_config_writer_fixture(self) -> None:
         with tempfile.TemporaryDirectory() as raw_tmp:
             fixture = Path(raw_tmp) / "untracked_config_writer.py"
