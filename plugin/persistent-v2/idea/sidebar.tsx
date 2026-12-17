@@ -85,12 +85,14 @@ function Sidebar(props: {
     if (!path) return
     const api = ctx.client.rpc(Ideas)
     const controller = new AbortController()
+    const debounce = 180
     let timer: ReturnType<typeof setTimeout> | undefined
+    let pendingUntil: number | undefined
     let loading = false
     let dirty = false
     // Coalesce related events, including a quick capture + match. One read
     // at a time, and at most one follow-up if something changed during it.
-    function refresh() {
+    function refresh(delay = debounce) {
       if (controller.signal.aborted) return
       if (loading) { dirty = true; return }
       if (timer) return
@@ -104,14 +106,24 @@ function Sidebar(props: {
         setSnapshot(data)
         loading = false
         if (dirty) { dirty = false; refresh() }
-      }, 180)
+      }, delay)
     }
-    createEffect(() => { props.revision(); refresh() })
+    createEffect(() => {
+      props.revision()
+      refresh(pendingUntil === undefined ? debounce : Math.max(0, pendingUntil - performance.now()))
+      pendingUntil = undefined
+    })
     const commands = new Set<string>()
     const unsubscribe = [
-      api.events.on("notice", event => { if (event.location.directory === path) refresh() }),
+      api.events.on("notice", ({ location, data }) => {
+        if (location.directory !== path) return
+        // The pending dialog refreshes counts when its page settles. Start
+        // its debounce window now without racing the page with a second read.
+        if (data.pending && data.sessionID === sessionID) pendingUntil ??= performance.now() + debounce
+        else refresh()
+      }),
       ctx.data.on("plugin.updated", event => { if (!event.location || event.location.directory === path) refresh() }),
-      ctx.data.on("server.connected", refresh),
+      ctx.data.on("server.connected", () => refresh()),
       ctx.data.on("session.idle", event => { if (event.data.sessionID === sessionID) refresh() }),
       ctx.data.on("session.tool.called", ({ data }) => {
         if (data.sessionID === sessionID && typeof data.input.command === "string" &&

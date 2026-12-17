@@ -9,11 +9,12 @@ async function browse(ctx: Plugin.Context, input: string, signal: AbortSignal, r
   if (route.type !== "session") return
   const { sessionID } = route
   const directory = ctx.data.session.get(sessionID)?.location.directory
-  const here = () => {
+  const sameSession = () => {
     const current = router.current()
-    return !signal.aborted && current.type === "session" && current.sessionID === sessionID &&
+    return current.type === "session" && current.sessionID === sessionID &&
       ctx.data.session.get(sessionID)?.location.directory === directory
   }
+  const here = () => !signal.aborted && sameSession()
   const filter = parseTasks(input, sessionID)
   if (!filter) return dialog.alert({ title: input.trim() === "help" ? "Codememory tasks" : "Check /tasks filters", message: help })
   const ideas = intake !== undefined
@@ -27,7 +28,12 @@ async function browse(ctx: Plugin.Context, input: string, signal: AbortSignal, r
     const result = await api.tasks({ sessionID, ...filter, offset }, {
       location: { directory }, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
     }).catch(() => ({ error: "Could not reach the task plugin. Check the service and /reload." })) as Result
-    if (!here()) return
+    if (!sameSession()) return
+    if (signal.aborted) {
+      // A pending notice still needs its refresh if another dialog took over.
+      if (intake) refreshCounts()
+      return
+    }
     if ("log" in result) return dialog.alert({ title: "Codememory failures · this directory", message: result.log })
     refreshCounts()
     if ("error" in result) {
