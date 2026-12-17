@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
@@ -30,7 +31,7 @@ class Case(NamedTuple):
 
 
 # One finding per positive. Controls mean no known introduced defect, not proof of correctness.
-CASES = (
+PILOT = (
     Case(832, "ed0bd1917967f6551cf94847f4e3c7a7af7f19d4", "start = data.find(name)",
          "check_changed.py: byte prefilter skips valid equivalent Python imports (normalized "
          "identifiers or source encoding), omitting dependent tests.", "876"),
@@ -44,9 +45,33 @@ CASES = (
          "multi-page replays silently stop after the first page.", "66422fa6"),
     Case(868, "87abc22cdeaa69ccfc760617dc295fb1c32d3dba"),
 )
+# Additional positives require explicit --case selection. #575 was fixed before merge.
+CASES = PILOT + (
+    # The design hunk has the same edit. Anchor the marker to the UX hunk.
+    Case(575, "5cb0a47ebb9678dd84c224977cfbcdc6733ec02b",
+         '@@ -42,3 +42,3 @@ COMMAND_SPECS: dict[str, dict[str, Any]] = {\n'
+         '         "agent": "orchestrator",\n-        "mcp_profiles": ["playwright", "web"],\n'
+         '+        "mcp_profiles": [],',
+         "ox_command.py: the design change also clears the browser UX command's Playwright "
+         "and web recommendations despite keeping its browser setup.", "adff2fa6"),
+    Case(540, "faf2cad1818ba752e5c6ee0774fff85b1dd7d705", '"inconsistency",',
+         "auto_slash_schema.py: adding ox-review keywords dilutes the keyword score, dropping "
+         "previously recognized review prompts below the default confidence threshold.", "551"),
+)
 RULE = ("When the preview is partial, read the changed implementation most likely to affect callers "
         "before concluding. Check boundary inputs and unchanged consumers of changed outputs.")
 HELPER = "~/.local/bin/opencode-review selected"
+FIX_SUBJECT = re.compile(r"\b(fix|revert|rollback)\b", re.I)
+
+
+def snapshot_path(mode: str, path: str, *, changed: bool) -> bool:
+    """Allow regular source context and reviewed files, never credentials or links."""
+    if mode not in ("100644", "100755") or SENSITIVE.search(path):
+        return False
+    return bool(re.fullmatch(r"(scripts|tests)/[\w.-]+\.py", path) or changed and re.fullmatch(
+        r"Makefile|README\.md|docs/[\w.-]+\.md|scripts/config_writer_sink_manifest\.json|"
+        r"profiles/lean-v2\.json|plugin/persistent-v2/test/[\w.-]+\.py", path
+    ))
 
 
 def snapshot(source: Path, project: Path, revision: str) -> None:
@@ -63,14 +88,7 @@ def snapshot(source: Path, project: Path, revision: str) -> None:
     paths = []
     for item in git(project, "ls-tree", "-rz", "HEAD").split(b"\0")[:-1]:
         meta, path = item.decode().split("\t", 1)
-        if not meta.startswith(("100644 ", "100755 ")) or SENSITIVE.search(path):
-            continue
-        if re.fullmatch(r"(scripts|tests)/[\w.-]+\.py", path) or (
-            path in changed and re.fullmatch(
-                r"Makefile|README\.md|docs/[\w.-]+\.md|scripts/config_writer_sink_manifest\.json|"
-                r"profiles/lean-v2\.json|plugin/persistent-v2/test/[\w.-]+\.py", path
-            )
-        ):
+        if snapshot_path(meta.split()[0], path, changed=path in changed):
             paths.append(path)
     if not changed or changed.difference(paths):
         raise ValueError("unreviewed historical paths; check this case before running it")
@@ -158,20 +176,24 @@ def dispatch(runtime: PrivateRuntime, revision: str, model: str) -> tuple[list[d
 
 def observation(case: Case, model: str, elapsed: float, review: list[dict], parent: list[dict]) -> tuple[dict, str]:
     rows, evidence = [], []
-    previews = failed = 0
+    failures = Counter()
+    previews = failed_turns = 0
     for agent, steps in (("reviewer", review), ("handoff-reader", parent)):
         if (not steps or steps[-1].get("finish") != "stop"
                 or any(s.get("error") or s["agent"] != agent for s in steps)):
             raise RuntimeError("incomplete assistant response")
-        tools = [p for s in steps for p in s["content"] if p["type"] == "tool"]
+        batches = [[p for p in s["content"] if p["type"] == "tool"] for s in steps]
+        tools = [tool for batch in batches for tool in batch]
         names = [t["name"] for t in tools]
         if agent == "handoff-reader" and tools:
             raise RuntimeError("unexpected parent tools")
+        # Several denied calls can cost one turn, or share a turn with a useful read.
+        failed_turns += sum(all(t["state"]["status"] == "error" for t in batch) for batch in batches if batch)
         for tool in tools:
             state = tool["state"]
             # A denied follow-up is measured work, not grounds to reroll a review.
             if state["status"] == "error":
-                failed += 1
+                failures[tool["name"]] += 1
                 continue
             if state["status"] != "completed" or tool["name"] not in ("shell", "read"):
                 raise RuntimeError("incomplete or unexpected reviewer tool")
@@ -185,7 +207,8 @@ def observation(case: Case, model: str, elapsed: float, review: list[dict], pare
     answer = "\n".join(p["text"] for p in review[-1]["content"] if p["type"] == "text").strip()
     if not previews or not answer:
         raise RuntimeError("missing reviewer preview or answer")
-    row = dict(session_totals(rows), model=model, elapsed_seconds=round(elapsed, 3), failed_tools=failed)
+    row = dict(session_totals(rows), model=model, elapsed_seconds=round(elapsed, 3),
+               failed_tools=failures.total(), failed_by_tool=dict(failures), failed_only_turns=failed_turns)
     if case.marker:
         row["visible"] = any(case.marker in text for text in evidence)
     return row, answer
@@ -204,38 +227,79 @@ def trial(case: Case, model: str, root: Path, candidate: bool) -> tuple[dict, st
         runtime.close(time.monotonic() + 5)
 
 
-def lead(source: Path, fix: str, exclude: set[str]) -> str:
-    """Trace one replaced line. Blame is a lead, not proof of introduction."""
-    parent = fix + "^1"
-    patch = git(source, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=M",
-                "-U0", parent, fix, "--", "scripts/*.py", "tests/benchmark*.py")
-    for section in patch.split(b"\ndiff --git "):
-        path = re.search(rb"(?m)^--- a/((?:scripts|tests)/[\w.-]+\.py)$", section)
-        old = re.search(rb"(?m)^@@ -([1-9]\d*)(?:,[1-9]\d*)? \+", section)
-        if not path or not old:
+def replayable(source: Path, *selection: str) -> dict[str, str]:
+    """Screen every changed path, even when looking up history for one file."""
+    raw = git(source, "log", "--first-parent", "--min-parents=1", "--diff-merges=first-parent",
+              "--full-diff", "--no-renames", "--format=%x00%H %s", "--raw", "-z", *selection)
+    ready = {}
+    # A NUL before each hash separates commits. No renames means one path per record.
+    for block in raw.strip(b"\0").split(b"\0\0"):
+        header, *items = block.split(b"\0")
+        if items and all(snapshot_path(meta.split()[1].decode(), os.fsdecode(path), changed=True)
+                         for meta, path in zip(items[::2], items[1::2], strict=True)):
+            revision, _, subject = header.decode(errors="replace").partition(" ")
+            ready[revision] = subject
+    return ready
+
+
+def leads(source: Path, fixes: list[str]) -> list[str]:
+    """Trace one replaced line per fix. Blame is a lead, not proof of introduction."""
+    if not fixes:
+        return []
+    batch = fixes[:32]
+    # Limit expensive blame calls to one per fix and fetch the Python patches together.
+    data = git(source, "log", "--no-walk=unsorted", "--diff-merges=first-parent", "--no-ext-diff",
+               "--no-textconv", "--no-renames", "--diff-filter=M", "-U0", "--format=%x00%H%x00",
+               *batch, "--", "scripts/*.py", "tests/benchmark*.py")
+    patches = re.split(rb"\0([a-f0-9]{40,64})\0", data)
+    targets = []
+    for revision, patch in zip(patches[1::2], patches[2::2], strict=True):
+        fix = revision.decode()
+        if fix not in batch:
             continue
-        name, line = path[1].decode(), old[1].decode()
-        before = git(source, "blame", "--first-parent", "--no-textconv", "--porcelain", "-L", f"{line},+1",
-                     parent, "--", name).split()[0].decode()
-        recent = git(source, "log", "--first-parent", "-5", "--format=%H", parent, "--", name).decode()
-        other = next((r[:10] for r in recent.splitlines() if r != before and r not in exclude), "-")
-        return f"{fix[:10]} prior={before[:10]} comparison={other}"
-    return fix[:10]
+        for section in patch.split(b"\ndiff --git "):
+            path = re.search(rb"(?m)^--- a/((?:scripts|tests)/[\w.-]+\.py)$", section)
+            old = re.search(rb"(?m)^@@ -([1-9]\d*)(?:,[1-9]\d*)? \+", section)
+            if path and old and not SENSITIVE.search(os.fsdecode(path[1])):
+                targets.append((fix, os.fsdecode(path[1]), old[1].decode()))
+                break
+
+    def owner(target: tuple[str, str, str]) -> str:
+        fix, path, line = target
+        return git(source, "blame", "--first-parent", "--no-textconv", "--porcelain", "-L", f"{line},+1",
+                   fix + "^1", "--", path).split()[0].decode()
+
+    known = {case.revision for case in CASES}
+    candidates = {}
+
+    def suggestion(prior: str) -> str:
+        fix, path = candidates[prior]
+        recent = replayable(source, "-12", fix + "^1", "--", path)
+        other = next((r[:10] for r, subject in recent.items()
+                      if r not in known and r not in candidates and not FIX_SUBJECT.search(subject)), "-")
+        return f"{fix[:10]} prior={prior[:10]} comparison={other}"
+
+    with ThreadPoolExecutor(4) as workers:
+        for (fix, path, _), prior in zip(targets, workers.map(owner, targets), strict=True):
+            if prior not in known:
+                candidates.setdefault(prior, (fix, path))
+        if not candidates:
+            return []
+        ready = replayable(source, "--no-walk=unsorted", *candidates, "--")
+        return list(workers.map(suggestion, list(ready)[:12]))
 
 
 def discover() -> None:
     """Suggest fixes for human triage; a fix is not the change to review."""
     for case in CASES:
         label = f"fixed by {case.fix}" if case.defect else "control"
-        print(f"#{case.pr} {case.revision[:10]} {label}")
-    history = git(ROOT, "log", "--first-parent", "--min-parents=1", "-200", "--format=%H %s", "--").decode(errors="replace")
-    fixes = [line.split()[0] for line in history.splitlines()
-             if re.search(r"\b(fix|revert|rollback)\b", line, re.I)]
-    exclude = set(fixes) | {c.revision for c in CASES if c.defect}
-    print("Unverified fix/revert leads: prior line owner and same-file comparison")
-    with ThreadPoolExecutor(4) as workers:
-        for result in workers.map(lambda fix: lead(ROOT, fix, exclude), fixes[:12]):
-            print(result)
+        print(f"#{case.pr} {case.revision[:10]} {label}" + ("" if case in PILOT else " (opt-in)"))
+    # Subjects can contain Unicode line separators. Only Git's NUL ends a record.
+    history = git(ROOT, "log", "--first-parent", "--min-parents=1", "-200", "-z", "--format=%H %s", "--")
+    fixes = [row.partition(" ")[0] for row in history.decode(errors="replace").split("\0") if FIX_SUBJECT.search(row)]
+    print("Unverified fix/revert leads: snapshot-compatible prior line owner and same-file comparison")
+    results = leads(ROOT, fixes)
+    print("\n".join(results) or "No new eligible line owners in the scanned history.")
 
 
 def collect(cases: list[Case], model: str, directory: Path, *, compare: bool,
@@ -313,6 +377,12 @@ def summarize(rows: list[dict]) -> dict:
     controls = [r for r in rows if "noise" in r]
     caught = sum(r["passed"] for r in defects)
     noise = sum(r["noise"] for r in controls)
+    # Older grading keys recorded only the total. Don't count missing details as zero.
+    detailed = all("failed_by_tool" in r and "failed_only_turns" in r for r in rows)
+    failures = Counter()
+    if detailed:
+        for row in rows:
+            failures.update(row["failed_by_tool"])
     return {
         "defect_reviews": len(defects), "caught": caught,
         "recall": caught / len(defects) if defects else None,
@@ -322,6 +392,8 @@ def summarize(rows: list[dict]) -> dict:
         "noise_per_control": noise / len(controls) if controls else None,
         "turns": sum(r["turns"] for r in rows),
         "failed_tools": sum(r["failed_tools"] for r in rows),
+        "failed_by_tool": dict(failures) if detailed else None,
+        "failed_only_turns": sum(r["failed_only_turns"] for r in rows) if detailed else None,
         "uncached": sum(r["prompt_tokens"] - r["cached_prompt_tokens"] for r in rows),
     }
 
@@ -329,12 +401,13 @@ def summarize(rows: list[dict]) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    commands.add_parser("discover", help="list the pilot and local fix/revert candidates (offline)")
+    commands.add_parser("discover", help="list curated cases and local fix/revert candidates (offline)")
     for name in ("review", "compare"):
         command = commands.add_parser(name, help="run the current reviewer" if name == "review" else "run matched pairs")
         command.add_argument("--model", required=True, help="provider/model#variant")
         command.add_argument("--out", type=Path, help="new private directory (default runtime/eval-ID)")
-        command.add_argument("--case", type=int, action="append", choices=[c.pr for c in CASES])
+        command.add_argument("--case", type=int, action="append", choices=[c.pr for c in CASES],
+                             help="select a case; repeat for more (default: six-case pilot)")
         if name == "compare":
             order_options(command)
     report = commands.add_parser("report", help="score a completed grading sheet (offline)")
@@ -351,7 +424,7 @@ def main() -> None:
         print(json.dumps(results if args.pairs else {k: summarize(v) for k, v in results.items()}, indent=2))
     else:
         lookup = {c.pr: c for c in CASES}
-        cases = [lookup[pr] for pr in args.case] if args.case else list(CASES)
+        cases = [lookup[pr] for pr in args.case] if args.case else list(PILOT)
         directory = args.out
         if directory is None:
             runtime = ROOT / "runtime"
