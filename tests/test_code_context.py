@@ -698,6 +698,31 @@ class CodeContextTest(unittest.TestCase):
         self.assertIn("7:     set_limit(2)\n[more: --line 9]", limited)
         self.assertIn("2: set_limit(9)", limited)
 
+    def test_focus_keeps_a_short_last_hit_when_it_costs_less_than_a_continuation(self):
+        name = "very-long-notes-about-service-health-checks.md"
+        (self.root / name).write_text("# API\n" + "a" * 67 + "\nX\nX\n")
+        for budget in (128, 140):
+            output = self.run_cli("focus", name, "X", "--max-bytes", str(budget))
+            self.assertLessEqual(len(output.encode()), budget)
+            self.assertIn("@ 1 API\n", output)
+            self.assertTrue(output.endswith("3: X\n4: X\n"))
+        self.assertIn("2- aaaaa", output)
+
+    def test_focus_reuses_spare_bytes_even_when_another_page_is_needed(self):
+        (self.root / "logs.md").write_text(
+            "# Jobs\n" + "".join(f"job {i}: process the next item\n" for i in range(8))
+        )
+        (self.root / "api.py").write_text("def run():\n    # " + "x" * 60 + "\n    job(1)\n    job(2)\n")
+        args = ("focus", "logs.md", "api.py", "-e", "job", "--max-bytes", "256")
+        first = self.run_cli(*args)
+        self.assertLessEqual(len(first.encode()), 256)
+        self.assertIn("5: job 3: process the next item\n[more: --line 6]\napi.py:", first)
+        self.assertIn("@ 1 run\n3:     job(1)\n4:     job(2)\n", first)
+        last = self.run_cli(*args, "--resume", "6", "0")
+        self.assertIn("6: job 4: process the next item\n", last)
+        self.assertNotIn("more:", last)
+        self.assertNotIn("api.py", last)
+
     def test_focus_shared_literal_handles_flags_and_files_with_no_matches(self):
         (self.root / "cli.py").write_text("def run():\n    return '--force'\n")
         (self.root / "guide.md").write_text("# CLI\nUse --force carefully.\n")
