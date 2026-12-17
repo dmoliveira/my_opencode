@@ -240,10 +240,12 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
       const [first, associated] = await Promise.all([
         store.queue(), links(ctx, sessionKey(id), store.identity, request),
       ])
-      const { rows } = await ranked(store, [...associated.keys()], first)
-      const local = rows.filter(row => associated.has(row.id))
-      const next = local.find(row => row.ready && associated.get(row.id) === "waiting" && row.priority !== "P3")
-        ?? local.find(row => row.ready) ?? local[0]
+      const { rows, selected } = await ranked(store, [...associated.keys()], {
+        first,
+        select: rows => rows.find(row => row.ready && associated.get(row.id) === "waiting" && row.priority !== "P3"),
+      })
+      const next = selected ?? rows.find(row => row.ready && associated.has(row.id))
+        ?? rows.find(row => associated.has(row.id))
       const line = next ? `${next.priority} ${next.id} · ${feedback(next, next, associated.get(next.id), await state)}`
         : "No session ideas in the open queue"
       notice(id, `${summary}\n${line} · /idea pending`)
@@ -283,10 +285,11 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
       }
       // An explicit ID also recovers project ideas from older sessions
       // without a pointer. Never pick up an unrelated task by guessing its ID.
-      const { rows } = target && !associated.has(target)
-        ? await store.queue("idea") : await ranked(store, [...associated.keys()])
-      const row = target ? rows.find(row => row.id === target)
+      const select = (rows: Row[]) => target ? rows.find(row => row.id === target)
         : rows.find(row => row.ready && associated.has(row.id))
+      const row = target && !associated.has(target)
+        ? select((await store.queue("idea")).rows)
+        : (await ranked(store, [...associated.keys()], { select })).selected
       if (!row || !taskID(row.id)) return notice(id, target
         ? "No such open idea in the ranked queue. Check /idea pending."
         : "No new ready ideas here. Use /idea pending, then /idea pickup task_123 for a specific idea.")
@@ -378,8 +381,9 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
       const associated = await links(ctx, sessionKey(id), store.identity, request, { waitingOnly: true })
       const ids = new Set(associated.keys())
       if (!ids.size) return
-      const { rows, more } = await ranked(store, [...ids])
-      const row = pick(rows, ids, point === "done")
+      const { rows, more, selected: row } = await ranked(store, [...ids], {
+        select: rows => pick(rows, ids, point === "done"),
+      })
       if (!more) {
         const open = new Set(rows.filter(r => r.priority !== "P3").map(r => r.id))
         for (const task of ids) if (!open.has(task) && !request.aborted) {
