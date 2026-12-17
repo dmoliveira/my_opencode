@@ -1,4 +1,4 @@
-"""Check the workflow handbook against the native OpenCode profile."""
+"""Check the shortcut lists in the guides against the native profile."""
 
 from __future__ import annotations
 
@@ -40,25 +40,30 @@ def main() -> int:
         return 1
 
     known = load_known_commands()
-    examples, _, index = HANDBOOK.read_text(encoding="utf-8").partition(
-        "\n## Profile shortcuts\n"
-    )
-    indexed = parse_referenced_heads(index)
-    referenced = parse_referenced_heads(examples) | indexed
-    unknown = sorted(referenced - known)
-    missing = sorted(known - indexed)
-
-    if unknown or missing:
+    handbook = HANDBOOK.read_text(encoding="utf-8")
+    index = handbook.partition("\n## Profile shortcuts\n")[2].partition("\n## ")[0]
+    shortcut_row = re.compile(r"^\| \[`/([\w-]+)`\]", re.M)
+    pages = (REPO_ROOT / "docs/pages/index.html").read_text(encoding="utf-8")
+    profile = pages.partition('id="profile-commands"')[2].partition("</section>")[0]
+    sources = {
+        "handbook": parse_referenced_heads(index),
+        "Pages profile group": set(re.findall(r"<code>/([\w-]+)\b", profile)),
+    }
+    for path in ("README.md", "docs/quickstart.md"):
+        sources[path] = set(shortcut_row.findall((REPO_ROOT / path).read_text(encoding="utf-8")))
+    problems = []
+    for label, commands in sources.items():
+        problems.extend(f"unknown command in {label}: /{cmd}" for cmd in sorted(commands - known))
+        problems.extend(f"missing command in {label}: /{cmd}" for cmd in sorted(known - commands))
+    if problems:
         print("command-doc-check: FAIL")
-        for item in unknown:
-            print(f"- unknown command in handbook: /{item}")
-        for item in missing:
-            print(f"- missing command in handbook index: /{item}")
+        for problem in problems:
+            print(f"- {problem}")
         return 1
 
     print("command-doc-check: PASS")
-    print(f"references_checked: {len(referenced)}")
-    print(f"commands_covered: {len(indexed)}")
+    print(f"references_checked: {sum(map(len, sources.values()))}")
+    print(f"commands_covered: {len(known)}")
     return 0
 
 

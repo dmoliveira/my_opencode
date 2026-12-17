@@ -30,10 +30,10 @@ verification. Do not treat this probe as an OS sandbox.
 ## Contract and outcomes
 
 The [earlier native-boundary probe](opencode-v2-dependency-boundary-contract.md)
-measured mutable later hooks and a late-AFTER notification gap. Existing legacy
-protection demonstrates an owned dispatcher, not arbitrary later external-plugin
+measured mutable later hooks and a late-AFTER notification gap. The V1 gateway
+demonstrated an owned dispatcher, not arbitrary later external-plugin
 protection. This probe tests whether an isolated owned synthetic profile can
-enforce selected boundaries. It does not change the legacy Python/uv-only policy.
+enforce selected boundaries. The former Python/uv policy is not part of V2.
 
 | Outcome | Measurement | Profile qualification |
 | --- | --- | --- |
@@ -169,8 +169,8 @@ continuity, broader turn/compaction/deletion/reload lifecycle guarantees and
 independent review. Child evidence never grants parent interactive authority.
 No upstream patch, global activation or frontend manager contract is selected.
 
-References: [V2 plugins](https://opencode.ai/v2/docs/build/plugins),
-[Effect](https://opencode.ai/v2/docs/build/plugins/effect),
-[server hooks](https://opencode.ai/v2/docs/build/plugins/server),
-[API](https://opencode.ai/v2/docs/api),
-[existing dependency workflow](../dependency-security-workflow.md).
+References: [V2 plugins](https://opencode.ai/docs/build/plugins),
+[Effect](https://opencode.ai/docs/build/plugins/effect),
+[server hooks](https://opencode.ai/docs/build/plugins/server),
+[API](https://opencode.ai/docs/build/api),
+[dependency workflow history](../dependency-security-workflow.md).

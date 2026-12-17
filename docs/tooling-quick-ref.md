@@ -40,6 +40,7 @@ working tree and non-ignored new files.
 | --- | --- |
 | `make help` | List available targets. |
 | `make lean-v2-config` | Print the native profile without applying it. |
+| `make quality-status` | Find the active [standalone Python settings](command-handbook.md#standalone-settings) and quality profile. |
 | `make context` | Compare live settings, instructions and installed helpers with the profile. |
 | `make context BRIEF=1 CACHE=1` | Check [room before compaction and cache reuse](lean-tools.md#context-pressure-and-cache-reuse). Add `TOTALS=1` for the whole session. |
 | `make code-context` | [Outline a file](lean-tools.md#on-demand-code-navigation); defaults to `scripts/check_changed.py`. |
@@ -57,6 +58,7 @@ or [read the saved log](lean-tools.md#replay-a-failure). Only the final
 - `make validate` — run static checks and the full Python suite.
 - `make selftest` — exercise deterministic command workflows.
 - `make install-test` — load the profile and run the review helper in a temporary OpenCode 2.x home.
+- `make docs-automation-check` — compare the publication workflow, field guide and release summary with the repository.
 - `make release-check VERSION=X.Y.Z` — [check release prerequisites](plan/release-milestone-automation-runbook.md). Replace `X.Y.Z` with the proposed version.
 
 For changes to the V2 adapters and shared guards, also run:

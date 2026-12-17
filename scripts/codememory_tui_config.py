@@ -10,14 +10,10 @@ import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from config_layering import (
-    ConfigFileParticipant,
-    ConfigTransactionError,
-    ConfigTransactionResult,
-    edit_config_batch,
-)
+if TYPE_CHECKING:
+    from config_layering import ConfigTransactionResult
 
 DEFAULT_PLUGIN_PATH = (
     Path(__file__).resolve().parents[1] / "plugin" / "codememory-dashboard-v2"
@@ -99,6 +95,12 @@ def add_dashboard_plugin(
     plugin_path: Path,
     options: dict[str, Any],
 ) -> ConfigTransactionResult:
+    from config_layering import (
+        ConfigFileParticipant,
+        ConfigTransactionError,
+        edit_config_batch,
+    )
+
     resolved_plugin_path = plugin_path.expanduser().resolve(strict=True)
     if not resolved_plugin_path.is_dir():
         raise ValueError(f"TUI plugin path is not a directory: {resolved_plugin_path}")
@@ -207,6 +209,11 @@ def _result_payload(
     }
 
 
+def _config_error(error: Exception) -> int:
+    print(f"error: unable to configure Codememory TUI plugin: {error}", file=sys.stderr)
+    return 2
+
+
 def _main(argv: Sequence[str]) -> int:
     parser = _parser()
     args = parser.parse_args(list(argv))
@@ -231,7 +238,12 @@ def _main(argv: Sequence[str]) -> int:
                 raise ValueError(
                     "OpenCode config directory does not exist; create it before applying"
                 )
-            result = add_dashboard_plugin(config_path, plugin_path, options)
+            from config_layering import ConfigTransactionError
+
+            try:
+                result = add_dashboard_plugin(config_path, plugin_path, options)
+            except ConfigTransactionError as error:
+                return _config_error(error)
 
         payload = _result_payload(
             mode="applied" if args.apply else "preview",
@@ -240,9 +252,8 @@ def _main(argv: Sequence[str]) -> int:
             options=options,
             result=result,
         )
-    except (ConfigTransactionError, OSError, ValueError) as error:
-        print(f"error: unable to configure Codememory TUI plugin: {error}", file=sys.stderr)
-        return 2
+    except (OSError, ValueError) as error:
+        return _config_error(error)
 
     if args.json:
         print(json.dumps(payload, indent=2))
@@ -255,7 +266,7 @@ def _main(argv: Sequence[str]) -> int:
     else:
         print(f"OpenCode config: {config_path}")
         print(f"Codememory TUI plugin: {'enabled' if result.changed else 'already configured'}")
-        print("Restart OpenCode to load the plugin.")
+        print("Open a session and use /codememory to show the dashboard.")
     return 0
 
 

@@ -7,6 +7,7 @@ import { test } from "bun:test"
 import {
   EXECUTION_STATUS_FILE,
   MAX_STATE_BYTES,
+  parseExecutionStatus,
   readExecutionStatus,
   statusForSession,
 } from "../src/state-reader.ts"
@@ -45,6 +46,39 @@ test("reader accepts a private, fresh per-session status entry", async () => {
     })
     const snapshot = await readExecutionStatus(directory)
     assert.equal(statusForSession(snapshot, "ses-reader")?.last, "Validation passed")
+  })
+})
+
+test("selecting a session does not inspect other entries or inherit a status", () => {
+  const entry = { sessionId: "__proto__", last: "Done", next: "Review", updatedAt: new Date().toISOString() }
+  const sessions = {
+    ["__proto__"]: entry,
+    get other() { throw new Error("unrelated session read") },
+  }
+  Object.setPrototypeOf(sessions, { inherited: { ...entry, sessionId: "inherited" } })
+  const state = { version: 1, sessions }
+  const selected = parseExecutionStatus(state, "__proto__")
+  assert.deepEqual(statusForSession(selected, "__proto__"), entry)
+  assert.deepEqual(Object.keys(selected.sessions), ["__proto__"])
+  assert.deepEqual(Object.keys(parseExecutionStatus(state, "inherited").sessions), [])
+  assert.deepEqual(Object.keys(parseExecutionStatus(state, "missing").sessions), [])
+})
+
+test("selected sessions still require matching IDs, safe labels and fresh timestamps", async () => {
+  await withTempDir(async (directory) => {
+    const good = { sessionId: "ok", last: "Done", next: "Review", updatedAt: new Date().toISOString() }
+    writeState(directory, { version: 1, sessions: {
+      ok: good,
+      mismatch: good,
+      unsafe: { ...good, sessionId: "unsafe", next: "hidden\u001b" },
+      stale: { ...good, sessionId: "stale", updatedAt: "2000-01-01T00:00:00Z" },
+    } })
+    const all = await readExecutionStatus(directory)
+    for (const id of ["ok", "mismatch", "unsafe", "stale", "missing"]) {
+      const selected = await readExecutionStatus(directory, id)
+      assert.deepEqual(statusForSession(selected, id), statusForSession(all, id))
+      assert.deepEqual(Object.keys(selected.sessions), Object.hasOwn(all.sessions, id) ? [id] : [])
+    }
   })
 })
 

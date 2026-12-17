@@ -1,8 +1,9 @@
 # Validation Policy
 
-Use validation at key gates so iteration stays fast without skipping quality checks.
-
-This repo-local copy exists because `AGENTS.md`, `README.md`, and quickstart/operator docs point to `docs/validation-policy.md` as an expected local reference during active work. For shareable/canonical policy docs, the sibling `../agents_md/docs/validation-policy.md` file and public `agents.md` repo remain the upstream source.
+Start with [`make check-changed`](lean-tools.md#validate-a-change) in the task
+worktree. Use the [local checks](tooling-quick-ref.md#local-checks) to
+cover any gaps. See the [shared policy](https://github.com/dmoliveira/agents.md/blob/main/docs/validation-policy.md)
+for the cross-project guidance.
 
 ## Gate policy
 
@@ -17,7 +18,7 @@ Validation definition should stay compact but explicit. Name only the checks tha
 
 ## Risk matrix
 
-- Docs-only: run `git diff --check`; add `make validate` when docs link into generated/config-driven surfaces.
+- Docs: run `git diff --check`; add `make validate` for generated or configuration-driven content. For [GitHub Pages](pages/index.html), check navigation and command search in a desktop and a mobile viewport.
 - Low-risk code: run targeted lint/test for the touched area plus one smoke path.
 - Iterative or stateful flows: prefer a live smoke path against the running state when that is where failures surface.
 - High-risk/runtime/security/migration: run the full required lint/test/build suite.
@@ -48,4 +49,4 @@ npm --prefix plugin/gateway-core run lint
 pre-commit run --all-files
 ```
 
-For current wave/release closure expectations, see `docs/plan/wave-closure-checklist-template.md`.
+For a release, see the [wave closure checklist](plan/wave-closure-checklist-template.md).

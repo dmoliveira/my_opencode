@@ -29,7 +29,9 @@ artifacts/design/
   exports/
 ```
 
-Create subdirectories on demand. The `/image` command defaults to this root and will create the parent folders it needs.
+Create subdirectories on demand. In the [V2 assets plugin](../../docs/asset-tools.md),
+ask for an explicit project-relative path. For the [standalone image script](../../docs/image-design-workflow.md#standalone-image-script),
+check the selected output root with `python3 scripts/image_command.py location show --json`.
 
 ## Naming convention
 
@@ -55,7 +57,7 @@ When practical, keep a sibling `.json` file with:
 - notes or approval status
 - dimensions / quality / style details
 
-The `/image generate` command writes this sidecar automatically.
+`python3 scripts/image_command.py generate` writes a metadata sidecar automatically.
 
 ## Commit guidance
 

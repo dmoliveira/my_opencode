@@ -1,6 +1,8 @@
 # Portkey provider quickstart (OpenCode)
 
-`opencode.json` now includes optional Portkey providers for OpenAI, Claude, Gemini, Azure Foundry-compatible, and Bedrock models, without changing the repo default model.
+The [native V2 profile](../opencode.json) includes optional Portkey providers
+for OpenAI, Claude, Gemini, Azure Foundry-compatible and Bedrock models.
+Choose a chat model with `/models`. Session titles have a [separate model](#rate-limit-mitigation).
 
 ## Required env
 
@@ -14,7 +16,7 @@ If your shell/runtime currently exposes `PORTKEYAI_API_KEY`, map it once before 
 export PORTKEY_API_KEY="$PORTKEYAI_API_KEY"
 ```
 
-## Routing and current verified model set
+## Routing and tested models
 
 The configured catalog routes use the full provider-qualified model IDs from
 Portkey's `/v1/models` endpoint and `PORTKEY_API_KEY`; the configured providers
@@ -31,7 +33,7 @@ curl -fsS "https://api.portkey.ai/v1/models" \
   -H "user-agent: Mozilla/5.0"
 ```
 
-Configured model sets:
+Portkey routes tested on December 15, 2026:
 
 - OpenAI / Azure OpenAI: `gpt-5-mini`, `gpt-5.5` (US East 2).
 - OpenAI catalog (Australia East): `gpt-5.6-luna`, `gpt-5.6-sol`,
@@ -88,9 +90,10 @@ See [V2 prompt-cache measurements](lean-harness.md#prompt-cache).
 
 ## Rate-limit mitigation
 
-OpenCode may make a separate request to generate a session title. Check
-`agents.title.model` in the active V2 profile if these requests compete
-with your primary model or the configured provider no longer offers that route.
+OpenCode may make a separate request to generate a session title. The
+profile’s `agents.title.model` points to Gemini 2.5 Flash Lite, outside the
+tested catalog above. If you don’t use Portkey or that route is unavailable,
+remove the `title` override in your installed copy or choose an available model.
 
 ### Codex routing note
 

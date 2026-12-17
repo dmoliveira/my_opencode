@@ -65,7 +65,7 @@ Ship three evidence-backed improvements that align the gateway with the OpenCode
 - Focused gateway tests for plugin options and canonical chat payloads.
 - `scripts/{gateway_plugin_bridge.py,plugin_command.py,gateway_command.py,gateway_local_plugin_runtime_smoke.py,session_command.py,selftest.py}`.
 - `tests/test_session_runtime_database.py` plus focused plugin/cache tests if clearer than expanding selftest alone.
-- `Makefile`, this plan, and `docs/harness-optimization-wave-3-audit-2026-07-26.md`.
+- `Makefile`, this plan, and the [wave 3 audit](../audits/harness-optimization-wave-3-audit-2026-07-26.md).
 
 ## Safety constraints
 

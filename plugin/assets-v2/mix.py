@@ -32,6 +32,41 @@ def read_clip(path, rate, limit):
     return samples
 
 
+def peak_divisor(samples, gain):
+    """Attenuate only if the actual peak would exceed signed 16-bit PCM."""
+    return max(UNITY, max(samples) * gain / 32767, min(samples) * gain / -32768)
+
+
+def sequence(layers):
+    """Join clips in time order, or return None if they need to be summed."""
+    end = 0
+    for samples, start, _, repeat in layers:
+        if start < end:
+            return None
+        end = start + len(samples) * repeat
+
+    # Repeats don't change a clip's peak. Find one divisor for the whole
+    # sequence before rendering, including any quieter clips at the start.
+    divisor = UNITY
+    for samples, _, gain, _ in layers:
+        if gain > divisor:
+            divisor = max(divisor, peak_divisor(samples, gain))
+
+    output = array.array("h")
+    for samples, start, gain, repeat in layers:
+        if start > len(output):
+            output.extend(array.array("h", [0]) * (start - len(output)))
+        if not gain:
+            samples = array.array("h", [0]) * len(samples)
+        elif gain != divisor:
+            samples = array.array("h", (round(sample * gain / divisor) for sample in samples))
+        block = samples if repeat == 1 else samples * repeat
+        if len(layers) == 1 and not start:
+            return block
+        output.extend(block)
+    return output
+
+
 def mix(tracks, rate):
     if not isinstance(tracks, list) or not 1 <= len(tracks) <= 16:
         raise AssetError("Use 1–16 WAV tracks.")
@@ -40,15 +75,24 @@ def mix(tracks, rate):
     clips = {}
     layers = []
     length = 0
+    previous_end = 0
     for index, track in enumerate(tracks, 1):
         path = track.get("path") if isinstance(track, dict) else None
         if not isinstance(path, str) or not path.endswith(".wav"):
             raise AssetError(f"Track {index}: use a relative .wav path.")
-        at, gain = track.get("at", 0), track.get("gain", 1)
-        if type(at) not in (int, float) or not 0 <= at < 120:
-            raise AssetError(f"Track {index}: start at 0 to under 120 seconds.")
+        relative = "after" in track
+        if relative and index == 1:
+            raise AssetError("Track 1: after requires a previous track.")
+        if relative and "at" in track:
+            raise AssetError(f"Track {index}: choose either at or after.")
+        offset = track["after"] if relative else track.get("at", 0)
+        if type(offset) not in (int, float) or not 0 <= offset < 120:
+            raise AssetError(f"Track {index}: use 0 to under 120 seconds for at or after.")
+        gain, repeat = track.get("gain", 1), track.get("repeat", 1)
         if type(gain) not in (int, float) or not 0 <= gain <= 4:
             raise AssetError(f"Track {index}: use gain 0–4.")
+        if type(repeat) is not int or repeat < 1:
+            raise AssetError(f"Track {index}: repeat must be a positive integer (total plays).")
         # One bounded snapshot per source, even for a repeated cue.
         if path not in clips:
             try:
@@ -58,20 +102,41 @@ def mix(tracks, rate):
             except (EOFError, OSError, RuntimeError, struct.error, wave.Error) as error:
                 raise AssetError(f"Track {index}: cannot read a valid WAV.") from error
         samples = clips[path]
-        start = round(at * rate)
-        end = start + len(samples)
-        budget -= len(samples)
+        # Resolve in input order, before sorting layers for mixing. A long
+        # background track must not move a cue chained to the narration.
+        start = (previous_end if relative else 0) + round(offset * rate)
+        frames = len(samples) * repeat
+        end = start + frames
+        budget -= frames
         if end > limit or budget < 0:
             raise AssetError("Mix up to 120 seconds of output and 240 seconds of combined inputs.")
+        previous_end = end
         length = max(length, end)
-        layers.append((samples, start, round(gain * UNITY)))
+        layers.append((samples, start, round(gain * UNITY), repeat))
 
+    joined = sequence(sorted(layers, key=lambda layer: layer[1]))
+    if joined is not None:
+        return joined
+
+    # Scale the track with the most repeated frames once and copy it into
+    # the empty timeline. Add the other layers without modifying the cache.
+    layers.sort(key=lambda layer: len(layer[0]) * (layer[3] - 1), reverse=True)
     timeline = array.array("q", [0]) * length
-    for samples, start, gain in layers:
+    for index, (samples, start, gain, repeat) in enumerate(layers):
+        if index == 0 and repeat > 1:
+            block = array.array("q", (sample * gain for sample in samples))
+            width = len(block)
+            for pos in range(start, start + width * repeat, width):
+                timeline[pos:pos+width] = block
+            continue
+        if repeat > 1:
+            samples = samples * repeat
         for i, sample in enumerate(samples, start):
             timeline[i] += sample * gain
 
-    # Apply a single attenuation only on overflow. Hard clipping or scaling
-    # each track independently would alter the requested balance.
-    divisor = max(UNITY, max(timeline) / 32767, min(timeline) / -32768)
+    # With nonnegative gains totaling at most unity, even coincident
+    # full-scale peaks fit. Repeats never overlap themselves.
+    divisor = UNITY
+    if sum(gain for _, _, gain, _ in layers) > UNITY:
+        divisor = peak_divisor(timeline, 1)
     return array.array("h", (round(sample / divisor) for sample in timeline))

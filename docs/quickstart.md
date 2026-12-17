@@ -1,14 +1,13 @@
-# 🚀 Quickstart
+# OpenCode V2 quickstart
 
 **[New V2 profile](#native-v2-profile)** · [Existing setup](#preview-a-workflow-refresh) · [Which version?](upgrade.md) · [All guides](index.md)
 
 ## Default workflow
 
-With [OpenCode](https://opencode.ai/docs/) installed, run `opencode` in your
-project and ask `Which tests cover the last change?` The built-in `build`
-agent works directly. No tracking session, plugin or setup prompt is required.
+The built-in `build` agent works directly. No tracking session or plugin is
+required. To try the profile before installing it globally, use this checkout.
 
-Use **OpenCode 2.x** (tested on 2.5.1), Git, Make and Python 3.11+.
+Use **[OpenCode 2.x](https://opencode.ai/docs/)** (tested on 2.5.1), Git, Make and Python 3.11+.
 Start in your projects directory and skip any checkout you already have.
 For an older linked install, [check the upgrade guide](upgrade.md) first.
 
@@ -19,21 +18,34 @@ cd my_opencode
 make lean-v2-config
 ```
 
-The first checkout supplies the linked `AGENTS.md` and `.agents/skills`.
-The last command **prints** the native [opencode.json](../opencode.json).
-It includes providers and disabled MCP servers, with environment references
-intact. Run `make install-test` to try the profile and review helper in a
-temporary home before installing them.
+The `agents_md` checkout supplies the linked `AGENTS.md` and `.agents/skills`.
+`make lean-v2-config` **prints** [opencode.json](../opencode.json), including
+provider environment references and disabled MCP servers. Run `make install-test`
+to check the profile and review helper in a temporary home.
+
+## First session
+
+Open `opencode` in `my_opencode`. It reads the repository’s `opencode.json`
+as [project configuration](https://opencode.ai/docs/config/#locations).
+Choose an available model with `/models` and type `/check plan`. Expect a list
+of proposed checks or a clean-checkout report. No tests run.
+
+| Shortcut | What you need |
+| --- | --- |
+| [`/check`](lean-tools.md#validate-a-change) | In this checkout it runs `make check-changed`. |
+| [`/review`](lean-tools.md#review-a-change) | The local `opencode-review` helper installed below. |
+| [`/handoff`](lean-tools.md#hand-off-work) | Just the conversation, unless you supply a Codememory task ID. |
+| [`/pickup`](codememory-workflow.md#choose-one-read) | The optional [Codememory CLI](codememory-workflow.md#repository-scope-and-storage) and a saved task or session. |
 
 ## Native V2 profile
 
 > [!IMPORTANT]
 > **Already have a config or helper?** [Preview the update](#preview-a-workflow-refresh)
 > instead. The steps below are for a **new** global setup. Check the
-> `~/Codes/Projects/**` permission and [model choices](lean-tools.md#subagent-models)
-> before installing.
+> `~/Codes/Projects/**` permission, [agent models](lean-tools.md#subagent-models)
+> and [Portkey title model](portkey-provider-quickstart.md#rate-limit-mitigation) before installing.
 
-**1. Install** from the repository root:
+**1. Install for all projects** from the repository root:
 
 ```sh
 mkdir -p "$HOME/.config/opencode" "$HOME/.local/bin"
@@ -48,15 +60,9 @@ directory and from your project. Check for `build` and `reviewer`.
 [Project settings](https://opencode.ai/docs/config/#locations) can override
 the global profile. OpenCode reloads changes live; use `/reload` to force a refresh.
 
-**3. Try it.** In this checkout, open `opencode`, select an available model
-with `/models` and type `/check plan`. Expect a list of checks or a report
-that there are no changes. It won’t run the tests. When you’re ready to edit,
-use a [task worktree](parallel-wt-playbook.md#prepare-the-branch).
-
-The profile limits tool output to 220 lines or 12,000 bytes. Its four
-shortcuts are [review](lean-tools.md#review-a-change), [check](lean-tools.md#validate-a-change),
-[handoff](lean-tools.md#hand-off-work) and [pickup](codememory-workflow.md#choose-one-read).
-Only pickup and task-specific handoffs need the `oc` CLI.
+**3. Review an edit.** In a [task worktree](parallel-wt-playbook.md#prepare-the-branch),
+make a change and ask `/review` to inspect the diff. Then run `/check`.
+See [shortcut options](command-handbook.md#profile-shortcuts) for other scopes.
 
 ### Side questions
 
@@ -97,15 +103,13 @@ env -i HOME="$candidate" PATH="$PATH" opencode debug agents --standalone
 Staging leaves the active link in place. Review the private files locally,
 transfer the changes you want and remove the temporary home after inspection.
 
-**Custom paths or JSONC:** render to a fresh file and merge manually.
+**Custom paths or JSONC:** compare with [opencode.json](../opencode.json) and merge manually.
 Compare `lean-shell.md` with [the current instructions](../instructions/shell_strategy.md).
-For just the Portkey Claude cache settings, merge
-`"compatibility": { "cacheFormat": "anthropic" }` into `providers.portkey-claude`.
+For provider-specific changes, see [Portkey caching](portkey-provider-quickstart.md#response-caching-and-provider-prompt-caching).
 
 ## 🧭 Next steps
 
-- [Generate images, audio and data files](asset-tools.md) from a natural-language request with the optional assets plugin.
-- [Capture ideas and browse tasks](ideas.md) or [run a goal and set permissions](persistent-mode.md) with optional plugins.
+- [Choose optional V2 tools](index.md#optional-v2-tools) for tasks, goals, dashboards or project assets.
 - <a name="on-demand-code-navigation"></a>[Find definitions and callers](lean-tools.md#on-demand-code-navigation) without a model or server.
 - <a name="filter-large-command-results"></a>[Filter a long log](lean-tools.md#filter-large-command-results) and reopen just one failure.
 - <a name="context-pressure-and-cache-reuse"></a>[Inspect context and cache use](lean-tools.md#context-pressure-and-cache-reuse) with `make context BRIEF=1 CACHE=1`.

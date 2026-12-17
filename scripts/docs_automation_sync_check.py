@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from pathlib import Path
 from typing import Any
+
+from update_release_index import published_versions
 
 REASON_CODE_MAP: dict[str, dict[str, str]] = {
     "docs_automation_workflow_jobs_missing": {
@@ -44,15 +45,20 @@ REASON_CODE_MAP: dict[str, dict[str, str]] = {
 SEVERITY_RANK = {"unknown": 0, "low": 1, "medium": 2, "high": 3}
 
 
-def version_key(value: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in value.split("."))
-
-
-def latest_index_version(index_text: str) -> str | None:
-    versions = re.findall(r"\|\s*v(0\.4\.\d+)\s*\|", index_text)
-    if not versions:
-        return None
-    return sorted(versions, key=version_key)[-1]
+def release_summary(versions: list[str]) -> str:
+    return "\n".join([
+        "## Published release notes",
+        "",
+        "Only dated notes with a matching GitHub release link are counted.",
+        "",
+        "- index_source: docs/plan/release-notes-YYYY-MM-DD-vX-Y-Z.md",
+        f"- indexed_release_count: {len(versions)}",
+        f"- latest_indexed_release: {versions[0] if versions else 'none'}",
+        "",
+        "### Most recent",
+        "",
+        *(f"- {version}" for version in versions[:5]),
+    ])
 
 
 def severity_rank(value: str) -> int:
@@ -126,19 +132,21 @@ def _build_reason_groups(
     return dict(sorted(grouped.items()))
 
 
-def collect_docs_automation_status(
-    repo_root: Path, summary_text_override: str | None = None
-) -> dict[str, Any]:
+def collect_docs_automation_status(repo_root: Path, *, check_summary: bool = True) -> dict[str, Any]:
     workflow_path = repo_root / ".github" / "workflows" / "docs-automation.yml"
     pages_path = repo_root / "docs" / "pages" / "index.html"
-    index_path = repo_root / "docs" / "plan" / "v0.4-release-index.md"
     summary_path = repo_root / "docs" / "plan" / "docs-automation-summary.md"
 
     findings: list[dict[str, Any]] = []
     remediation: list[str] = []
 
     workflow_text = workflow_path.read_text(encoding="utf-8", errors="replace")
-    if "sync-wiki:" not in workflow_text or "deploy-pages:" not in workflow_text:
+    targets = {
+        "wiki_sync_job": "sync-wiki:" in workflow_text,
+        "pages_deploy_job": "deploy-pages:" in workflow_text,
+        "pages_artifact_path": "path: docs/pages" in workflow_text,
+    }
+    if not targets["wiki_sync_job"] or not targets["pages_deploy_job"]:
         _add_finding(
             findings,
             remediation,
@@ -147,7 +155,7 @@ def collect_docs_automation_status(
             "docs-automation workflow must define sync-wiki and deploy-pages jobs",
         )
 
-    if "docs/pages" not in workflow_text:
+    if not targets["pages_artifact_path"]:
         _add_finding(
             findings,
             remediation,
@@ -175,18 +183,16 @@ def collect_docs_automation_status(
             "docs hub should include the support link",
         )
 
-    index_text = index_path.read_text(encoding="utf-8", errors="replace")
-    latest = latest_index_version(index_text)
-    summary_text = summary_text_override
-    if summary_text is None:
-        summary_text = summary_path.read_text(encoding="utf-8", errors="replace")
-    if latest is None or f"latest_indexed_release: v{latest}" not in summary_text:
+    versions = [f"v{v}" for v in published_versions(summary_path.parent)]
+    if not versions or (
+        check_summary and not summary_path.read_text(encoding="utf-8").rstrip().endswith(release_summary(versions))
+    ):
         _add_finding(
             findings,
             remediation,
             "docs_automation_summary_out_of_sync",
             summary_path,
-            "docs automation summary must reflect the latest indexed release",
+            "docs automation summary must reflect published release notes across all versions",
         )
 
     reason_codes = sorted({str(item["reason_code"]) for item in findings})
@@ -226,7 +232,9 @@ def collect_docs_automation_status(
         "remediation": remediation,
         "recommended_next_step": recommended_next_step,
         "quick_fixes": quick_fixes,
-        "latest_indexed_release": f"v{latest}" if latest is not None else None,
+        "latest_indexed_release": versions[0] if versions else None,
+        "indexed_releases": versions,
+        "publication_targets": targets,
         "summary_path": str(summary_path),
         "workflow_path": str(workflow_path),
         "pages_path": str(pages_path),
