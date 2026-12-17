@@ -11,6 +11,9 @@ The plugin returns a project-relative path. Use the image in the interface,
 then [check the rendered result](agent-browser.md) at the sizes people will use.
 Keep prompts and selected outputs together under [design artifacts](../artifacts/design/README.md).
 
+For game art, [compare a reference with a playable frame](studio-skills.md#compare-a-concept-with-a-game-frame).
+The Studio guide covers direct image inputs and text-guided Codex work.
+
 ## Standalone image script
 
 From the repository root, draft a prompt without generating an image:

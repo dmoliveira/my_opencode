@@ -710,6 +710,9 @@ Scans stop after 1,200 files or approximately 16 MiB, skip sources over
 
 ## Project skills
 
+For game development, scientific studies or delivery, [enable a pair of
+Studio skills](studio-skills.md#enable) in the projects that use them.
+
 The lean profile hides the `orca-cli`, `orca-computer-use` and `orchestration`
 skills so routine worktree requests don’t invoke `orca skills get`. The
 Orca status plugin is independent. Google ADK skills are also opt-in.
