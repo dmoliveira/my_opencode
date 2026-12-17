@@ -1388,16 +1388,16 @@
   {
     "language": "python",
     "file": "lean_review.py",
-    "function": "open_untracked",
+    "function": "open_nofollow",
     "kind": "os.open",
-    "destination": "first",
+    "destination": "first or os.sep",
     "count": 1,
     "classification": "runtime_or_artifact_exemption"
   },
   {
     "language": "python",
     "file": "lean_review.py",
-    "function": "open_untracked",
+    "function": "open_nofollow",
     "kind": "os.open",
     "destination": "name",
     "count": 1,
@@ -1406,7 +1406,7 @@
   {
     "language": "python",
     "file": "lean_review.py",
-    "function": "open_untracked",
+    "function": "open_nofollow",
     "kind": "os.open",
     "destination": "part",
     "count": 1,
@@ -1415,7 +1415,7 @@
   {
     "language": "python",
     "file": "lean_review.py",
-    "function": "open_untracked",
+    "function": "open_nofollow",
     "kind": "os.open",
     "destination": "path",
     "count": 1,

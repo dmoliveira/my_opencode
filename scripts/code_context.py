@@ -17,13 +17,12 @@ from itertools import chain, pairwise, zip_longest
 from pathlib import Path
 from typing import NamedTuple
 
-from lean_review import GENERATED, SENSITIVE, names
+from lean_review import CAN_OPEN_NOFOLLOW, GENERATED, SENSITIVE, names, open_nofollow
 from symbol_patterns import JS_SUFFIXES, symbol_patterns
 
 FILE_LIMIT = 1024 * 1024
 SCAN_LIMIT = 16 * FILE_LIMIT
 FILE_COUNT = 1200
-NOFOLLOW_ANY = getattr(os, "O_NOFOLLOW_ANY", 0)
 MARKDOWN = {".md", ".markdown"}
 DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 STATEMENT_BLOCKS = {"body", "handlers", "orelse", "finalbody", "cases"}
@@ -50,12 +49,13 @@ def source(path: Path, *, root: Path | None = None, limit: int = FILE_LIMIT) -> 
     if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
             or metadata.st_size > min(limit, FILE_LIMIT)):
         raise ValueError("unsupported file")
-    # Where supported, have the kernel reject links in every path component
-    # at open time instead of resolving the same parent chain for every file.
-    if not NOFOLLOW_ANY and target.resolve() != (root or Path.cwd()) / path:
-        raise ValueError("unsupported file")
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
-    fd = os.open(target, flags | (NOFOLLOW_ANY or getattr(os, "O_NOFOLLOW", 0)))
+    if CAN_OPEN_NOFOLLOW:
+        fd = open_nofollow(os.fspath(target))
+    else:
+        if target.resolve() != (root or Path.cwd()) / path:
+            raise ValueError("unsupported file")
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(target, flags | getattr(os, "O_NOFOLLOW", 0))
     try:
         opened = os.fstat(fd)
         if (not os.path.samestat(metadata, opened) or not stat.S_ISREG(opened.st_mode)

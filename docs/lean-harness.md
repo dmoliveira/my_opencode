@@ -1845,11 +1845,12 @@ for the changing plan cutoff timestamp.
 
 ### Faster Python check selection
 
-The selector and `code_context.py` share a bounded reader. Where
-`O_NOFOLLOW_ANY` is available, the kernel rejects symlinks in any path
-component at open time. Other systems keep the resolved-path check.
-The reader checks the open file's identity, link count and size, and
-rejects incomplete reads. Each command starts from the current files.
+The selector and `code_context.py` share a bounded reader. Like the
+review helper, it rejects symlinks at open time using `O_NOFOLLOW_ANY`
+or by opening each directory relative to its parent with `O_NOFOLLOW`.
+Systems without either facility keep the resolved-path check. The reader
+checks the open file's identity, link count and size, and rejects
+incomplete reads. Each command starts from the current files.
 
 The Python walker follows statement blocks directly, including exception
 handlers and match cases. It defers cyclic garbage collection while
