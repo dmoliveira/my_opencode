@@ -316,7 +316,7 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
 
   // Only augment an existing Continuous continuation. Never send a user
   // message, manufacture a checkpoint, interrupt work or wake a resting goal.
-  await ctx.session.hook("context", async ({ sessionID: id, messages }) => {
+  await ctx.session.hook("context", async ({ sessionID: id, messages, tools }) => {
     const last = messages.at(-1)
     const part = last?.content[0]
     if (last?.role !== "user" || part?.type !== "text") return
@@ -328,7 +328,9 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
       if (reply?.role === "assistant" && tail?.type === "text") point = checkpoint(tail.text)
     }
     if (point !== "done" && point !== "continue") return
-    if (delivering.has(id)) return
+    // The hint requires `oc pickup`. A tool filter can remove shell even
+    // when the goal reports writable access.
+    if (!tools.shell || delivering.has(id)) return
     delivering.add(id)
     try {
       const prefix = offers(id)

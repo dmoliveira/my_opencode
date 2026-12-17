@@ -181,14 +181,14 @@ async function fixture(storage = new Map()) {
     await new Promise(resolve => setImmediate(resolve))
     return message
   }
-  async function turn(point, sessionID = "a") {
+  async function turn(point, sessionID = "a", tools = { shell: {} }) {
     const messages = [
       { role: "assistant", content: [{ type: "text", text: "Checked.\n[persistent:done]" }] },
       { role: "user", metadata: { ideaCheckpoint: point }, content: [{
         type: "text", text: point === null ? "Persistent mode is active. The last pass is progress, not completion." : "Continue.",
       }] },
     ]
-    await context({ sessionID, messages })
+    await context({ sessionID, messages, tools })
     return messages.at(-1).content[0].text
   }
   return { tracker, storage, calls, writes, notices, status, model, unload, send, turn, permission, session, prompts }
@@ -351,6 +351,17 @@ test("Read-only keeps an idea pending until the session can act on it", async ()
   f.status.access = "auto"
   expect(await f.send("status")).toContain("Next verified milestone")
   expect(await f.turn("done")).toContain("oc pickup --task task_7")
+  expect(await f.turn("done")).toBe("Continue.")
+  f.unload()
+})
+
+test("a checkpoint without shell leaves the offer for a later tool-enabled turn", async () => {
+  const f = await fixture()
+  f.tracker.rows = [{ ...row, priority: "P0" }]
+  await f.send(row.title)
+  expect(await f.turn("continue", "a", { read: {} })).toBe("Continue.")
+  expect(await f.turn("done", "a", {})).toBe("Continue.")
+  expect(await f.turn("continue")).toContain("oc pickup --task task_7")
   expect(await f.turn("done")).toBe("Continue.")
   f.unload()
 })

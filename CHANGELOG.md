@@ -11,8 +11,8 @@ Repository tags and OpenCode CLI versions are independent.
   a successful background shell result from the current pass, avoiding an
   extra verification request or a missed Continuous milestone.
 - **Fixed:** [Continuous idea pickup](docs/ideas.md#when-the-main-agent-sees-a-task)
-  keeps ideas pending when a session inherits Read-only access, so it can
-  offer them once the session can run `oc pickup`.
+  keeps ideas pending when a session inherits Read-only access or an earlier
+  plugin removes `shell`. It can offer them once the session can run `oc pickup`.
 - **Improved:** [Named idea pickup](docs/ideas.md#when-the-main-agent-sees-a-task)
   reads two session keys instead of scanning the full history. Pickup, status,
   pending pages and checkpoints skip a second queue lookup when the first
