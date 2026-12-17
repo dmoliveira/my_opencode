@@ -248,9 +248,11 @@ Monitor use manual pickup. Unoffered tasks remain in Codememory.
 and no goal is active or resting. The command checks write and read access,
 rechecks the ranked queue and sends an ID-based prompt. It never sends the
 stored title or goal as instructions. A named task must be a repo idea or a
-match associated with this session. The readiness check uses up to 200 ranked
-open tasks and, if truncated, up to 200 labeled ideas. Outside that window,
-the browser still lists tasks but cannot confirm readiness for pickup.
+match associated with this session. Named pickup checks the task's offer and
+receipt directly. If the first 200 ranked open tasks omit a needed ID and
+the queue has more rows, the plugin also checks up to 200 labeled ideas.
+Outside that window, the browser still lists tasks but cannot confirm
+readiness for pickup.
 
 ## Verify
 
