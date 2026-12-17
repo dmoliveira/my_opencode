@@ -197,6 +197,53 @@ class ReviewTest(unittest.TestCase):
         for forbidden in ("first fix", "generated", "private fixture", "unrelated working tree"):
             self.assertNotIn(forbidden, expanded)
 
+    def test_clipped_replacement_shows_the_new_code_before_the_next_file(self):
+        source = self.repo / "a.py"
+        source.write_text("old_setting = 0\n" + "obsolete = True\n" * 60)
+        self.git("add", "--", "a.py")
+        self.git("commit", "-qm", "base")
+        source.write_text("new_setting = 1\n")
+        (self.repo / "b").write_text("other edit\n" + "large\n" * 2000)
+        self.git("add", "--", "a.py", "b")
+
+        preview = self.view("staged")
+        sample = preview.split('#2 "b" hunk 1')[0]
+        self.assertIn("[samples]\n@@ -1,61 +1 @@\n-old_setting = 0", sample)
+        self.assertIn("+new_setting = 1", sample)
+        self.assertIn("+other edit", preview)
+        full = self.view("staged", "file", "1", "hunk", "1")
+        self.assertIn("-obsolete = True\n" * 60 + "+new_setting = 1", full)
+        self.assertNotIn("[samples]", full)
+
+    def test_shortening_a_sample_does_not_shift_later_excerpts(self):
+        excerpts = runpy.run_path(str(HELPER))["excerpts"]
+        left = b"@@ -1,31 +1,2 @@\n start\n" + b"-obsolete entry\n" * 30
+        right = b"@@ -1,2 +1,31 @@\n more\n-old\n" + b"+edit\n" * 30
+
+        def preview(value):
+            patches = {"a": left + b"+" + value + b"\n", "b": right}
+            return excerpts(["diff"], [(1, "a"), (2, "b")], 400, 14, None, patches)
+
+        short, long = preview(b"ready"), preview(b"x" * 500)
+        self.assertIn("+ready", short[0])
+        self.assertNotIn("[samples]", long[0])
+        self.assertEqual(short[1:], long[1:])
+
+    def test_type_change_does_not_sample_the_following_patch_header_as_code(self):
+        source = self.repo / "a"
+        source.write_text("old content\n" * 60)
+        self.git("add", "--", "a")
+        self.git("commit", "-qm", "base")
+        source.unlink()
+        source.symlink_to("b")
+        (self.repo / "b").write_text("other content\n" * 1000)
+        self.git("add", "--", "a", "b")
+        preview = self.view("staged")
+        self.assertIn("-old content", preview)
+        self.assertIn("+b", preview)
+        self.assertNotIn("+++ b/a", preview)
+        self.assertNotIn("[samples]", preview)
+
     def test_untracked_line_overflow_opens_each_file_once_per_preview(self):
         paths = ["one", "two"]
         for name in paths:

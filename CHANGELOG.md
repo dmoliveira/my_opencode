@@ -10,6 +10,9 @@ Repository tags and OpenCode CLI versions are independent.
 - **Documentation:** The [V2 field guide](https://dmoliveira.github.io/my_opencode/)
   and [docs index](docs/index.md) now separate profile shortcuts, optional plugins
   and standalone tools. The publishing summary includes releases after v0.4.x.
+- **Improved:** [Review previews](docs/lean-tools.md#review-a-change) show
+  both sides of more replacements within the same output budget. `[samples]`
+  flags excerpts that skip intervening lines.
 - **Standalone tools:** Python settings now default to `my_opencode.json`,
   separate from the native profile. The old config provisioner and digest
   hooks are gone. See [how to update existing scripts](docs/upgrade.md#if-you-use-the-python-tools).

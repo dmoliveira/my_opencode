@@ -43,8 +43,10 @@ Previews limit paths, lines and bytes. They skip common credential names,
 untracked symlinks and binary files. File/directory replacements can hide an
 overlapping path. Each section shows up to 40 safe paths per page, sampling
 files before later hunks and sorting generated files and lockfiles last.
-Hunks include one line of Git context. Expansion scans at most 256 KiB per
-tracked file. **Check reported gaps** before treating a review as complete.
+Git provides one line of context. A clipped hunk marked `[samples]` shows
+removed and added lines that may not be adjacent. Use `file N hunk M` to
+read the hunk in order. Expansion scans at most 256 KiB per tracked file.
+**Check reported gaps** before treating a review as complete.
 
 The helper reads selectors from the child request through the local V2 API;
 it never inserts a revision into a shell command. If the service is unavailable,
