@@ -22,6 +22,8 @@ Repository tags and OpenCode CLI versions are independent.
   pending pages and checkpoints skip a second queue lookup when the first
   already includes every task they need. A ready first choice also skips
   that lookup even if older session links are missing from the queue.
+- **Improved:** Opening `/idea pending` refreshes the [Codememory sidebar](docs/ideas.md#codememory-sidebar)
+  once even when the task list takes longer to load.
 - **Documentation:** The [V2 field guide](https://dmoliveira.github.io/my_opencode/)
   and [docs index](docs/index.md) now separate profile shortcuts, optional plugins
   and standalone tools. The publishing summary includes releases after v0.4.x.
