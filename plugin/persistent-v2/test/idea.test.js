@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { EventEmitter, once } from "node:events"
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { candidates, digest, parseIdea, proposal } from "../idea/plan.ts"
@@ -40,6 +40,61 @@ exit 5
     await mkdir(join(cwd, ".codememory"))
     await expect(openStore(settings, signal, { create: true })).rejects.toThrow("existing .codememory")
     expect((await readdir(cwd)).sort()).toEqual([".codememory", "oc", "oc.error"])
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
+
+test.each([
+  ["modified", 2], ["journal", 2], ["busy", 2], ["stable", 1],
+  ["swapped", 1], ["redirected", 1], ["other-error", 1],
+])("SQLite read contention: %s", async (mode, attempts) => {
+  const cwd = await mkdtemp(join(tmpdir(), "idea-read-"))
+  const settings = { cwd, oc: join(cwd, "oc") }
+  const db = join(cwd, "store")
+  const config = {
+    type: "config", config_path: join(cwd, "config"), defaults: { scope_key: "owner/repo" },
+    database: { backend: "sqlite", path: db },
+  }
+  try {
+    await writeFile(db, "")
+    await writeFile(config.config_path, JSON.stringify(config))
+    const code = mode === "other-error" ? "config_parse_failed" : "config_validation"
+    await writeFile(settings.oc, `#!/bin/sh
+if [ "$1" = config ]; then cat config; exit; fi
+mode=${mode}
+if [ -e calls ] && [ "$mode" != busy ]; then
+  echo "$@" >> calls
+  if [ "$3" = list ]; then
+    echo '{"type":"list_result","entity_type":"task","scope_key":"owner/repo","count":1,"items":[{"id":"task_7"}]}'
+  else
+    echo '{"type":"queue","scope_key":"owner/repo","count":0,"items":[],"has_more":false}'
+  fi
+  exit 0
+fi
+echo "$@" >> calls
+case "$mode" in
+  modified|other-error) echo change >> store ;;
+  journal|busy) : > store-journal ;;
+  swapped) mv store original; echo new > store ;;
+  redirected) echo change >> store; echo other > config ;;
+esac
+echo '{"type":"error","ok":false,"error":{"code":"${code}","message":"private details"}}' >&2
+exit 2
+`, { mode: 0o700 })
+    const store = await openStore(settings, AbortSignal.timeout(3000))
+    if (mode === "modified") {
+      expect(await store.queue()).toEqual({ rows: [], more: false })
+    } else if (mode === "journal") {
+      expect(await store.existing(digest(text))).toEqual(["task_7"])
+    } else {
+      await expect(store.queue()).rejects.toThrow("Could not read the project store. Check `oc config --doctor`.")
+    }
+    const calls = (await readFile(join(cwd, "calls"), "utf8")).trim().split("\n")
+    expect(calls).toHaveLength(attempts)
+    expect(new Set(calls).size).toBe(1)
+    expect(calls[0]).toContain(`--config ${config.config_path} `)
+    expect(calls[0]).toContain("--scope owner/repo")
   } finally {
     await rm(cwd, { recursive: true, force: true })
   }

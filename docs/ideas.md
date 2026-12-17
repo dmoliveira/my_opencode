@@ -164,6 +164,11 @@ config or raw process output. Verify the service's `ocPath` and `pythonPath`,
 session read access and file permissions. For config or schema failures,
 check `oc config --doctor` in the intended checkout.
 
+If a SQLite writer interrupts an `/idea` queue or duplicate check, the plugin
+can retry that read once within the original deadline. It checks that the
+config and database still point to the same files. This retry never submits
+a plan or calls the model.
+
 - **Not captured:** fix the reported problem and resend the idea.
 - **Saved for retry:** `/idea pending` shows the reference. Retry that entry
   with `/idea retry <ref>`. No need to retype the request.
