@@ -209,10 +209,15 @@ test("a specific format can reach triage past five generic export matches", asyn
   f.unload()
 })
 
-test("concentrated matches beat longer titles with the same keywords", () => {
-  const details = { ...row, id: "task_8", title: "Document CSV export for orders in the migration guide" }
+test("a focused title wins a scarce slot without reordering suggestions that all fit", () => {
+  const guides = Array.from({ length: 5 }, (_, i) => ({
+    ...row, id: `task_${i + 1}`, title: `Document CSV export for orders in guide ${i + 1}`,
+  }))
   const focused = { ...row, title: "Export orders as CSV" }
-  expect(candidates(text, [details, focused]).map(item => item.id)).toEqual([row.id, details.id])
+  const unrelated = { ...row, id: "task_8", title: "Update translations" }
+  const ids = rows => candidates(text, rows).map(item => item.id)
+  expect(ids([...guides.slice(0, 4), focused, unrelated])).toEqual(["task_1", "task_2", "task_3", "task_4", row.id])
+  expect(ids([...guides, focused])).toEqual([row.id, "task_1", "task_2", "task_3", "task_4"])
 })
 
 test("common words still count when nearly every task concerns order exports", () => {
