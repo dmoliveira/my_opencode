@@ -29,7 +29,7 @@ GENERATED = re.compile(r"(^|/)(dist/|build/|vendor/|generated/|package-lock\.jso
 REVISION = r"(?:commit|since|lane) [a-fA-F0-9]{7,64}"
 SELECTION = r"(?:page [1-9]\d{0,5}|file [1-9]\d{0,5}(?: hunk [1-9]\d{0,5})?)"
 SELECTOR = rf"(?:{REVISION}|(?:(?:staged|branch|{REVISION}) )?{SELECTION})"
-HUNKS = re.compile(r"(?m)(?=^@@ -\d)")
+HUNKS = re.compile(r"(?m)^(?=@@ -\d)")
 
 
 def git(*args: str, limit: int = PATH_LIMIT) -> bytes:
@@ -84,11 +84,26 @@ def selected_revision() -> list[str]:
     return match[1].split()
 
 
-def scopes(args: list[str]) -> list[tuple[str, list[str]]]:
+def enter_scopes(args: list[str]) -> list[tuple[str, list[str]]]:
+    """Enter the worktree, verifying any requested commit in the same Git call."""
+    verify = []
+    if len(args) == 2 and re.fullmatch(REVISION, " ".join(args)):
+        verify = ["--verify", "--end-of-options", args[1] + "^{commit}"]
+    root = git("rev-parse", "--show-toplevel", *verify).removesuffix(b"\n")
+    sha = None
+    if verify:
+        # The checkout path itself may contain newlines. Only the last line is the ID.
+        root, _, oid = root.rpartition(b"\n")
+        sha = oid.decode()
+        if not sha.startswith(args[1].lower()):
+            raise ValueError("Not a commit ID.")
+    os.chdir(os.fsdecode(root))
+
+    local = [("staged", ["diff", "--cached"]), ("unstaged", ["diff"])]
     if not args:
-        return [("staged", ["diff", "--cached"]), ("unstaged", ["diff"])]
+        return local
     if args == ["staged"]:
-        return [("staged", ["diff", "--cached"])]
+        return local[:1]
     if args == ["branch"]:
         bases = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/heads/main",
                  "refs/remotes/origin/master", "refs/heads/master")
@@ -97,10 +112,7 @@ def scopes(args: list[str]) -> list[tuple[str, list[str]]]:
             if ref.encode() in refs:
                 return [(f"{ref}...HEAD", ["diff", f"{ref}...HEAD"])]
         raise ValueError("No local base ref. Use since <sha>.")
-    if len(args) == 2 and re.fullmatch(REVISION, " ".join(args)):
-        sha = git("rev-parse", "--verify", "--end-of-options", args[1] + "^{commit}").decode().strip()
-        if not sha.startswith(args[1].lower()):
-            raise ValueError("Not a commit ID.")
+    if sha:
         if args[0] == "since":
             return [(f"{sha}..HEAD", ["diff", sha, "HEAD"])]
         if args[0] == "lane":
@@ -108,7 +120,7 @@ def scopes(args: list[str]) -> list[tuple[str, list[str]]]:
                 raise ValueError("Lane base must be an ancestor of HEAD.")
             # Do not flatten into `diff <base>`: a staged reversal would hide
             # a committed change, as would an unstaged reversal of the index.
-            return [(f"committed {sha}..HEAD", ["diff", sha, "HEAD"]), *scopes([])]
+            return [(f"committed {sha}..HEAD", ["diff", sha, "HEAD"]), *local]
         return [(sha, ["show", "--format=", "--diff-merges=first-parent", sha])]
     raise ValueError("Usage: opencode-review [staged|branch|commit <sha>|since <sha>|lane <sha>]")
 
@@ -185,7 +197,7 @@ def batch_patches(diff: list[str], paths: list[str]) -> tuple[bytes, dict[str, b
     if (len(fields) != 2 * len(paths) or set(ordered) != set(paths)
             or any(field[-2:] not in (b" A", b" D", b" M") for field in fields[::2])):
         return patch, {}
-    prefix, *parts = re.split(rb"(?m)(?=^diff --git )", patch)
+    prefix, *parts = re.split(rb"(?m)^(?=diff --git )", patch)
     if prefix or len(parts) > len(paths) or (len(raw) <= limit and len(parts) != len(paths)):
         return patch, {}
     if len(raw) > limit and parts and len(parts[-1]) <= SAMPLE_LIMIT:
@@ -245,7 +257,8 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
                 raw = git(*diff, "--unified=1", "--patch", "--", path, limit=limit)
             incomplete |= len(raw) > limit
             text = raw[:limit].decode(errors="replace")
-            parts = HUNKS.split(text)
+            # The next header ends the selected hunk. Only sampling needs every split.
+            parts = HUNKS.split(text, hunk + 1 if hunk else 0)
             hunks = parts[1:]
             if not hunks and not hunk:
                 # Mode-only changes or binary markers have no text hunks.
@@ -372,9 +385,8 @@ def preview(args: list[str]) -> str:
         "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
     )):
         raise ValueError("Review a lane without Git repository or index overrides.")
-    os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel").removesuffix(b"\n")))
     sections = []
-    selected_scopes = scopes(args)
+    selected_scopes = enter_scopes(args)
     local = local_paths(require_merged=lane) if not args or lane else {}
     if not args:
         sections.append(("untracked", [], local["untracked"]))

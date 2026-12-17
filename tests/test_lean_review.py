@@ -75,6 +75,24 @@ class ReviewTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.repo / "unsafe").exists())
 
+    def test_history_from_nested_directory_in_multiline_checkout_requires_a_real_id(self):
+        self.repo = self.repo / "checkout\nroot"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        (self.repo / "outside").write_text("top-level change\n")
+        self.git("add", "--", "outside")
+        self.git("commit", "-qm", "base")
+        sha = self.git("rev-parse", "HEAD")
+        branch = "aaaaaaa" if not sha.startswith("aaaaaaa") else "bbbbbbb"
+        self.git("branch", branch)
+        self.repo = self.repo / "subdirectory"
+        self.repo.mkdir()
+        self.assertIn("+top-level change", self.view("commit", sha[:10].upper()))
+        result = subprocess.run([sys.executable, "-I", str(HELPER), "commit", branch],
+                                cwd=self.repo, timeout=10, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Not a commit ID", result.stderr)
+
     def test_lane_includes_each_layer_even_when_changes_cancel(self):
         file = self.repo / "item"
         file.write_text("initial\n")
@@ -256,25 +274,26 @@ class ReviewTest(unittest.TestCase):
 
     def test_balances_files_and_expands_only_the_selected_staged_hunk(self):
         source = self.repo / "z.py"
-        source.write_text("old\n" + "unchanged\n" * 12 + "last\n")
+        source.write_text("old\n" + "unchanged\n" * 12 + "middle\n" + "stable\n" * 12 + "last\n")
         self.git("add", "--", "z.py")
         self.git("commit", "-qm", "base")
         (self.repo / "a").write_text("large\n" * 30000)
         (self.repo / "dist").mkdir()
         (self.repo / "dist/gen").write_text("generated\n" * 30000)
         (self.repo / ".env").write_text("private fixture")
-        source.write_text("first fix\n" + "unchanged\n" * 12 + "faulty return\n")
+        source.write_text("first fix\n" + "unchanged\n" * 12 + "faulty return\n" + "stable\n" * 12 + "last fix\n")
         self.git("add", "--", ".")
         source.write_text("unrelated working tree\n")
         preview = self.view("staged")
         self.assertIn('#2 "z.py" hunk 2', preview)
         self.assertIn("+faulty return", preview)
+        self.assertIn("+last fix", preview)
         self.assertIn("clipped", preview)
         self.assertNotIn("private fixture", preview)
         self.assertLessEqual(len(preview.encode()), 12000)
         expanded = self.view("staged", "file", "2", "hunk", "2")
         self.assertIn("+faulty return", expanded)
-        for forbidden in ("first fix", "generated", "private fixture", "unrelated working tree"):
+        for forbidden in ("first fix", "last fix", "generated", "private fixture", "unrelated working tree"):
             self.assertNotIn(forbidden, expanded)
 
     def test_clipped_replacement_shows_the_new_code_before_the_next_file(self):
