@@ -133,6 +133,25 @@ class ChangedChecksTest(unittest.TestCase):
             self.assertIn(b"ZeroDivisionError", failure.stderr)
             self.assertIn(b"Ran 2 tests", failure.stderr)
 
+    def test_cli_references_match_whole_filenames_in_test_code(self):
+        files = {
+            Path("scripts/tool.py"): b"",
+            Path("tests/benchmark_count.py"): b"",
+            Path("tests/test_inventory.py"): b"entries = {'scripts/tool.py': 1}\n",
+            Path("tests/test_batch.py"): b"argv = ['python', './tests/benchmark_count.py']\n",
+            Path("tests/test_notes.py"): b"# 'tool.py'\nnote = 'see tool.py for details'\n",
+            Path("tests/test_other.py"): b"other = ['other/tool.py', 'mytool.py', 'benchmark_count.pyi']\n",
+            Path("tests/test_unicode.py"): "other = 'ｔool.py'\n".encode(),
+            Path("scripts/test_driver.py"): b"cli = 'tool.py'\n",
+        }
+        with patch.object(check_changed, "import_sources", return_value=files):
+            sources = {"scripts/tool.py", "tests/benchmark_count.py"}
+            self.assertEqual(check_changed.importing_tests(sources), (
+                {"tests/test_inventory.py", "tests/test_batch.py"}, set(),
+            ))
+            files[Path("tests/test_batch.py")] = b"argv = ['tests/benchmark_count.py'\n"
+            self.assertIsNone(check_changed.importing_tests(sources))
+
     def test_indirect_consumers_include_cli_siblings_and_follow_helpers_through_cycles(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory).resolve()
@@ -291,7 +310,7 @@ class ChangedChecksTest(unittest.TestCase):
             (repo / "tests").mkdir()
             (repo / "tests/__init__.py").touch()
             shutil.copy(ROOT / "scripts/isolated_unittest.py", repo / "scripts")
-            (repo / "scripts/example.py").write_text("VALUE = 0\n")
+            (repo / "scripts/example.py").write_text("VALUE = 0\nif __name__ == '__main__': raise SystemExit(VALUE)\n")
             (repo / "tests/test_example.py").write_text(
                 "import unittest\nfrom scripts import example\n"
                 "class Basic(unittest.TestCase):\n    def test_type(self): self.assertIsInstance(example.VALUE, int)\n"
@@ -300,6 +319,13 @@ class ChangedChecksTest(unittest.TestCase):
                 "import unittest\nfrom scripts import example as api\n"
                 "class Client(unittest.TestCase):\n    def test_contract(self): self.assertEqual(api.VALUE, 1)\n"
             )
+            (repo / "tests/test_workflow.py").write_text(
+                "import subprocess, sys, unittest\nfrom pathlib import Path\n"
+                "cli = Path('scripts') / 'example.py'\n"
+                "class Workflow(unittest.TestCase):\n    def test_exit(self):\n"
+                "        result = subprocess.run([sys.executable, cli], timeout=5)\n"
+                "        self.assertEqual(result.returncode, 1)\n"
+            )
             (repo / "tests/test_lazy.py").write_text("def func():\n    from scripts.example import VALUE\n")
             (repo / "tests/test_noise.py").write_text("# import example\ns = 'from example import VALUE'\n")
             (repo / ".gitignore").write_text("tests/test_ignored.py\n")
@@ -307,12 +333,15 @@ class ChangedChecksTest(unittest.TestCase):
             with patch.object(check_changed, "ROOT", repo):
                 plan = check_changed.checks({"scripts/example.py"})
                 test, = [cmd for cmd in plan if "scripts/isolated_unittest.py" in cmd]
-                self.assertEqual(test[2:], ["tests/test_client.py", "tests/test_example.py", "tests/test_lazy.py"])
+                self.assertEqual(test[2:], [
+                    "tests/test_client.py", "tests/test_example.py", "tests/test_lazy.py", "tests/test_workflow.py",
+                ])
                 output = io.StringIO()
                 with redirect_stdout(output):
                     self.assertEqual(check_changed.run([*test[:2], "tests/test_example.py"]), 0)
                     self.assertNotEqual(check_changed.run(test), 0)
                 self.assertIn("test_contract", output.getvalue())
+                self.assertIn("FAIL: test_exit", output.getvalue())
                 (repo / "tests/test_client.py").write_text("from example import (\n")
                 self.assertTrue(any(cmd[:2] == ["make", "validate"]
                                     for cmd in check_changed.checks({"scripts/example.py"})))
