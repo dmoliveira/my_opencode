@@ -20,6 +20,6 @@
     "@opentui/solid": "0.9.17",
     "@types/node": "24.12.2",
     "solid-js": "1.9.17",
-    "typescript": "5.9.3"
+    "typescript": "7.0.2"
   }
 }
