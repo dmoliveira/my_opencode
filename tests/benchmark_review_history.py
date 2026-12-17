@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
@@ -158,20 +159,24 @@ def dispatch(runtime: PrivateRuntime, revision: str, model: str) -> tuple[list[d
 
 def observation(case: Case, model: str, elapsed: float, review: list[dict], parent: list[dict]) -> tuple[dict, str]:
     rows, evidence = [], []
-    previews = failed = 0
+    failures = Counter()
+    previews = failed_turns = 0
     for agent, steps in (("reviewer", review), ("handoff-reader", parent)):
         if (not steps or steps[-1].get("finish") != "stop"
                 or any(s.get("error") or s["agent"] != agent for s in steps)):
             raise RuntimeError("incomplete assistant response")
-        tools = [p for s in steps for p in s["content"] if p["type"] == "tool"]
+        batches = [[p for p in s["content"] if p["type"] == "tool"] for s in steps]
+        tools = [tool for batch in batches for tool in batch]
         names = [t["name"] for t in tools]
         if agent == "handoff-reader" and tools:
             raise RuntimeError("unexpected parent tools")
+        # Several denied calls can cost one turn, or share a turn with a useful read.
+        failed_turns += sum(all(t["state"]["status"] == "error" for t in batch) for batch in batches if batch)
         for tool in tools:
             state = tool["state"]
             # A denied follow-up is measured work, not grounds to reroll a review.
             if state["status"] == "error":
-                failed += 1
+                failures[tool["name"]] += 1
                 continue
             if state["status"] != "completed" or tool["name"] not in ("shell", "read"):
                 raise RuntimeError("incomplete or unexpected reviewer tool")
@@ -185,7 +190,8 @@ def observation(case: Case, model: str, elapsed: float, review: list[dict], pare
     answer = "\n".join(p["text"] for p in review[-1]["content"] if p["type"] == "text").strip()
     if not previews or not answer:
         raise RuntimeError("missing reviewer preview or answer")
-    row = dict(session_totals(rows), model=model, elapsed_seconds=round(elapsed, 3), failed_tools=failed)
+    row = dict(session_totals(rows), model=model, elapsed_seconds=round(elapsed, 3),
+               failed_tools=failures.total(), failed_by_tool=dict(failures), failed_only_turns=failed_turns)
     if case.marker:
         row["visible"] = any(case.marker in text for text in evidence)
     return row, answer
@@ -313,6 +319,12 @@ def summarize(rows: list[dict]) -> dict:
     controls = [r for r in rows if "noise" in r]
     caught = sum(r["passed"] for r in defects)
     noise = sum(r["noise"] for r in controls)
+    # Older grading keys recorded only the total. Don't count missing details as zero.
+    detailed = all("failed_by_tool" in r and "failed_only_turns" in r for r in rows)
+    failures = Counter()
+    if detailed:
+        for row in rows:
+            failures.update(row["failed_by_tool"])
     return {
         "defect_reviews": len(defects), "caught": caught,
         "recall": caught / len(defects) if defects else None,
@@ -322,6 +334,8 @@ def summarize(rows: list[dict]) -> dict:
         "noise_per_control": noise / len(controls) if controls else None,
         "turns": sum(r["turns"] for r in rows),
         "failed_tools": sum(r["failed_tools"] for r in rows),
+        "failed_by_tool": dict(failures) if detailed else None,
+        "failed_only_turns": sum(r["failed_only_turns"] for r in rows) if detailed else None,
         "uncached": sum(r["prompt_tokens"] - r["cached_prompt_tokens"] for r in rows),
     }
 

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { EventEmitter, once } from "node:events"
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { candidates, digest, parseIdea, proposal } from "../idea/plan.ts"
@@ -40,6 +40,61 @@ exit 5
     await mkdir(join(cwd, ".codememory"))
     await expect(openStore(settings, signal, { create: true })).rejects.toThrow("existing .codememory")
     expect((await readdir(cwd)).sort()).toEqual([".codememory", "oc", "oc.error"])
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
+
+test.each([
+  ["modified", 2], ["journal", 2], ["busy", 2], ["stable", 1],
+  ["swapped", 1], ["redirected", 1], ["other-error", 1],
+])("SQLite read contention: %s", async (mode, attempts) => {
+  const cwd = await mkdtemp(join(tmpdir(), "idea-read-"))
+  const settings = { cwd, oc: join(cwd, "oc") }
+  const db = join(cwd, "store")
+  const config = {
+    type: "config", config_path: join(cwd, "config"), defaults: { scope_key: "owner/repo" },
+    database: { backend: "sqlite", path: db },
+  }
+  try {
+    await writeFile(db, "")
+    await writeFile(config.config_path, JSON.stringify(config))
+    const code = mode === "other-error" ? "config_parse_failed" : "config_validation"
+    await writeFile(settings.oc, `#!/bin/sh
+if [ "$1" = config ]; then cat config; exit; fi
+mode=${mode}
+if [ -e calls ] && [ "$mode" != busy ]; then
+  echo "$@" >> calls
+  if [ "$3" = list ]; then
+    echo '{"type":"list_result","entity_type":"task","scope_key":"owner/repo","count":1,"items":[{"id":"task_7"}]}'
+  else
+    echo '{"type":"queue","scope_key":"owner/repo","count":0,"items":[],"has_more":false}'
+  fi
+  exit 0
+fi
+echo "$@" >> calls
+case "$mode" in
+  modified|other-error) echo change >> store ;;
+  journal|busy) : > store-journal ;;
+  swapped) mv store original; echo new > store ;;
+  redirected) echo change >> store; echo other > config ;;
+esac
+echo '{"type":"error","ok":false,"error":{"code":"${code}","message":"private details"}}' >&2
+exit 2
+`, { mode: 0o700 })
+    const store = await openStore(settings, AbortSignal.timeout(3000))
+    if (mode === "modified") {
+      expect(await store.queue()).toEqual({ rows: [], more: false })
+    } else if (mode === "journal") {
+      expect(await store.existing(digest(text))).toEqual(["task_7"])
+    } else {
+      await expect(store.queue()).rejects.toThrow("Could not read the project store. Check `oc config --doctor`.")
+    }
+    const calls = (await readFile(join(cwd, "calls"), "utf8")).trim().split("\n")
+    expect(calls).toHaveLength(attempts)
+    expect(new Set(calls).size).toBe(1)
+    expect(calls[0]).toContain(`--config ${config.config_path} `)
+    expect(calls[0]).toContain("--scope owner/repo")
   } finally {
     await rm(cwd, { recursive: true, force: true })
   }
@@ -292,6 +347,73 @@ test("a failed checkpoint preserves its pointer and passive reads never turn ask
   expect(JSON.stringify([...f.storage])).toContain("Store read denied")
   f.permission.assert = async () => {}
   expect(await f.turn("done")).toContain("oc pickup --task task_7")
+  f.unload()
+})
+
+test("explicit pickup checks exact session receipts even if unrelated history is unreadable", async () => {
+  const f = await fixture()
+  f.tracker.existing = async () => [row.id]
+  await f.send(text)
+  f.status.state = "off"
+  f.storage[Symbol.iterator] = () => { throw Error("unavailable history page") }
+  const queries = []
+  f.tracker.queue = async label => {
+    queries.push(label)
+    return { rows: label ? [] : [row], more: true }
+  }
+  expect(await f.send("pickup task_7")).toContain("Offered task_7")
+  expect(await f.send("pickup task_7")).toContain("Offered task_7")
+  expect(await f.send("pickup task_7", "b")).toContain("No such open idea")
+  f.tracker.identity = "store-b"
+  expect(await f.send("pickup task_7")).toContain("No such open idea")
+  expect(queries).toEqual([undefined, undefined, "idea", "idea"])
+  expect(f.prompts).toHaveLength(2)
+  f.unload()
+})
+
+test("covered checkpoints keep truncated pointers and fall back when a task moves out of view", async () => {
+  const f = await fixture()
+  f.tracker.existing = async () => [row.id]
+  await f.send(text)
+  const queries = []
+  f.tracker.queue = async label => {
+    queries.push(label)
+    if (label) return { rows: [row], more: false }
+    const first = queries.length === 1 ? { ...row, priority: "P3" } : { ...row, id: "task_8" }
+    return { rows: [first], more: true }
+  }
+  expect(await f.turn("done")).toBe("Continue.")
+  expect(queries).toEqual([undefined])
+  expect(await f.turn("done")).toContain("oc pickup --task task_7")
+  expect(queries).toEqual([undefined, undefined, "idea"])
+  expect(await f.turn("done")).toBe("Continue.")
+  f.unload()
+})
+
+test("status includes older offers, but default pickup only searches for unoffered tasks", async () => {
+  const f = await fixture()
+  f.status.state = "off"
+  f.tracker.existing = async () => [row.id]
+  const queries = []
+  let visible = true
+  f.tracker.queue = async label => {
+    queries.push(label ?? "all")
+    return { rows: visible || label ? [row] : [], more: !label }
+  }
+  expect(await f.send("status")).toContain("No session ideas")
+  await f.send(text)
+  expect(await f.send("status")).toContain("no active Continuous")
+  expect(await f.send("pickup")).toContain("Offered task_7")
+  expect(queries).toEqual(["all", "all", "all"])
+
+  visible = false
+  queries.length = 0
+  expect(await f.send("status")).toContain("Offered · not started")
+  expect(await f.send("pickup")).toContain("No new ready")
+  expect(queries).toEqual(["all", "idea", "all"])
+  expect(f.prompts).toHaveLength(1)
+  f.tracker.queue = async () => { throw Error("private store details") }
+  expect(await f.send("status")).toContain("Could not read idea status")
   f.unload()
 })
 
