@@ -85,6 +85,10 @@ def _name(node: ast.expr) -> str:
     return ""
 
 
+def _render(node: ast.AST | None) -> str:
+    return ast.unparse(node) if node is not None else "<missing>"
+
+
 class WriterVisitor(ast.NodeVisitor):
     def __init__(self, filename: str) -> None:
         self.filename = filename
@@ -105,20 +109,19 @@ class WriterVisitor(ast.NodeVisitor):
     visit_AsyncFunctionDef = visit_FunctionDef
 
     def _record_sink(self, kind: str, destination: ast.AST | None) -> None:
-        rendered = ast.unparse(destination) if destination is not None else "<missing>"
-        self.sinks[(self.filename, self.function, kind, rendered)] += 1
+        self.sinks[(self.filename, self.function, kind, _render(destination))] += 1
 
     def visit_Call(self, node: ast.Call) -> None:
         call_name = _name(node.func)
-        first = ast.unparse(node.args[0]) if node.args else "<missing>"
+        first = node.args[0] if node.args else None
         if call_name in TRANSACTION_APIS:
             self.transactions[
-                (self.filename, self.function, call_name, first)
+                (self.filename, self.function, call_name, _render(first))
             ] += 1
         elif call_name == "ConfigFileParticipant":
-            self.participants[(self.filename, self.function, first)] += 1
+            self.participants[(self.filename, self.function, _render(first))] += 1
         elif call_name in HELPER_SINK_APIS:
-            self._record_sink(f"helper.{call_name}", node.args[0] if node.args else None)
+            self._record_sink(f"helper.{call_name}", first)
 
         function = node.func
         if isinstance(function, ast.Attribute):
@@ -162,11 +165,7 @@ class WriterVisitor(ast.NodeVisitor):
             elif function.attr == "open" and not (
                 isinstance(owner, ast.Name) and owner.id in {"os", "tempfile"}
             ):
-                mode = (
-                    node.args[0].value
-                    if node.args and isinstance(node.args[0], ast.Constant)
-                    else None
-                )
+                mode = first.value if isinstance(first, ast.Constant) else None
                 if mode is None or any(flag in str(mode) for flag in "wax+"):
                     self._record_sink("path.open", owner)
             elif function.attr in {
@@ -189,7 +188,7 @@ class WriterVisitor(ast.NodeVisitor):
                 else None
             )
             if mode is None or any(flag in str(mode) for flag in "wax+"):
-                self._record_sink("open", node.args[0] if node.args else None)
+                self._record_sink("open", first)
         self.generic_visit(node)
 
 
