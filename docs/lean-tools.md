@@ -126,6 +126,12 @@ and same-named tests of affected top-level scripts, including CLI tests.
 This includes `tests/benchmark_*.py` entry points that have a matching
 offline `test_benchmark_*.py`. Others still trigger full validation.
 
+The checker and `impact` also recognize calls such as
+`importlib.import_module("scripts.memory_lifecycle_command")` in files
+with `import importlib`. Use a literal absolute module name as the first
+argument. Strings keep their exact spelling. Loader aliases, names built
+at runtime and changes to `sys.path` can escape this scan.
+
 A test can also run a CLI or inspect its source without importing it.
 For each edited script, the checker looks for its filename as a string
 literal in `test_*.py`, such as `"git_diff_paths.py"`,
@@ -139,8 +145,8 @@ The selector takes a [fresh snapshot](lean-harness.md#faster-python-check-select
 of tracked and non-ignored Python files without importing them. A linked
 file or ancestor in the scan, an incomplete read, a parse error in a candidate
 or a selector dependency that fails to import triggers full validation
-(1,200 files, 1 MiB each, 8 MiB total). Dynamic
-loading and commands that build filenames at runtime may need additional checks.
+(1,200 files, 1 MiB each, 8 MiB total). Commands that build filenames
+at runtime may need additional checks.
 Unmerged index entries stop validation until the resolution is staged.
 
 ## Historical review pilot
@@ -672,9 +678,10 @@ Python uses the AST for signatures, module and class bindings, imports and
 possible references. Import aliases follow nested functions and respect
 local parameter shadowing. `impact` matches explicit imports, including
 relative Python imports, and conventional test paths. For example,
-`impact src/pkg/__init__.py` finds both `import pkg.client` and
-`from .client import run` inside `pkg`. It can miss dynamic loading
-and runtime changes to import roots. JS/TS, Rust and Go use the LSP helper's
+`impact src/pkg/__init__.py` finds `import pkg.client`,
+`from .client import run` inside `pkg` and
+[literal `importlib` calls](#how-python-tests-are-selected) such as
+`importlib.import_module("pkg.client")`. JS/TS, Rust and Go use the LSP helper's
 patterns; `text` is a possible match. Impact stays within the language
 family. Verify hits and use the language server for precise types.
 Results include eligible tracked and non-ignored new files under the cwd.

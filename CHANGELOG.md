@@ -51,8 +51,9 @@ Repository tags and OpenCode CLI versions are independent.
   now points to the project folder instead of saving a temporary export path.
 - **Fixed:** `impact` and [targeted checks](docs/lean-tools.md#how-python-tests-are-selected)
   now find Python clients that load a package's `__init__.py` by importing
-  one of its submodules. Targeted checks also run differently named tests
-  that refer to an edited script by its literal filename.
+  one of its submodules. They also follow `importlib.import_module` calls
+  with literal absolute module names. Targeted checks run differently
+  named tests that refer to an edited script by its literal filename.
 - **Improved:** The [WAV mixer](docs/asset-tools.md#mixing-a-soundtrack)
   now applies volume changes once per clip in a sequence, making long
   repeats faster while preserving the balance between tracks.
