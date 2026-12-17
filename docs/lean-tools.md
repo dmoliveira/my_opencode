@@ -28,7 +28,9 @@ scope when you already know what changed.
 
 ### Expand a preview
 
-Follow `next:` to keep the same scope. File numbers span sections and pages
+Use a `page N` command only when the preview header shows `next:`. A
+single page can still contain clipped hunks. In that case, keep the scope
+and expand a numbered file or hunk. File numbers span sections and pages
 but can change after edits. Check the path before expanding.
 
 ```text
