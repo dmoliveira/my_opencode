@@ -189,13 +189,41 @@ def batch_patches(diff: list[str], paths: list[str]) -> tuple[bytes, dict[str, b
         return patch, {}
     if len(raw) > limit and parts and len(parts[-1]) <= SAMPLE_LIMIT:
         parts.pop()  # incomplete even for a sample; fetch it separately
+    if len(raw) <= limit:
+        # The diff line already names both paths. For ordinary text edits,
+        # spend the preview budget on hunks instead of hashes and repeated
+        # names. Keep the original parts for sampling if it still won't fit.
+        patch = re.sub(rb"(?m)^(diff --git .+\n)index [0-9a-f]+\.\.[0-9a-f]+ 100(?:644|755)\n"
+                       rb"--- .+\n\+\+\+ .+\n(?=@@ -\d)", rb"\1", patch)
     return patch, dict(zip(ordered, parts, strict=False))
+
+
+def change_samples(hunk: str, body: str) -> str | None:
+    """Trade the tail of a one-sided clip for the first edit on the other side."""
+    shown = [row for row in body.split("\n") if row.startswith(("-", "+"))]
+    if len(shown) < 2 or any(row[0] != shown[0][0] for row in shown):
+        return None
+    missing = "+" if shown[0].startswith("-") else "-"
+    # Search the bounded patch in one pass. A type change can include a
+    # second patch for this path; never sample its +++ or --- header.
+    before, found, rest = hunk.partition("\n" + missing)
+    if not found or "\ndiff --git " in before:
+        return None
+    other = (missing + rest.partition("\n")[0]).splitlines()[0]
+    # Keep the range if it wasn't already moved to the file heading. Drop
+    # from the possibly incomplete tail only until the other edit fits.
+    span = body.partition(" @@")[0] + " @@\n" if body.startswith("@@ ") else ""
+    for drop in range(1, len(shown)):
+        sample = span + "\n".join([*shown[:-drop], other])
+        if len(sample.encode()) + len(" [samples]") <= len(body.encode()) + len(" ..."):
+            return sample
+    return None
 
 
 def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: int,
              hunk: int | None, cached: dict[str, bytes]) -> list[str]:
     """Sample each file before spending the remaining budget on later hunks."""
-    blocks: list[list[tuple[str, list[str]]]] = []
+    blocks: list[list[tuple[str, str]]] = []
     incomplete = False
     deadline = time.monotonic() + 10
     # A very large leading file can consume the batch. Give the remaining
@@ -225,7 +253,7 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
             raw = untracked_sample(path, cached)
             incomplete |= len(raw) > 8192
             hunks = [raw[:8192].decode(errors="replace")]
-        blocks.append([(f"{label} hunk {i}", part.splitlines())
+        blocks.append([(f"{label} hunk {i}", part)
                        for i, part in enumerate(hunks, 1) if not hunk or hunk == i])
     if hunk and not any(blocks):
         raise ValueError("Hunk not found in bounded preview.")
@@ -233,15 +261,20 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
     result = []
     shown = clipped = 0
     seen = set()
+    pending = sum(map(len, blocks))
     for turn in range(max(map(len, blocks), default=0)):
         if budget < 32 or count < 2:
             break
         for index, group in enumerate(blocks):
             if turn >= len(group):
                 continue
-            header, lines = group[turn]
+            header, part = group[turn]
             room = min(budget, 1200) if len(files) > 1 else budget
             height = min(count, 14) if len(files) > 1 else count
+            # Divide what's left among known hunks. Keep a readable sample
+            # even when the batch contains hundreds of tiny hunks.
+            share = max(384, budget // pending)
+            pending -= 1
             if turn == 0:
                 # Reserve a share for the first hunk of every remaining file.
                 remaining = len(blocks) - index
@@ -249,10 +282,15 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
                 height = min(height, count // remaining)
             if len(header) + 12 >= room or height < 2:
                 continue
+            lines = part.splitlines()
             body = "\n".join(lines[:height - 1]).encode()
-            too_wide = len(body) + len(header) + 2 > room
-            if too_wide or len(lines) >= height:
-                if diff and lines and lines[0].startswith("@@ ") and (height <= 4 or too_wide):
+            tracked = diff and part.startswith("@@ ")
+            size = len(body) + len(header) + 2
+            crowded = tracked and len(files) > 1 and size > share
+            too_wide = crowded or size > room
+            partial = too_wide or len(lines) >= height
+            if partial:
+                if tracked and (height <= 4 or too_wide):
                     # Keep the range when it fits, but put actual edits ahead
                     # of verbose function names and the leading context line.
                     span = lines[0].partition(" @@")[0] + " @@"
@@ -260,13 +298,23 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
                         header += " " + span
                     start = 2 if len(lines) > 1 and lines[1].startswith(" ") else 1
                     body = "\n".join(lines[start:start + height - 1]).encode()
+                    # Only trim one-sided runs at the soft limit, and finish
+                    # the current line. The hard file/section limit still wins.
+                    if crowded and not ("\n+" in part and "\n-" in part):
+                        end = body.find(b"\n", share)
+                        if end >= 0:
+                            body = body[:end]
                 body = body[:room - len(header) - 6]
                 clipped += 1
-                header += " ..."
-            block = header + "\n" + body.decode(errors="ignore")
-            result.append(block)
+            text = body.decode(errors="ignore")
+            block = header + (" ..." if partial else "") + "\n" + text
+            # Keep the original allocation. Spending savings on an intervening
+            # hunk can push a later file or range out of the preview.
             count -= block.count("\n") + 1
             budget -= len(block.encode()) + 1
+            if partial and tracked and not hunk and (sample := change_samples(part, text)):
+                block = f"{header} [samples]\n{sample}"
+            result.append(block)
             shown += 1
             seen.add(index)
     missing = sum(map(len, blocks)) - shown

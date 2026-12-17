@@ -520,6 +520,12 @@ Report recall and noise separately: aggregate passes can hide lost bugs.
 `visible` means a specific changed line appeared in a successful tool result,
 not that the model understood it or saw all relevant context.
 
+`failed_by_tool` breaks down failed calls by tool name. `failed_only_turns`
+counts turns that attempted tools but got no successful result. Two failed
+calls in one turn count once; a failed shell call alongside a successful
+read counts as a failure but not a lost turn. Both fields are `null` for
+older runs that recorded only the total.
+
 This is a pilot, not a default-selection gate. Grow toward 20 verified
 introducing PRs and 20 comparable controls. Reserve about a third outside
 tuning, repeat the unchanged baseline to estimate variability, then compare
@@ -547,6 +553,42 @@ The candidate saw the target lines for #834 and #861 but missed both
 defects. Strict evaluation failed: 11 more turns, 20 more calls, 106,136
 more tokens and 45.302 more seconds at the same 3/6 passes. Uncached
 input rose on every case. Prices were unavailable. Keep the rule experimental.
+
+Replaying the 12 archived trials identified six denied shell calls per
+arm. Each occupied a separate turn without a successful tool result.
+Eleven attempted Git commands and one attempted `ls` and `sed`. All 24
+`read` calls succeeded. The replay reproduced the usage and scores above.
+
+#### Reviewer tool and continuation checks (2026-12-17)
+
+For an isolated prompt comparison, `benchmark_lean_v2.measure` ran the
+reviewer instructions and permissions in archived standalone sessions
+with `openai/gpt-6.3-astra#low` on OpenCode 2.5.1. Both sides received
+identical helper output from `3c96cf53` and the same snapshot paths. This
+measures the model's tool choices without child dispatch or a parent turn.
+
+Simply directing follow-ups to `read` eliminated five denied shell calls
+but raised uncached input from 27,105 to 41,849 tokens. A second trial
+reversed the order, limited reads to checking specific suspected defects
+and asked for a `next:` hint or a scoped file expansion. Replaying the
+five partial reviews' suggestions produced **1 → 5** usable `/review`
+commands. Both arms still missed all three labeled defects.
+
+| Matched inputs | Turns | Failed calls | Total tokens | Uncached input | Seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Six historical snapshots | 18 → 14 | 3 → 0 | 56,243 → 35,249 | 25,496 → 21,514 | 79.108 → 83.614 |
+| Six fresh scope fixtures | 12 → 12 | 0 → 0 | 15,180 → 15,389 | 12,600 → 8,634 | 56.139 → 59.134 |
+
+The fresh cases covered staged edits, local focus, branch, pagination,
+commit file selection and lane. Both arms found four seeded boundary bugs,
+kept three controls clean and chose the correct helper in every case.
+Usable continuations fell from 3/3 to 2/3 on the fresh partial previews:
+the new prompt noted the other file in the selected commit but gave no
+command for it. Across both sets the count rose from 4/8 to 7/8.
+The strict evaluator flagged latency and individual token increases.
+All four saved turns came from #832; total tokens rose in the other 11
+cases. Cache reads explain the fresh fixtures' lower uncached input.
+The evidence supports more reliable tool selection, not faster reviews.
 
 ### Local navigation
 
@@ -1839,6 +1881,41 @@ scripts/code_context.py`):
 | `resolve changed_files --scope scripts --limit 12` | 73.51 ms | 65.67 ms |
 | `impact scripts/bounded_subprocess.py --scope scripts` | 193.32 ms | 165.71 ms |
 | `symbol importing_tests --scope scripts` | 62.88 ms | 57.00 ms |
+
+### Python package imports
+
+`import pkg.client` loads `pkg/__init__.py`. At `3c96cf53`, both
+`impact` and `check-changed` could miss that dependency. In a disposable
+checkout, the initializer divided by a value from the edited script.
+Setting the value to zero left its named test green. The updated selector
+also ran the two submodule clients, caught both failures and excluded the
+unrelated test. Both selectors passed a valid edit.
+
+| Explicit importer → file pairs | Before | After | Unrelated matches |
+| --- | ---: | ---: | ---: |
+| 48 synthetic clients, 5 initializers | 20/67 | 67/67 | 4 → 0 |
+| Same clients, 4 ordinary modules | 30/30 | 30/30 | 0 → 0 |
+| 298 standard-library files, 23 initializers | 128/224 | 224/224 | 0 → 0 |
+
+The synthetic reference ran each import on Python 3.12.16 and inspected
+the modules it loaded. The independent sample replayed 542 explicit
+imports from 14 standard-library trees against empty files in the same
+package layout. Each client counted once per initializer, excluding
+self-imports. This tests import paths, not runtime branches or dynamic
+loads.
+
+The initial fix (`4644407c`) did extra parsing. Sharing the checker's
+import-name filter with `impact` kept all 1,028 importer/file pairs from
+an unfiltered AST walk of 255 repository and 298 library files. In 12
+alternating rounds of eight `impact` commands, all 96 output pairs were
+byte-identical. The median paired time per round fell 5.54% including
+Python startup. `bounded_subprocess.py --scope scripts` rose 2.32%.
+
+Against `3c96cf53`, four in-process repository queries parsed 38 → 26
+files in total and took 15.59% less time. The `email`, `xml` and `asyncio`
+initializer queries found 32 more clients and took 9.50% longer.
+Two `importing_tests` queries selected the same tests and took 3.48%
+longer. These are median paired changes over 12 alternating rounds.
 
 ### Python identifier coverage
 

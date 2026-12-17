@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 import type { Plugin } from "@opencode/plugin"
-import { continuous, feedback, goal, links, ranked, type Store } from "./handoff.ts"
+import { feedback, goal, links, ranked, type Store } from "./handoff.ts"
 import { digest, IdeaError } from "./plan.ts"
 import { openStore, Unconfigured, type Settings } from "./store.ts"
 import { pageSize, validScope, validSession, type Filter, type Result, type Snapshot, type Task } from "./tasks.ts"
@@ -113,12 +113,13 @@ export function taskReader(ctx: Plugin.Context, settings: Settings, sessionKey: 
         throw new IdeaError(invalid)
       }
       const rows: Task[] = page.rows
-      if (pending && rows.some(task => task.status === "not-started")) {
-        const [queue, status] = await Promise.all([ranked(store), goal(ctx, sessionID, signal)])
+      const waiting = pending ? rows.filter(task => task.status === "not-started") : []
+      if (waiting.length) {
+        const [queue, status] = await Promise.all([ranked(store, waiting.map(task => task.id)), goal(ctx, sessionID, signal)])
         const byID = new Map(queue.rows.map(row => [row.id, row]))
         for (const task of rows) {
           const row = byID.get(task.id)
-          const why = feedback(task, row, linked.get(task.id), continuous(status))
+          const why = feedback(task, row, linked.get(task.id), status)
           task.handoff = row?.ready && task.status === row.status && task.priority === row.priority
             ? `${why} · /idea pickup ${task.id}` : why
         }

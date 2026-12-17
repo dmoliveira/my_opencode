@@ -28,7 +28,9 @@ scope when you already know what changed.
 
 ### Expand a preview
 
-Follow `next:` to keep the same scope. File numbers span sections and pages
+Use a `page N` command only when the preview header shows `next:`. A
+single page can still contain clipped hunks. In that case, keep the scope
+and expand a numbered file or hunk. File numbers span sections and pages
 but can change after edits. Check the path before expanding.
 
 ```text
@@ -43,8 +45,14 @@ Previews limit paths, lines and bytes. They skip common credential names,
 untracked symlinks and binary files. File/directory replacements can hide an
 overlapping path. Each section shows up to 40 safe paths per page, sampling
 files before later hunks and sorting generated files and lockfiles last.
-Hunks include one line of Git context. Expansion scans at most 256 KiB per
-tracked file. **Check reported gaps** before treating a review as complete.
+For ordinary edits in a multi-file patch, `diff --git` names both paths
+once. Use `file N` for the original Git headers, including blob hashes.
+In crowded previews, long additions and deletions yield space to later hunks
+at a line break. Hard limits can still cut a line. Git provides one line of
+context. A clipped hunk marked `[samples]` shows
+removed and added lines that may not be adjacent. Use `file N hunk M` to
+read the hunk in order. Expansion scans at most 256 KiB per tracked file.
+**Check reported gaps** before treating a review as complete.
 
 The helper reads selectors from the child request through the local V2 API;
 it never inserts a revision into a shell command. If the service is unavailable,
@@ -106,7 +114,10 @@ also run `make selftest`.
 
 For a targeted Python script, the checker follows direct and indirect
 imports through `scripts/` and `tests/`, including relative imports,
-aliases and imports inside functions. It uses Python's identifier rules:
+aliases and imports inside functions. If `pkg/__init__.py` imports the
+changed script, tests that import `pkg.client` also depend on it. The
+checker considers nested import roots because tests can change `sys.path`.
+It uses Python's identifier rules:
 `import ſample` can select a test for `sample.py`. It runs affected `test_*.py` files
 and same-named tests of affected top-level scripts, including CLI tests.
 This includes `tests/benchmark_*.py` entry points that have a matching
@@ -116,8 +127,9 @@ indirect test counts with `/check local plan`.
 
 The selector takes a [fresh snapshot](lean-harness.md#faster-python-check-selection)
 of tracked and non-ignored Python files without importing them. A linked
-file or ancestor in the scan, an incomplete read or a parse error in a candidate
-selects full validation (1,200 files, 1 MiB each, 8 MiB total). Dynamic
+file or ancestor in the scan, an incomplete read, a parse error in a candidate
+or a selector dependency that fails to import triggers full validation
+(1,200 files, 1 MiB each, 8 MiB total). Dynamic
 loading and subprocess calls without a matching test name may need additional checks.
 Unmerged index entries stop validation until the resolution is staged.
 
@@ -647,8 +659,10 @@ one function count; calls in a nested function belong to that function.
 Python uses the AST for signatures, module and class bindings, imports and
 possible references. Import aliases follow nested functions and respect
 local parameter shadowing. `impact` matches explicit imports, including
-relative Python imports, and conventional test paths. It can miss dynamic
-loading and runtime name changes. JS/TS, Rust and Go use the LSP helper's
+relative Python imports, and conventional test paths. For example,
+`impact src/pkg/__init__.py` finds both `import pkg.client` and
+`from .client import run` inside `pkg`. It can miss dynamic loading
+and runtime changes to import roots. JS/TS, Rust and Go use the LSP helper's
 patterns; `text` is a possible match. Impact stays within the language
 family. Verify hits and use the language server for precise types.
 Results include eligible tracked and non-ignored new files under the cwd.
