@@ -46,10 +46,20 @@ def _find_abs_paths(value: Any, trail: tuple[str, ...] = ()) -> list[str]:
 
 def main() -> int:
     findings: list[str] = []
+    checked = 0
     for path in PROJECT_LAYER_PATHS:
-        if not path.exists():
+        try:
+            payload = _load_json_or_jsonc(path)
+        except FileNotFoundError:
             continue
-        payload = _load_json_or_jsonc(path)
+        except OSError:
+            findings.append(f"{path.relative_to(REPO_ROOT)} could not be read")
+            continue
+        except (ValueError, RecursionError):
+            # A parser exception can include private keys or file contents.
+            findings.append(f"{path.relative_to(REPO_ROOT)} is not a valid settings file")
+            continue
+        checked += 1
         blocked = sorted(BLOCKED_TOP_LEVEL_KEYS.intersection(payload.keys()))
         for key in blocked:
             findings.append(f"{path.relative_to(REPO_ROOT)} uses blocked top-level key: {key}")
@@ -61,8 +71,7 @@ def main() -> int:
             print(f"- {item}")
         return 1
     print("layered-config-hygiene-check: PASS")
-    checked = [str(p.relative_to(REPO_ROOT)) for p in PROJECT_LAYER_PATHS if p.exists()]
-    print(f"checked_files: {len(checked)}")
+    print(f"checked_files: {checked}")
     return 0
 
 

@@ -7,6 +7,9 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
+- **Documentation:** The [V2 field guide](https://dmoliveira.github.io/my_opencode/)
+  and [docs index](docs/index.md) now separate profile shortcuts, optional plugins
+  and standalone tools. The publishing summary includes releases after v0.4.x.
 - **Standalone tools:** Python settings now default to `my_opencode.json`,
   separate from the native profile. The old config provisioner and digest
   hooks are gone. See [how to update existing scripts](docs/upgrade.md#if-you-use-the-python-tools).
@@ -14,6 +17,40 @@ Repository tags and OpenCode CLI versions are independent.
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
+- **Improved:** [Editable Blender models](docs/asset-tools.md#3d-scenes) open
+  centered in the saved layout, including small parts and off-center designs.
+- **Fixed:** The file browser in [editable Blender scenes](docs/asset-tools.md#3d-scenes)
+  now points to the project folder instead of saving a temporary export path.
+- **Improved:** The [WAV mixer](docs/asset-tools.md#mixing-a-soundtrack)
+  now applies volume changes once per clip in a sequence, making long
+  repeats faster while preserving the balance between tracks.
+- **Improved:** Find [audio tools](docs/asset-tools.md#what-the-model-can-use)
+  in Code Mode by searching for `jingle`, `ambient`, `sequence` or, on
+  macOS, `speak`.
+- **Fixed:** Repeating a [Blender export](docs/asset-tools.md#3d-scenes)
+  of the same sphere no longer shuffles its faces, keeping GLB, OBJ and
+  STL file hashes stable across runs.
+- **Added:** [Blender exports](docs/asset-tools.md#3d-scenes) now honor
+  `units("mm")` and five other units on portable scenes, even when Sculta
+  is missing, busy or times out.
+- **Added:** [Join WAV clips](docs/asset-tools.md#mixing-a-soundtrack) with
+  `assets.mix`. Set `after: 0` to follow the preceding track immediately or
+  `after: 0.25` to wait a quarter second, even when its duration is unknown.
+- **Improved:** [Music generation](docs/asset-tools.md#what-the-model-can-use)
+  reuses repeated notes and chords within a clip and fills rests directly,
+  preserving timing and the original WAV samples.
+- **Fixed:** [Asset tools](docs/asset-tools.md#what-the-model-can-use) reject
+  unsupported options instead of ignoring them. For example, passing an image
+  reference or an invalid size stops the request before Codex runs.
+- **Fixed:** [Codex images](docs/asset-tools.md#files-and-permissions) now pass
+  PNG integrity checks before publication, even when the CLI reports success.
+  Valid images keep the provider's original bytes and metadata.
+- **Fixed:** [Audio tools](docs/asset-tools.md#what-the-model-can-use) reject
+  invalid numeric settings instead of silently rendering with default values.
+  Pass numbers directly and omit optional settings to use their defaults.
+- **Added:** [Repeat a WAV track](docs/asset-tools.md#mixing-a-soundtrack) with
+  `assets.mix`. Set `repeat` to the total number of plays to loop a clip
+  without calculating timestamps or making intermediate files.
 - **Fixed:** Repeated [Blender previews](docs/asset-tools.md#preview-a-model-from-several-angles)
   no longer change file hashes just because the render time changed.
   The plugin checks PNG integrity before publishing either engine's preview.
@@ -85,7 +122,7 @@ The Persistent plugin also adds [Ultra for eligible GPT models](docs/persistent-
   keep two workers from claiming the same task. The [planner](docs/specs/intent-control-plane.md#proposal-only-intake-planner)
   can propose tasks before saving them.
   [#713](https://github.com/dmoliveira/my_opencode/pull/713) · [#717](https://github.com/dmoliveira/my_opencode/pull/717) · [#755](https://github.com/dmoliveira/my_opencode/pull/755)
-- **V1 workflows.** [Plan images](docs/image-design-workflow.md),
+- **V1 workflows.** [Plan images](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/image-design-workflow.md),
   [connect a local KVForge server](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/command-handbook.md#kvforge-native-connect)
   or [snapshot session history](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/command-handbook.md#session-index-and-handoff-inside-opencode-).
   [#526](https://github.com/dmoliveira/my_opencode/pull/526) · [#557](https://github.com/dmoliveira/my_opencode/pull/557) · [#695](https://github.com/dmoliveira/my_opencode/pull/695)
@@ -93,7 +130,7 @@ The Persistent plugin also adds [Ultra for eligible GPT models](docs/persistent-
 ### Removed
 
 - Removed Firecrawl from the bundled MCP configuration. The V1 plugin helper
-  now accepts `notifier`, `morph` and `worktree` only for [disabling existing entries](docs/command-handbook.md#plugin-control-inside-opencode-).
+  now accepts `notifier`, `morph` and `worktree` only for [disabling existing entries](https://github.com/dmoliveira/my_opencode/blob/v1.0.0/docs/command-handbook.md#plugin-control-inside-opencode-).
 
 ### Fixed
 

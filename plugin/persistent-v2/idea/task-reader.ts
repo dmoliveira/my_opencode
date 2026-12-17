@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 import type { Plugin } from "@opencode/plugin"
 import { continuous, feedback, goal, links, ranked, type Store } from "./handoff.ts"
@@ -16,10 +16,11 @@ type Request = Filter & { sessionID: string; offset: number }
 // off the server event loop. Neither the query nor any task text goes in argv.
 async function query(settings: Settings, database: string, input: object, signal: AbortSignal) {
   try {
-    const child = exec(settings.python, ["-I", "-B", reader], {
+    const uri = pathToFileURL(database).href
+    const child = exec(settings.python, ["-I", "-S", "-B", reader], {
       cwd: settings.cwd, timeout: 3000, killSignal: "SIGKILL", signal, maxBuffer: 512 * 1024,
     })
-    child.child.stdin?.on("error", () => {}).end(JSON.stringify({ ...input, database, limit: pageSize + 1 }))
+    child.child.stdin?.on("error", () => {}).end(JSON.stringify({ ...input, uri, limit: pageSize + 1 }))
     return JSON.parse((await child).stdout)
   } catch (error) {
     const failure = error as { code?: string | number; killed?: boolean }

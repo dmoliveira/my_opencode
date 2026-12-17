@@ -12,15 +12,24 @@ import struct
 import subprocess
 import tempfile
 import zipfile
-import zlib
 from contextlib import contextmanager
 
+from asset_png import checked_png
 from runtime import AssetError, artifact, project_file, run
 
 COMMON = {".glb", ".obj", ".stl", ".png"}
 FORMATS = {"sculta": COMMON | {".step", ".3mf"}, "blender": COMMON | {".blend"}}
 VIEWS = ("iso", "front", "back", "left", "right", "top", "quad")
 DIMENSIONS = {"box": 3, "cyl": 2, "sphere": 1, "cone": 3, "torus": 2}
+# Sculta-Pipe 0.4.7: scene units and their case-insensitive aliases.
+METERS = {name: scale for scale, names in (
+    (1, "m meter meters metre metres"),
+    (0.01, "cm centimeter centimeters centimetre centimetres"),
+    (0.001, "mm millimeter millimeters millimetre millimetres"),
+    (1e-6, "um micron microns micrometer micrometers micrometre micrometres"),
+    (0.0254, "in inch inches"),
+    (0.3048, "ft foot feet"),
+) for name in names.split()}
 MAX_SCENE = 16 * 1024
 
 
@@ -61,7 +70,16 @@ def portable(scene):
     """Recognize only the intersection of the two engines, never approximate other operations."""
     parts = {}
     try:
-        for statement in ast.parse(scene).body:
+        statements = ast.parse(scene).body
+        meters = 1
+        if statements and isinstance(statements[0], ast.Expr):
+            # Match one literal header, not Python string escapes or implicit concatenation.
+            header = ast.get_source_segment(scene, statements.pop(0))
+            unit = re.fullmatch(r"""units\s*\(\s*(['"])\s*([A-Za-z]+)\s*\1\s*,?\s*\)""", header)
+            if not unit:
+                return None
+            meters = METERS[unit[2].lower()]
+        for statement in statements:
             if not isinstance(statement, ast.Assign) or len(statement.targets) != 1 or len(parts) >= 128:
                 return None
             name = statement.targets[0].id
@@ -95,63 +113,9 @@ def portable(scene):
             move = modifiers.get("move", (0, 0, 0))
             parts[name] = dict(shape=shape, dims=dims, segs=segs, color=color,
                                at=[a + b for a, b in zip(at, move)], rot=vector(kwargs.get("rot", (0, 0, 0))))
-        return parts or None
+        return {"parts": parts, "meters": meters} if parts else None
     except (AttributeError, KeyError, SyntaxError, TypeError, ValueError, RecursionError):
         return None
-
-
-def preview_png(data, *, blender):
-    """Validate the engines' 512px, non-interlaced 8-bit previews without re-encoding."""
-    header = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + struct.pack(">IIB", 512, 512, 8)
-    if len(data) < 45 or not data.startswith(header):
-        return None
-    channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(data[25])
-    if not channels or data[26:29] != b"\0\0\0":
-        return None
-    stride = 1 + 512 * channels  # One filter byte per scanline.
-    size = stride * 512
-    stream = zlib.decompressobj()
-    pixels = bytearray()
-    source = memoryview(data)
-    kept = [source[:8]]
-    pos = 8
-    image_started = image_ended = palette = False
-    # Bound the number of chunks as well as the compressed and inflated sizes.
-    for _ in range(4096):
-        if pos + 12 > len(data):
-            return None
-        length, kind = struct.unpack_from(">I4s", data, pos)
-        end = pos + 8 + length
-        if not kind.isalpha() or end + 4 > len(data):
-            return None
-        if zlib.crc32(source[pos+4:end]) != struct.unpack_from(">I", data, end)[0]:
-            return None
-        # Even with all stamps disabled, Cycles writes timings to PNG text
-        # chunks. Drop render annotations, never the pixels or color profile.
-        if not blender or kind not in (b"tEXt", b"zTXt", b"iTXt", b"tIME"):
-            kept.append(source[pos:end+4])
-        if kind == b"IDAT":
-            if image_ended:
-                return None
-            image_started = True
-            pixels.extend(stream.decompress(source[pos+8:end], size + 1 - len(pixels)))
-            if len(pixels) > size or stream.unused_data:
-                return None
-        elif kind == b"IEND":
-            if (length or end + 4 != len(data) or not stream.eof or len(pixels) != size
-                    or any(byte > 4 for byte in pixels[::stride])):
-                return None
-            return b"".join(kept) if blender else data
-        elif kind == b"PLTE":
-            if palette or image_started or channels < 3 or not 0 < length <= 768 or length % 3:
-                return None
-            palette = True
-        elif pos != 8 and kind[:1].isupper():
-            return None  # Duplicate IHDR or unknown critical chunk.
-        elif image_started:
-            image_ended = True  # IDAT chunks must be contiguous.
-        pos = end + 4
-    return None
 
 
 def valid(data, suffix):
@@ -208,12 +172,12 @@ def export(engine, args, work, target):
     try:
         data = artifact(target)
         if target.suffix == ".png":
-            preview = preview_png(data, blender=engine == "blender")
+            preview = checked_png(data, engine=engine)
             if preview:
                 return preview
         elif valid(data, target.suffix):
             return data
-    except (OSError, ValueError, TypeError, KeyError, IndexError, zlib.error, zipfile.BadZipFile, AssetError):
+    except (OSError, ValueError, TypeError, KeyError, IndexError, zipfile.BadZipFile, AssetError):
         pass
     raise AssetError(f"{engine} returned no valid {target.suffix} file.")
 
@@ -229,9 +193,9 @@ def sculta(scene, work, target, view="iso"):
 
 def blender(scene, work, target, bridge, view, transparent):
     with slot("blender") as binary:
-        parts = portable(scene)
-        if parts:
-            (work / "parts.json").write_text(json.dumps(parts), encoding="utf-8")
+        plan = portable(scene)
+        if plan:
+            (work / "parts.json").write_text(json.dumps(plan), encoding="utf-8")
         elif bridge:
             sculta(scene, work, work / "source.glb")
         else:
@@ -243,7 +207,7 @@ def blender(scene, work, target, bridge, view, transparent):
         data = export("blender", args, work, target)
         if transparent and data[24:26] != b"\x08\x06":  # PNG IHDR: 8-bit RGBA
             raise AssetError("Blender returned no RGBA preview.")
-        return data, "blender" if parts else "sculta+blender"
+        return data, "blender" if plan else "sculta+blender"
 
 
 def scene_text(scene):

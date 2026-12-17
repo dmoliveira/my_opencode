@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -12,95 +14,60 @@ MAX_CONFIG_BYTES = 4 * 1024 * 1024
 MAX_SAFE_INTEGER = 9_007_199_254_740_991
 
 
+# Consume escaped pairs and keep even an unterminated string opaque. The
+# JSON decoder decides which strings are valid. Possessive repeats keep
+# long runs of escapes from backtracking.
+_STRING = r'"[^"\\]*+(?:\\.[^"\\]*+)*+"?'
+
+
+class _CommentSpaces:
+    def __getitem__(self, code: int) -> int:
+        return code if code in (10, 13) else 32
+
+
 def _strip_jsonc(content: str) -> str:
-    out: list[str] = []
-    i = 0
-    in_string = False
-    escape = False
-    while i < len(content):
-        ch = content[i]
-
-        if in_string:
-            out.append(ch)
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == '"':
-                in_string = False
-            i += 1
-            continue
-
-        if ch == '"':
-            in_string = True
-            out.append(ch)
-            i += 1
-            continue
-
-        if ch == "/" and content.startswith("//", i):
-            out.extend((" ", " "))
-            i += 2
-            while i < len(content) and content[i] not in "\r\n":
-                out.append(" ")
-                i += 1
-            continue
-
-        if ch == "/" and content.startswith("/*", i):
-            out.extend((" ", " "))
-            i += 2
-            while i + 1 < len(content) and not (
-                content[i] == "*" and content[i + 1] == "/"
-            ):
-                out.append(content[i] if content[i] in "\r\n" else " ")
-                i += 1
-            if i + 1 >= len(content):
-                raise ValueError("Unterminated JSONC block comment")
-            out.extend((" ", " "))
-            i += 2
-            continue
-
-        out.append(ch)
-        i += 1
-
-    stripped = "".join(out)
-    # Remove trailing commas before object/array close.
-    result: list[str] = []
-    in_string = False
-    escape = False
-    for i, ch in enumerate(stripped):
-        if in_string:
-            result.append(ch)
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == '"':
-                in_string = False
-            continue
-
-        if ch == '"':
-            in_string = True
-            result.append(ch)
-            continue
-
-        if ch == ",":
-            j = i + 1
-            while j < len(stripped) and stripped[j].isspace():
-                j += 1
-            k = i - 1
-            while k >= 0 and stripped[k].isspace():
-                k -= 1
-            if (
-                j < len(stripped)
-                and stripped[j] in "]}"
-                and k >= 0
-                and stripped[k] not in "[{,:"
-            ):
+    if "//" in content or "/*" in content:
+        # Preserve token boundaries and line/column offsets, including CRLF.
+        pattern = _STRING + r"|//[^\r\n]*|/\*.*?\*/|/\*"
+        out = StringIO()
+        start = 0
+        for match in re.finditer(pattern, content, re.DOTALL):
+            if content[match.start()] == '"':
                 continue
+            comment = match[0]
+            if comment == "/*":
+                raise ValueError("Unterminated JSONC block comment")
+            out.write(content[start : match.start()])
+            if "\r" in comment or "\n" in comment:
+                out.write(comment.translate(_CommentSpaces()))
+            else:
+                out.write(" " * len(comment))
+            start = match.end()
+        if start:
+            out.write(content[start:])
+            content = out.getvalue()
 
-        result.append(ch)
+    if "," not in content:
+        return content
 
-    return "".join(result)
+    # Match only commas before a closing delimiter, after masking comments.
+    # Keep commas after an opener, comma or colon so invalid JSON still fails.
+    out = StringIO()
+    start = 0
+    for match in re.finditer(_STRING + r"|,(?=\s*[\]}])", content, re.DOTALL):
+        i = match.start()
+        if content[i] == '"':
+            continue
+        before = i - 1
+        while before >= 0 and content[before].isspace():
+            before -= 1
+        if before >= 0 and content[before] not in "[{,:":
+            out.write(content[start:i])
+            start = match.end()
+    if not start:
+        return content
+    out.write(content[start:])
+    return out.getvalue()
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -171,9 +138,20 @@ def _parse_config_text(content: str, path: Path) -> dict[str, Any]:
 
 
 def _load_json_or_jsonc(path: Path) -> dict[str, Any]:
-    raw = path.read_bytes()
-    if len(raw) > MAX_CONFIG_BYTES:
-        raise ValueError(f"Config exceeds {MAX_CONFIG_BYTES} bytes: {path}")
+    with path.open("rb", buffering=0) as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if size > MAX_CONFIG_BYTES:
+            raise ValueError(f"Config exceeds {MAX_CONFIG_BYTES} bytes: {path}")
+        # Read a stable file in one allocation. Check for EOF even after a
+        # short read: the file can grow or report zero size despite having data.
+        raw = stream.read(max(size, 1))
+        if raw and (chunk := stream.read(1)):
+            raw = bytearray(raw)
+            while chunk:
+                raw.extend(chunk)
+                if len(raw) > MAX_CONFIG_BYTES:
+                    raise ValueError(f"Config exceeds {MAX_CONFIG_BYTES} bytes: {path}")
+                chunk = stream.read(min(64 * 1024, MAX_CONFIG_BYTES + 1 - len(raw)))
     return _parse_config_text(raw.decode("utf-8", errors="strict"), path)
 
 

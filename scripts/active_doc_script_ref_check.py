@@ -1,44 +1,80 @@
-"""Ensure active operator docs do not reference missing scripts/*.py files."""
+"""Check local guide links, Pages navigation and active code examples offline."""
 
 from __future__ import annotations
 
+import html
 import re
 import sys
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-ACTIVE_DOCS = [
-    REPO_ROOT / "README.md",
-    REPO_ROOT / "docs" / "index.md",
-    REPO_ROOT / "docs" / "quickstart.md",
-    REPO_ROOT / "docs" / "lean-tools.md",
-    REPO_ROOT / "docs" / "command-handbook.md",
-    REPO_ROOT / "docs" / "upgrade.md",
-    REPO_ROOT / "docs" / "runtime-db-schema.md",
-    REPO_ROOT / "docs" / "execution-status-sidebar.md",
-    REPO_ROOT / "docs" / "tooling-quick-ref.md",
-]
+PAGES = REPO_ROOT / "docs/pages/index.html"
+SITE = "https://dmoliveira.github.io/my_opencode/"
+MAIN = re.compile(r"^https://github\.com/dmoliveira/my_opencode/(?:blob|tree)/main/")
+LINK = re.compile(r'(?:\]\(|(?:href|src)="|^\[[^\]\n]+\]:\s+)([^\s)"]+)', re.M)
+FENCE = re.compile(r"^ *```[^\n]*\n.*?^ *``` *$", re.M | re.S)
+SOURCE = re.compile(r"(?<![\w/])(?:scripts|plugin)/[\w./-]+\.(?:py|sh|ts|mjs|tsx|md|js|json)\b")
+
+
+def anchors(text: str) -> set[str]:
+    """Named anchors and GitHub-style slugs for the headings used in the guides."""
+    result = set(re.findall(r'\b(?:name|id)="([^"\n]+)"', text))
+    for title in re.findall(r"^#{1,6} (.+)$", text, re.M):
+        title = re.sub(r"\[(.*?)\]\([^)]+\)", r"\1", title)
+        slug = re.sub(r"[^\w -]", "", html.unescape(title.lower())).replace(" ", "-")
+        result.add(slug)
+    return result
+
+
+def local_target(doc: Path, link: str) -> tuple[Path, str] | None:
+    if prefix := MAIN.match(link):
+        doc, link = REPO_ROOT / "README.md", link[prefix.end():]
+    elif link.startswith(SITE):
+        doc, link = PAGES, link[len(SITE):]
+    url = urlsplit(link)
+    if url.scheme or url.netloc:
+        return None
+    target = doc.parent / unquote(url.path) if url.path else doc
+    return target.resolve(), unquote(url.fragment)
 
 
 def main() -> int:
-    missing: list[tuple[Path, str]] = []
-    pattern = re.compile(r"scripts/([A-Za-z0-9_\-]+\.py)")
+    patterns = (
+        "*.md", ".github/*.md", "docs/**/*.md", "instructions/*.md", "optional/**/*.md",
+        "artifacts/design/README.md", "demo/**/*.md", "plugin/*/*/README.md",
+    )
+    docs = [p for pattern in patterns for p in REPO_ROOT.glob(pattern) if not p.is_symlink()]
+    missing = []
+    sections = {}
+    links = []
+    for doc in [*docs, PAGES]:
+        text = doc.read_text(encoding="utf-8")
+        if doc.parent == REPO_ROOT / "docs" or doc.name in {"README.md", "CONTRIBUTING.md"}:
+            for source in set(SOURCE.findall(text)):
+                if not (REPO_ROOT / source).is_file():
+                    missing.append((doc, source))
+        prose = FENCE.sub("", text)
+        sections[doc] = anchors(prose)
+        for link in LINK.findall(prose):
+            target = local_target(doc, link)
+            if target:
+                links.append((doc, link, *target))
 
-    for doc in ACTIVE_DOCS:
-        text = doc.read_text(encoding="utf-8", errors="ignore")
-        for script_name in sorted(set(pattern.findall(text))):
-            script_path = REPO_ROOT / "scripts" / script_name
-            if not script_path.exists():
-                missing.append((doc, script_name))
+    for doc, link, target, fragment in links:
+        if not target.is_relative_to(REPO_ROOT) or not target.exists():
+            missing.append((doc, link))
+        elif fragment and target in sections and fragment not in sections[target]:
+            missing.append((doc, link))
 
     if missing:
         print("active-doc-script-ref-check: FAIL")
-        for doc, script_name in missing:
-            print(f"- missing scripts/{script_name} referenced in {doc.relative_to(REPO_ROOT)}")
+        for doc, reference in sorted(missing):
+            print(f"- missing {reference} referenced in {doc.relative_to(REPO_ROOT)}")
         return 1
 
     print("active-doc-script-ref-check: PASS")
-    print(f"docs_checked: {len(ACTIVE_DOCS)}")
+    print(f"docs_checked: {len(sections)}, links_checked: {len(links)}")
     return 0
 
 

@@ -2,7 +2,7 @@
 
 Status: diagnostic contract, **not authorization**. No dependency installation
 authority is enabled or qualified by this probe, including when it reports PASS.
-The legacy dependency workflow remains Python/uv-only and is not activated here.
+The former Python/uv workflow belonged to the OpenCode 1.x gateway.
 
 ## Reproduce
 
@@ -189,11 +189,11 @@ bridge is required before a separately reviewed frontend manager contract.
 ## Documentation basis
 
 Official V2 documentation is rolling, not pinned 2.2.5 implementation evidence:
-[plugin loading](https://opencode.ai/v2/docs/build/plugins),
-[server hooks and snapshots](https://opencode.ai/v2/docs/build/plugins/server),
-[configuration discovery](https://opencode.ai/v2/docs/config), and
-[permissions](https://opencode.ai/v2/docs/permissions); see also
-[policies](https://opencode.ai/v2/docs/policies).
+[plugin loading](https://opencode.ai/docs/build/plugins),
+[server hooks and snapshots](https://opencode.ai/docs/build/plugins/server),
+[configuration discovery](https://opencode.ai/docs/config), and
+[permissions](https://opencode.ai/docs/permissions); see also
+[policies](https://opencode.ai/docs/policies).
 See the [migration inventory](../plan/doing/opencode-v2-migration.md) and the
-[existing dependency workflow](../dependency-security-workflow.md) for the
+[dependency workflow history](../dependency-security-workflow.md) for the
 separate compatibility and authority gates.

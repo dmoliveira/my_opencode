@@ -1,5 +1,9 @@
 # Provider-boundary secret redaction
 
+> Historical contract for the [OpenCode 1.x gateway](https://github.com/dmoliveira/my_opencode/tree/v1.0.0/plugin/gateway-core).
+> Its validation commands apply to that tag. The native profile does not load a
+> gateway. See the separate [V2 redaction experiment](opencode-v2-auxiliary-redaction-probe.md).
+
 ## Security contract
 
 The gateway scans the complete provider-bound message history immediately before

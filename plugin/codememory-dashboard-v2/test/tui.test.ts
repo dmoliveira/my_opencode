@@ -35,8 +35,8 @@ function createContext(version = "2.4.3", openPanel = true) {
   return { context, commands, slots, toasts, openedPanels, closedPanels, dispose }
 }
 
-test("registers the session panel and palette/slash command on OpenCode 2.4.3", () => {
-  const fixture = createContext()
+test.each(["2.4.3", "2.5.1"])("registers the session panel and palette/slash command on OpenCode %s", (version) => {
+  const fixture = createContext(version)
   const cleanup = dashboard.setup(fixture.context as never)
 
   expect(cleanup).toBe(fixture.dispose)
@@ -85,7 +85,7 @@ test("does not register panel APIs on an unqualified host", () => {
   expect(fixture.toasts).toEqual([
     {
       variant: "warning",
-      message: "Codememory dashboard requires OpenCode 2.4.3; found 2.3.2.",
+      message: "Codememory dashboard requires OpenCode 2.4.3 or 2.5.1; found 2.3.2.",
     },
   ])
 })

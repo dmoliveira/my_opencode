@@ -5,18 +5,26 @@ on:
     branches: [main]
     paths:
       - "README.md"
+      - "CHANGELOG.md"
+      - "opencode.json"
       - "docs/**"
+      - "scripts/*docs_automation*.py"
+      - "scripts/update_release_index.py"
       - ".github/workflows/docs-automation.yml"
   workflow_dispatch:
 
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 jobs:
   sync-wiki:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -24,58 +32,32 @@ jobs:
       - name: Generate wiki pages
         run: |
           set -euo pipefail
-          python3 scripts/update_docs_automation_summary.py
-          python3 - <<'PY'
-          from pathlib import Path
+          mkdir -p .docs_build/wiki
+          guide=https://dmoliveira.github.io/my_opencode/
+          repo=https://github.com/dmoliveira/my_opencode
+          docs=$repo/blob/main/docs
+          cat > .docs_build/wiki/Home.md <<EOF
+          [![my_opencode — OpenCode V2 field guide](${guide}banner.webp)]($guide)
 
-          root = Path.cwd()
-          out = root / ".docs_build" / "wiki"
-          out.mkdir(parents=True, exist_ok=True)
+          # OpenCode V2
 
-          guide = "https://dmoliveira.github.io/my_opencode/"
-          docs = "https://github.com/dmoliveira/my_opencode/blob/main/docs"
-          support = "https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00"
-          summary = (root / "docs" / "plan" / "docs-automation-summary.md").read_text(
-              encoding="utf-8", errors="replace"
-          )
+          - [Set up the profile]($docs/quickstart.md) or [upgrade an existing installation]($docs/upgrade.md).
+          - [Find a command](${guide}#commands) or [look up its shell equivalent]($docs/tooling-quick-ref.md).
+          - [Choose optional plugins]($docs/index.md#optional-v2-tools) or [configure standalone scripts]($docs/command-handbook.md#standalone-settings).
+          - [Browse all guides]($docs/index.md) or [compare versions](${guide}#releases).
 
-          home = "\n".join(
-              [
-                  f"[![my_opencode — OpenCode field guide]({guide}banner.webp)]({guide})",
-                  "",
-                  "# 🧭 Where to start",
-                  "",
-                  f"- [Set up OpenCode V2]({docs}/quickstart.md) or [update a profile]({docs}/quickstart.md#preview-a-workflow-refresh).",
-                  f"- [Find a command]({guide}#commands) or [look up its shell equivalent]({docs}/tooling-quick-ref.md).",
-                  f"- [Explore all guides]({docs}/index.md), including the [V2 command handbook]({docs}/command-handbook.md).",
-                  "",
-                  "## Project notes",
-                  "",
-                  "[Plans](https://github.com/dmoliveira/my_opencode/tree/main/docs/plan) · "
-                  "[Publishing](Docs-Automation) · [Publishing status](Docs-Automation-Summary) · "
-                  f"[Support the project]({support})",
-              ]
-          )
+          [Contribute]($repo/blob/main/CONTRIBUTING.md) · [Publishing](Docs-Automation) · [Support the project](https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00)
+          EOF
+          cat > .docs_build/wiki/Docs-Automation.md <<EOF
+          # Publishing
 
-          automation = "\n".join(
-              [
-                  "# Docs Automation",
-                  "",
-                  "This repository publishes docs artifacts automatically:",
-                  "",
-                  "- GitHub Wiki pages are synced from generated markdown.",
-                  "- GitHub Pages serves the docs hub from `docs/pages/index.html`.",
-                  "",
-                  "## Trigger",
-                  "- Push to `main` affecting `README.md`, `docs/**`, or workflow files.",
-                  "- Manual run via workflow dispatch.",
-              ]
-          )
+          The [workflow]($repo/blob/main/.github/workflows/docs-automation.yml) deploys
+          the [field guide]($guide) from [docs/pages]($repo/tree/main/docs/pages) and
+          syncs these pages when the Wiki is available.
 
-          (out / "Home.md").write_text(home + "\n", encoding="utf-8")
-          (out / "Docs-Automation.md").write_text(automation + "\n", encoding="utf-8")
-          (out / "Docs-Automation-Summary.md").write_text(summary + "\n", encoding="utf-8")
-          PY
+          [Configuration checks](Docs-Automation-Summary) · [Deployment runs]($repo/actions/workflows/docs-automation.yml)
+          EOF
+          cp docs/plan/docs-automation-summary.md .docs_build/wiki/Docs-Automation-Summary.md
 
       - name: Sync generated pages to repository wiki
         env:
@@ -86,7 +68,7 @@ jobs:
           wiki_remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
           if git ls-remote "$wiki_remote" >/dev/null 2>&1; then
             git clone "$wiki_remote" .docs_build/wiki-repo
-            rsync -av --delete --exclude='.git/' .docs_build/wiki/ .docs_build/wiki-repo/
+            cp .docs_build/wiki/*.md .docs_build/wiki-repo/
             git -C .docs_build/wiki-repo config user.name "github-actions[bot]"
             git -C .docs_build/wiki-repo config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             if [ -n "$(git -C .docs_build/wiki-repo status --porcelain)" ]; then
@@ -100,19 +82,22 @@ jobs:
             echo "Wiki repository is not initialized or is unavailable; skipping wiki sync"
           fi
 
-  deploy-pages:
+  build-pages:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      # Reruns share the original run's artifact listing.
+      PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
+    outputs:
+      artifact_name: ${{ env.PAGES_ARTIFACT }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v6
-        with:
-          enablement: true
+      - name: Verify guide links, profile shortcuts and publication summary
+        run: |
+          python3 scripts/active_doc_script_ref_check.py
+          python3 scripts/command_doc_check.py
+          python3 scripts/docs_automation_sync_check.py
 
       - name: Show the wiki link only when a wiki has been published
         env:
@@ -125,8 +110,27 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
+          name: ${{ env.PAGES_ARTIFACT }}
           path: docs/pages
+
+  # A deploy-only retry must use the successful build's artifact name.
+  deploy-pages:
+    needs: build-pages
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v6
+        with:
+          enablement: true
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build-pages.outputs.artifact_name }}

@@ -1,48 +1,58 @@
-# 🧭 Documentation
+# OpenCode V2 documentation
 
-[Project overview](../README.md) · [Quickstart](quickstart.md) · [Command finder](https://dmoliveira.github.io/my_opencode/#commands) · [Shell reference](tooling-quick-ref.md)
+[Project overview](../README.md) · [Field guide](https://dmoliveira.github.io/my_opencode/) · [Command finder](https://dmoliveira.github.io/my_opencode/#commands) · [Shell reference](tooling-quick-ref.md)
 
-## Start with your task
+## Set up or upgrade
+
+Use **OpenCode 2.x** with `main`. The [native profile](../opencode.json) adds
+`/check`, `/review`, `/handoff` and `/pickup` to the built-in [terminal commands](https://opencode.ai/docs/cli/tui/#commands).
+
+- **New here?** [Try the profile](quickstart.md#default-workflow) · [Install for all projects](quickstart.md#native-v2-profile)
+- **Already installed?** [Check your version](upgrade.md#check-your-setup) · [Refresh V2](quickstart.md#preview-a-workflow-refresh) · [Move from OpenCode 1.x](upgrade.md#from-v04x-to-v100)
+- **Something missing?** [Troubleshoot commands](upgrade.md#missing-a-command) · [Compare your installed profile](lean-tools.md#compare-the-installed-profile) · [Check shared links](codememory-workflow.md#repository-scope-and-storage)
+
+## Everyday workflows
 
 | I want to… | Go to |
 | --- | --- |
-| Set up OpenCode | [First session](quickstart.md#default-workflow) · [Install V2](quickstart.md#native-v2-profile) · [Update an existing profile](quickstart.md#preview-a-workflow-refresh) |
-| Catch up after a break | [Check your version](upgrade.md#check-your-setup) · [Find a missing command](upgrade.md#missing-a-command) · [Review the highlights](../CHANGELOG.md#published-highlights) |
+| Look up a command | [Shortcut options](command-handbook.md#profile-shortcuts) · [Shell equivalents](tooling-quick-ref.md#review-and-test) · [Ask a side question](quickstart.md#side-questions) |
 | Check a change | [Review a diff](lean-tools.md#review-a-change) · [Select tests](lean-tools.md#validate-a-change) · [Read a failure](lean-tools.md#replay-a-failure) |
 | Find code | [Outline a file](lean-tools.md#on-demand-code-navigation) · [Find references and callers](lean-tools.md#references-and-callers) |
 | Pause and resume | [Write a handoff](lean-tools.md#hand-off-work) · [Recover a task](codememory-workflow.md#choose-one-read) |
-| Follow a long job | [Background shell or tmux](parallel-wt-playbook.md#visible-jobs) · [Monitor with a deadline](persistent-mode.md) |
+| Work across branches | [Create a worktree](parallel-wt-playbook.md#prepare-the-branch) · [Follow a job in tmux](parallel-wt-playbook.md#visible-jobs) · [Verify a PR](lean-tools.md#verify-a-pull-request) |
 | Reduce prompt size | [Filter command output](lean-tools.md#filter-large-command-results) · [Check context and cache](lean-tools.md#context-pressure-and-cache-reuse) |
 
-## 🧩 What comes from where?
+## Optional V2 tools
 
-**OpenCode** supplies the `build` agent and the [terminal](https://opencode.ai/docs/cli/tui/).
-A **profile** is a configuration file: [lean V2](../opencode.json) adds four
-shortcuts. A **plugin** adds behavior, such as a task browser. A **skill** supplies
-instructions on demand. Project rules and shared skills come from the
-[sibling checkout](https://github.com/dmoliveira/agents.md), via `AGENTS.md` and `.agents`.
+The profile loads no plugins. Enable each one separately.
 
-### Optional V2 tools
+| Plugin | What it adds |
+| --- | --- |
+| [Ideas and tasks](ideas.md#enable) | [Capture ideas](ideas.md#capture-an-idea), [browse tasks](ideas.md#browse-tasks) and see [Codememory counts](ideas.md#codememory-sidebar). |
+| [Persistent mode](persistent-mode.md#enable) | [Work toward a goal or monitor CI](persistent-mode.md#start-a-run), set [permissions](persistent-mode.md#session-permissions) or use [GPT Ultra](persistent-mode.md#gpt-ultra). |
+| [Project assets](asset-tools.md#enable) | [Create images, audio, 3D models and JSON](asset-tools.md#what-the-model-can-use) from a request in chat. |
+| [Codememory dashboard](codememory-tui-dashboard.md) | Explore epics and tasks in a separate terminal panel. |
 
-- 🎨 **[Project assets](asset-tools.md)** — generate Codex PNGs, local audio, JSON and 3D models. See [setup](asset-tools.md#enable) and [measured token costs](asset-tools.md#measured-cost).
-- 💡 **[Ideas and the Codememory sidebar](ideas.md#codememory-sidebar)** — [capture a request](ideas.md#capture-an-idea), [check pending ideas](ideas.md#check-progress) or [browse tasks](ideas.md#browse-tasks).
-- ⏱️ **[Persistent mode](persistent-mode.md)** — work toward a goal, improve continuously or monitor a condition. Also provides [permissions](persistent-mode.md#session-permissions) and [GPT Ultra](persistent-mode.md#gpt-ultra).
-- 🗂️ **[Codememory](codememory-workflow.md)** — keep tasks across sessions. See [scope and storage rules](codememory-conventions.md) or add the separate [epics dashboard](codememory-tui-dashboard.md).
-- 🔌 **[Portkey](portkey-provider-quickstart.md)** — configure a provider and check a model. For agent choices, see [subagent models](lean-tools.md#subagent-models).
+For durable tasks, set up the [Codememory CLI](codememory-workflow.md) and check
+[scope and storage](codememory-conventions.md). To customize the profile, see
+[Portkey](portkey-provider-quickstart.md), [agent models](lean-tools.md#subagent-models)
+and [project skills](lean-tools.md#project-skills).
 
-## 🛠️ Work on the repository
+## Standalone tools and data
 
-- **Branches and delivery:** [Worktrees](parallel-wt-playbook.md) · [Parallel writers](parallel-wt-playbook.md#explicit-v2-parallel-work) · [GitHub CLI](github-cli.md) · [Verify a merge](lean-tools.md#verify-a-pull-request)
-- **Testing:** [Validation policy](validation-policy.md) · [Live and sandbox checks](iterative-testing-workflow.md) · [Browser workflow](agent-browser.md) · [Playwright scenarios](playwright-ux-scenarios.md)
-- **Efficiency:** [Concise communication](concise-communication-workflow.md) · [Quiet commands](silent-first-command-defaults.md) · [Benchmarks](lean-harness.md) · [Historical review pilot](lean-tools.md#historical-review-pilot)
-- **Dependencies and data:** [Locked Python setup](dependency-security-workflow.md) · [SQLite locations](sqlite-status-dashboard.md) · [Runtime schema](runtime-db-schema.md) · [Local data inventory](local-data-lifecycle.md)
-- **V2 reference:** [Command handbook](command-handbook.md) · [Experimental execution sidebar](execution-status-sidebar.md) · [Upgrading from OpenCode 1.x](upgrade.md#from-v04x-to-v100)
+- **Python:** [Run scripts](command-handbook.md#standalone-scripts) · [Configure `my_opencode.json(c)`](command-handbook.md#standalone-settings) · [Design artifacts](image-design-workflow.md) · [Tool restrictions](quickstart.md#safety-holds-for-optional-tools)
+- **Local data:** [SQLite locations](sqlite-status-dashboard.md) · [Runtime schema](runtime-db-schema.md) · [Inventory and retention](local-data-lifecycle.md)
 
-## 📚 Design and history
+## Contribute
 
-- [Handoff semantics](specs/e8-plan-handoff-continuity-mapping.md) · [V2 migration research](plan/doing/opencode-v2-migration.md)
-- [Owner admission proposal](specs/opencode-v2-owner-admission-proposal.md) · [Redaction experiment](specs/opencode-v2-auxiliary-redaction-probe.md) · [Background artifact design](specs/background-artifact-authority.md)
-- [Project plans](plan/) · [Archived OpenCode 1.x guides and plans](https://github.com/dmoliveira/my_opencode/tree/v1.0.0/docs)
-- **Releases:** [Latest release](https://github.com/dmoliveira/my_opencode/releases/latest) · [Tag history through v1.0.0](plan/v1.0.0-flow-milestones-changelog.md#stable-release-history) · [Changes on main](../CHANGELOG.md#unreleased) · [Prepare a release](plan/release-milestone-automation-runbook.md)
+- **Delivery:** [PR guide](../CONTRIBUTING.md) · [GitHub CLI](github-cli.md) · [Parallel work](orchestration-advanced.md) · [Release process](plan/release-milestone-automation-runbook.md)
+- **Testing:** [Local checks](tooling-quick-ref.md#local-checks) · [Validation policy](validation-policy.md) · [Sandbox checks](iterative-testing-workflow.md) · [Browser workflow](agent-browser.md) · [Playwright scenarios](playwright-ux-scenarios.md)
+- **Efficiency:** [Concise answers](concise-communication-workflow.md) · [Quiet commands](silent-first-command-defaults.md) · [Benchmarks](lean-harness.md) · [Review pilot](lean-tools.md#historical-review-pilot)
+- **Research:** [Experimental execution sidebar](execution-status-sidebar.md) · [Dependency checks](dependency-security-workflow.md) · [Design specs](specs/) · [Project plans](plan/)
 
-[Field guide](https://dmoliveira.github.io/my_opencode/) · [Publishing workflow](../.github/workflows/docs-automation.yml)
+## Releases and history
+
+[Changes on main](../CHANGELOG.md#unreleased) · [Latest release](https://github.com/dmoliveira/my_opencode/releases/latest) · [Release highlights](../CHANGELOG.md#published-highlights) · [Stable tags through v1.0.0](plan/v1.0.0-flow-milestones-changelog.md#stable-release-history)
+
+The repository tag [v1.0.0](plan/release-notes-2026-12-16-v1-0-0.md) introduced the
+V2 profile. It also preserves the [OpenCode 1.x guides and plans](https://github.com/dmoliveira/my_opencode/tree/v1.0.0/docs).

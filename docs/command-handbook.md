@@ -1,23 +1,22 @@
 # OpenCode V2 command handbook
 
-The [native profile](../opencode.json) defines four shortcuts. Check the
-[quickstart](quickstart.md#native-v2-profile) if they are missing, or see
-the [shell reference](tooling-quick-ref.md) for direct commands.
+[Profile shortcuts](#profile-shortcuts) · [Standalone scripts](#standalone-scripts) · [Settings](#standalone-settings) · [Shell reference](tooling-quick-ref.md) · [Troubleshooting](upgrade.md#missing-a-command)
 
 ## Profile shortcuts
 
+Type these in OpenCode with the [native profile](../opencode.json) active:
+
 ```text
-/check plan
 /check
 /review
 /handoff
 /pickup
 ```
 
-- **[Check](lean-tools.md#validate-a-change)** previews the test selection with `plan` or runs it without arguments. Add `local` to limit the scope to uncommitted work.
-- **[Review](lean-tools.md#review-a-change)** asks one read-only reviewer to inspect local edits. Add `staged` or `branch` to change the scope.
-- **[Handoff](lean-tools.md#hand-off-work)** summarizes this chat. An explicit task ID allows a single Codememory read.
-- **[Pickup](codememory-workflow.md#choose-one-read)** reads the worktree’s saved task, or an explicit task ID. It needs `oc`.
+- **[Check](lean-tools.md#validate-a-change)** runs the project checks. `/check plan` previews the selection. Use `/check local` or `/check local plan` in this repo for uncommitted work only.
+- **[Review](lean-tools.md#review-a-change)** asks one read-only reviewer to inspect local edits using the [installed helper](quickstart.md#native-v2-profile). Try `/review staged` for the index or `/review branch` for commits.
+- **[Handoff](lean-tools.md#hand-off-work)** summarizes this chat. `/handoff task_123` adds one Codememory read.
+- **[Pickup](codememory-workflow.md#choose-one-read)** reads the worktree’s saved task with `oc`. Choose another read with `/pickup next`, `/pickup task_123` or `/pickup session_123`. It does not reopen the chat.
 
 OpenCode supplies built-ins such as `/models`, `/new` and `/fork`. See
 [optional V2 tools](index.md#optional-v2-tools) for ideas, persistent mode
@@ -26,14 +25,14 @@ All bundled MCP servers start disabled.
 
 ## Standalone scripts
 
-Run Python tools from the checkout. Some usage messages and older contracts
+Run Python tools in a shell from the checkout. Some usage messages and [design contracts](../instructions/)
 use short labels such as `/session doctor`. Run that example in the shell as
 `python3 scripts/session_command.py doctor`. These scripts do not register
 additional shortcuts in OpenCode.
 
 ### Standalone settings
 
-`make quality-status` shows the active profile and settings path. Tools that
+`make quality-status` shows the active quality profile and settings path. Tools that
 use layered settings read `my_opencode.json` then `my_opencode.jsonc` under
 `~/.config/opencode/`, then the same two names under `./.opencode/`. Later
 values win. Edits go to the highest-priority file read, or to
