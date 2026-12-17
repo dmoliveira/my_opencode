@@ -265,7 +265,7 @@
     "file": "background_task_runtime.py",
     "function": "_atomic_write_json",
     "kind": "path.replace",
-    "destination": "temporary_path",
+    "destination": "temporary_path -> path",
     "count": 1,
     "classification": "runtime_or_artifact_exemption"
   },
@@ -1399,7 +1399,7 @@
     "file": "lsp_command.py",
     "function": "_apply_renamefile_operations",
     "kind": "path.rename",
-    "destination": "old_resolved",
+    "destination": "old_resolved -> new_resolved",
     "count": 1,
     "classification": "runtime_or_artifact_exemption"
   },

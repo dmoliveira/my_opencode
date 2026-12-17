@@ -43,7 +43,7 @@ from config_layering import (  # noqa: E402
     edit_config_batch,
     edit_layered_config,
 )
-from check_config_writer_inventory import inventory  # noqa: E402
+from check_config_writer_inventory import analyze_python, inventory  # noqa: E402
 from plan_execution_runtime import save_plan_execution_state  # noqa: E402
 
 
@@ -1228,6 +1228,26 @@ class LayeredConfigTransactionTest(unittest.TestCase):
             self.assertEqual("synced", error.durability)
             self.assertTrue(error.lock_released)
             self.assertEqual("committed\n", release_audit.read_text())
+
+    def test_inventory_detects_changes_to_either_end_of_a_move(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / "move.py"
+
+            def sinks(call: str):
+                fixture.write_text(call, encoding="utf-8")
+                return analyze_python(fixture).sinks
+
+            for method in ("replace", "rename"):
+                with self.subTest(method=method):
+                    original = sinks(f"staged.{method}(state)")
+                    self.assertEqual(original, sinks(f"staged.{method}(target=state)"))
+                    self.assertNotEqual(original, sinks(f"staged.{method}(config)"))
+                    self.assertNotEqual(original, sinks(f"other.{method}(state)"))
+                    self.assertEqual(
+                        sinks(f"os.{method}(src=staged, dst=state)"),
+                        sinks(f"os.{method}(staged, state)"),
+                    )
+            self.assertFalse(sinks("text.replace('old', 'new')\nstamp.replace(year=2026)"))
 
     def test_inventory_rejects_unmatched_direct_config_writer_fixture(self) -> None:
         with tempfile.TemporaryDirectory() as raw_tmp:
