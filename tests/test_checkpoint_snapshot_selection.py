@@ -22,6 +22,17 @@ from checkpoint_snapshot_manager import (
 
 
 class CheckpointSnapshotSelectionTest(unittest.TestCase):
+    def test_failed_latest_replace_leaves_no_staged_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = {"started_at": "2026-11-03T00:00:00Z"}
+            run = Path(tmp) / "checkpoints" / runtime_run_id(runtime)
+            latest = run / "latest.json"
+            latest.mkdir(parents=True)
+            result = write_snapshot(Path(tmp) / "opencode.json", runtime, source="test")
+            self.assertEqual("checkpoint_atomic_write_failed", result["reason_code"])
+            self.assertEqual({run / "history", latest}, set(run.iterdir()))
+            self.assertTrue(latest.is_dir())
+
     def test_recent_matches_full_history_across_ties_and_run_filters(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "opencode.json"

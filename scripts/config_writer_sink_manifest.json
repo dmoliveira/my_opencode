@@ -146,6 +146,42 @@
   {
     "language": "python",
     "file": "atomic_json_state.py",
+    "function": "atomic_write_json_unsynced",
+    "kind": "os.replace",
+    "destination": "path",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "atomic_json_state.py",
+    "function": "atomic_write_json_unsynced",
+    "kind": "path.mkdir",
+    "destination": "path.parent",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "atomic_json_state.py",
+    "function": "atomic_write_json_unsynced",
+    "kind": "path.unlink",
+    "destination": "Path(tmp.name)",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "atomic_json_state.py",
+    "function": "atomic_write_json_unsynced",
+    "kind": "tempfile.NamedTemporaryFile",
+    "destination": "path.parent",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "atomic_json_state.py",
     "function": "json_state_write_lock",
     "kind": "os.chmod",
     "destination": "lock_path",
@@ -362,27 +398,18 @@
   {
     "language": "python",
     "file": "checkpoint_snapshot_manager.py",
-    "function": "_atomic_write_json",
-    "kind": "path.mkdir",
-    "destination": "path.parent",
+    "function": "write_snapshot",
+    "kind": "helper.atomic_write_json_unsynced",
+    "destination": "paths['history']",
     "count": 1,
     "classification": "runtime_or_artifact_exemption"
   },
   {
     "language": "python",
     "file": "checkpoint_snapshot_manager.py",
-    "function": "_atomic_write_json",
-    "kind": "tempfile.NamedTemporaryFile",
-    "destination": "path.parent",
-    "count": 1,
-    "classification": "runtime_or_artifact_exemption"
-  },
-  {
-    "language": "python",
-    "file": "checkpoint_snapshot_manager.py",
-    "function": "_atomic_write_json",
-    "kind": "path.replace",
-    "destination": "Path(tmp.name)",
+    "function": "write_snapshot",
+    "kind": "helper.atomic_write_json_unsynced",
+    "destination": "paths['latest']",
     "count": 1,
     "classification": "runtime_or_artifact_exemption"
   },
@@ -1874,24 +1901,6 @@
   {
     "language": "python",
     "file": "task_graph_runtime.py",
-    "function": "_atomic_write_json",
-    "kind": "path.mkdir",
-    "destination": "path.parent",
-    "count": 1,
-    "classification": "runtime_or_artifact_exemption"
-  },
-  {
-    "language": "python",
-    "file": "task_graph_runtime.py",
-    "function": "_atomic_write_json",
-    "kind": "tempfile.NamedTemporaryFile",
-    "destination": "path.parent",
-    "count": 1,
-    "classification": "runtime_or_artifact_exemption"
-  },
-  {
-    "language": "python",
-    "file": "task_graph_runtime.py",
     "function": "_atomic_write_json_durable",
     "kind": "os.open",
     "destination": "path.parent",
@@ -1937,9 +1946,9 @@
   {
     "language": "python",
     "file": "task_graph_runtime.py",
-    "function": "_atomic_write_json",
-    "kind": "path.replace",
-    "destination": "Path(tmp.name)",
+    "function": "with_locked_state",
+    "kind": "helper.atomic_write_json_unsynced",
+    "destination": "runtime",
     "count": 1,
     "classification": "runtime_or_artifact_exemption"
   },

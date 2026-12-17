@@ -20,7 +20,7 @@ GLOBAL_SINK_CLASSIFICATIONS = {
     "shell_non_config_exemption",
     "supply_chain_installer",
 }
-HELPER_SINK_APIS = {"append_exempt_text_line"}
+HELPER_SINK_APIS = {"append_exempt_text_line", "atomic_write_json_unsynced"}
 
 TRANSACTIONAL_WRITERS = {
     "budget_command.py",
