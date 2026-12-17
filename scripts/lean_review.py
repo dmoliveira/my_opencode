@@ -84,11 +84,26 @@ def selected_revision() -> list[str]:
     return match[1].split()
 
 
-def scopes(args: list[str]) -> list[tuple[str, list[str]]]:
+def enter_scopes(args: list[str]) -> list[tuple[str, list[str]]]:
+    """Enter the worktree, verifying any requested commit in the same Git call."""
+    verify = []
+    if len(args) == 2 and re.fullmatch(REVISION, " ".join(args)):
+        verify = ["--verify", "--end-of-options", args[1] + "^{commit}"]
+    root = git("rev-parse", "--show-toplevel", *verify).removesuffix(b"\n")
+    sha = None
+    if verify:
+        # The checkout path itself may contain newlines. Only the last line is the ID.
+        root, _, oid = root.rpartition(b"\n")
+        sha = oid.decode()
+        if not sha.startswith(args[1].lower()):
+            raise ValueError("Not a commit ID.")
+    os.chdir(os.fsdecode(root))
+
+    local = [("staged", ["diff", "--cached"]), ("unstaged", ["diff"])]
     if not args:
-        return [("staged", ["diff", "--cached"]), ("unstaged", ["diff"])]
+        return local
     if args == ["staged"]:
-        return [("staged", ["diff", "--cached"])]
+        return local[:1]
     if args == ["branch"]:
         bases = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/heads/main",
                  "refs/remotes/origin/master", "refs/heads/master")
@@ -97,10 +112,7 @@ def scopes(args: list[str]) -> list[tuple[str, list[str]]]:
             if ref.encode() in refs:
                 return [(f"{ref}...HEAD", ["diff", f"{ref}...HEAD"])]
         raise ValueError("No local base ref. Use since <sha>.")
-    if len(args) == 2 and re.fullmatch(REVISION, " ".join(args)):
-        sha = git("rev-parse", "--verify", "--end-of-options", args[1] + "^{commit}").decode().strip()
-        if not sha.startswith(args[1].lower()):
-            raise ValueError("Not a commit ID.")
+    if sha:
         if args[0] == "since":
             return [(f"{sha}..HEAD", ["diff", sha, "HEAD"])]
         if args[0] == "lane":
@@ -108,7 +120,7 @@ def scopes(args: list[str]) -> list[tuple[str, list[str]]]:
                 raise ValueError("Lane base must be an ancestor of HEAD.")
             # Do not flatten into `diff <base>`: a staged reversal would hide
             # a committed change, as would an unstaged reversal of the index.
-            return [(f"committed {sha}..HEAD", ["diff", sha, "HEAD"]), *scopes([])]
+            return [(f"committed {sha}..HEAD", ["diff", sha, "HEAD"]), *local]
         return [(sha, ["show", "--format=", "--diff-merges=first-parent", sha])]
     raise ValueError("Usage: opencode-review [staged|branch|commit <sha>|since <sha>|lane <sha>]")
 
@@ -373,9 +385,8 @@ def preview(args: list[str]) -> str:
         "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
     )):
         raise ValueError("Review a lane without Git repository or index overrides.")
-    os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel").removesuffix(b"\n")))
     sections = []
-    selected_scopes = scopes(args)
+    selected_scopes = enter_scopes(args)
     local = local_paths(require_merged=lane) if not args or lane else {}
     if not args:
         sections.append(("untracked", [], local["untracked"]))

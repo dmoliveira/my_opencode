@@ -75,6 +75,24 @@ class ReviewTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.repo / "unsafe").exists())
 
+    def test_history_from_nested_directory_in_multiline_checkout_requires_a_real_id(self):
+        self.repo = self.repo / "checkout\nroot"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        (self.repo / "outside").write_text("top-level change\n")
+        self.git("add", "--", "outside")
+        self.git("commit", "-qm", "base")
+        sha = self.git("rev-parse", "HEAD")
+        branch = "aaaaaaa" if not sha.startswith("aaaaaaa") else "bbbbbbb"
+        self.git("branch", branch)
+        self.repo = self.repo / "subdirectory"
+        self.repo.mkdir()
+        self.assertIn("+top-level change", self.view("commit", sha[:10].upper()))
+        result = subprocess.run([sys.executable, "-I", str(HELPER), "commit", branch],
+                                cwd=self.repo, timeout=10, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Not a commit ID", result.stderr)
+
     def test_lane_includes_each_layer_even_when_changes_cancel(self):
         file = self.repo / "item"
         file.write_text("initial\n")
