@@ -20,7 +20,7 @@ GLOBAL_SINK_CLASSIFICATIONS = {
     "shell_non_config_exemption",
     "supply_chain_installer",
 }
-HELPER_SINK_APIS = {"append_exempt_text_line", "atomic_write_json_unsynced"}
+HELPER_SINK_APIS = {"append_exempt_text_line", "atomic_write_json", "atomic_write_json_unsynced"}
 
 TRANSACTIONAL_WRITERS = {
     "budget_command.py",
@@ -89,6 +89,12 @@ def _render(node: ast.AST | None) -> str:
     return ast.unparse(node) if node is not None else "<missing>"
 
 
+def _argument(node: ast.Call, index: int, keyword: str) -> ast.expr | None:
+    if len(node.args) > index:
+        return node.args[index]
+    return next((item.value for item in node.keywords if item.arg == keyword), None)
+
+
 class WriterVisitor(ast.NodeVisitor):
     def __init__(self, filename: str) -> None:
         self.filename = filename
@@ -108,8 +114,13 @@ class WriterVisitor(ast.NodeVisitor):
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
-    def _record_sink(self, kind: str, destination: ast.AST | None) -> None:
-        self.sinks[(self.filename, self.function, kind, _render(destination))] += 1
+    def _record_sink(
+        self, kind: str, destination: ast.AST | None, *, source: ast.expr | None = None
+    ) -> None:
+        identity = _render(destination)
+        if source is not None:
+            identity = f"{_render(source)} -> {identity}"
+        self.sinks[(self.filename, self.function, kind, identity)] += 1
 
     def visit_Call(self, node: ast.Call) -> None:
         call_name = _name(node.func)
@@ -121,7 +132,7 @@ class WriterVisitor(ast.NodeVisitor):
         elif call_name == "ConfigFileParticipant":
             self.participants[(self.filename, self.function, _render(first))] += 1
         elif call_name in HELPER_SINK_APIS:
-            self._record_sink(f"helper.{call_name}", first)
+            self._record_sink(f"helper.{call_name}", _argument(node, 0, "path"))
 
         function = node.func
         if isinstance(function, ast.Attribute):
@@ -137,11 +148,11 @@ class WriterVisitor(ast.NodeVisitor):
                 "rmdir",
                 "chmod",
             }:
-                index = 1 if function.attr in {"replace", "rename", "symlink", "link"} else 0
-                self._record_sink(
-                    f"os.{function.attr}",
-                    node.args[index] if len(node.args) > index else None,
-                )
+                if function.attr in {"replace", "rename", "symlink", "link"}:
+                    destination = _argument(node, 1, "dst")
+                else:
+                    destination = _argument(node, 0, "path")
+                self._record_sink(f"os.{function.attr}", destination)
             elif isinstance(owner, ast.Name) and owner.id == "shutil" and function.attr in {
                 "copy",
                 "copy2",
@@ -149,10 +160,7 @@ class WriterVisitor(ast.NodeVisitor):
                 "copytree",
                 "move",
             }:
-                self._record_sink(
-                    f"shutil.{function.attr}",
-                    node.args[1] if len(node.args) > 1 else None,
-                )
+                self._record_sink(f"shutil.{function.attr}", _argument(node, 1, "dst"))
             elif isinstance(owner, ast.Name) and owner.id == "tempfile" and function.attr in {
                 "mkstemp",
                 "NamedTemporaryFile",
@@ -168,18 +176,25 @@ class WriterVisitor(ast.NodeVisitor):
                 mode = first.value if isinstance(first, ast.Constant) else None
                 if mode is None or any(flag in str(mode) for flag in "wax+"):
                     self._record_sink("path.open", owner)
+            elif function.attr in {"rename", "replace"}:
+                # Path moves affect both endpoints. Other APIs, including str.replace
+                # and the LSP client's rename, have different call signatures.
+                single_argument = len(node.args) + len(node.keywords) == 1
+                target = _argument(node, 0, "target") if single_argument else None
+                if target is not None:
+                    self._record_sink(f"path.{function.attr}", target, source=owner)
+                elif function.attr == "rename" or len(node.args) == 1:
+                    self._record_sink(f"path.{function.attr}", owner)
             elif function.attr in {
                 "write_text",
                 "write_bytes",
                 "mkdir",
                 "unlink",
                 "symlink_to",
-                "rename",
-                "replace",
                 "touch",
                 "chmod",
                 "rmdir",
-            } and (function.attr != "replace" or len(node.args) == 1):
+            }:
                 self._record_sink(f"path.{function.attr}", owner)
         elif isinstance(function, ast.Name) and function.id == "open":
             mode = (
