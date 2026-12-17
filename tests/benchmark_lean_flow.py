@@ -1488,8 +1488,9 @@ def focus_commands(project: Path, case: str = "focus") -> tuple[dict, str, str]:
 def receipt_commands(project: Path) -> tuple[dict, str, str]:
     """Run the same local validation with and without the command trace."""
     scripts, tests = project / "scripts", project / "tests"
-    for name in ("check_changed.py", "isolated_unittest.py"):
+    for name in ("check_changed.py", "check_config_writer_inventory.py", "isolated_unittest.py"):
         shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    (scripts / "config_writer_sink_manifest.json").write_text("[]\n")
     tests.mkdir()
     (tests / "__init__.py").touch()
     (project / ".gitignore").write_text("__pycache__/\n")
@@ -1797,8 +1798,9 @@ def lookups(case: str, root: Path, model: str, order: list[str], fixture: Path, 
                          and all(s["status"] == "completed" for s in states))
         if case == "receipt":
             output = states[0].get("output", "") if len(states) == 1 else ""
-            row["passed"] &= ("check-changed: PASS" in output and
-                              ("+ git --no-pager diff" if arm == "baseline" else "Running 5 commands:") in output)
+            markers = (("+ git --no-pager diff", "check_config_writer_inventory.py --scripts")
+                       if arm == "baseline" else ("Running 6 commands:", "; writer inventory;"))
+            row["passed"] &= "check-changed: PASS" in output and all(marker in output for marker in markers)
             row["evidence_bytes"] = len(output.encode())
         if case == "focus-owners":
             output = states[0].get("output", "") if len(states) == 1 else ""

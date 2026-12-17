@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gc
 import io
+import json
 import os
 import shlex
 import shutil
@@ -101,6 +102,43 @@ class ChangedChecksTest(unittest.TestCase):
               self.assertRaises(FileNotFoundError)):
             check_changed.run(command, echo_failure=True)
         self.assertIn("+ " + shlex.join(command), output.getvalue())
+
+    def test_targeted_inventory_catches_moved_calls_before_tests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            subprocess.run(["git", "--no-pager", "init", "-q"], cwd=repo, check=True, timeout=8)
+            scripts = repo / "scripts"
+            scripts.mkdir()
+            checker = "scripts/check_config_writer_inventory.py"
+            shutil.copy(ROOT / checker, scripts)
+            (scripts / "config_writer_sink_manifest.json").write_text(json.dumps([{
+                "language": "python", "file": "reader.py", "function": "read",
+                "kind": "os.open", "destination": "path", "classification": "runtime_or_artifact_exemption",
+            }]))
+            (scripts / "unrelated.py").write_text("output.write_text('unclassified')\n")
+            reader = scripts / "reader.py"
+            reader.write_text("def read(path):\n    return os.open(path, os.O_RDONLY)\n")
+            (repo / "tests").mkdir()
+            (repo / "tests/test_reader.py").touch()
+            with patch.object(check_changed, "ROOT", repo):
+                plan = check_changed.checks({"scripts/reader.py"})
+            gate, = [command for command in plan if checker in command]
+            tests, = [cmd for cmd in plan if "scripts/isolated_unittest.py" in cmd]
+            self.assertLess(plan.index(gate), plan.index(tests))
+
+            def check():
+                return subprocess.run(gate, cwd=repo, capture_output=True, timeout=8, check=False)
+
+            self.assertEqual(check().returncode, 0)
+            reader.write_text(reader.read_text().replace("def read(", "def load("))
+            failed = check()
+            self.assertEqual(failed.returncode, 1)
+            problems = json.loads(failed.stdout)["problems"]
+            self.assertEqual(len(problems), 2)
+            self.assertIn("unmatched global sink", problems[0])
+            self.assertIn("stale global sink exemption", problems[1])
+            reader.unlink()
+            self.assertNotEqual(check().returncode, 0)
 
     def test_benchmark_edit_runs_its_offline_tests_and_transitive_cli_consumers(self):
         with tempfile.TemporaryDirectory() as directory:

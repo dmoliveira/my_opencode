@@ -288,7 +288,10 @@ def _counter_diff(
     return problems
 
 
-def inventory(*, extra_python_paths: tuple[Path, ...] = ()) -> dict[str, object]:
+def inventory(
+    *, extra_python_paths: tuple[Path, ...] = (), only: set[str] | None = None,
+) -> dict[str, object]:
+    """Check the whole inventory, or both sides of each comparison for selected Python filenames."""
     transactions: Counter[tuple[str, str, str, str]] = Counter()
     participants: Counter[tuple[str, str, str]] = Counter()
     sinks: Counter[tuple[str, str, str, str]] = Counter()
@@ -296,10 +299,17 @@ def inventory(*, extra_python_paths: tuple[Path, ...] = ()) -> dict[str, object]
     problems: list[str] = []
     global_sinks: Counter[tuple] = Counter()
 
+    excluded = {Path(__file__).name, "selftest.py"}
     python_paths = [*sorted(SCRIPTS_DIR.glob("*.py")), *extra_python_paths]
+    python_paths = [path for path in python_paths if path.name not in excluded]
+    writers = TRANSACTIONAL_WRITERS
+    if only is not None:
+        python_paths = [path for path in python_paths if path.name in only]
+        if not only or {path.name for path in python_paths} != only:
+            raise ValueError("expected existing Python scripts covered by the writer inventory")
+        writers = writers & only
+
     for path in python_paths:
-        if path.name in {Path(__file__).name, "selftest.py"}:
-            continue
         analysis = analyze_python(path)
         global_sinks.update(
             {
@@ -329,23 +339,29 @@ def inventory(*, extra_python_paths: tuple[Path, ...] = ()) -> dict[str, object]
                         f"{filename}:{function}"
                     )
 
-    missing_modules = sorted(TRANSACTIONAL_WRITERS - discovered)
+    def expected(rows: Counter, file_index: int = 0) -> Counter:
+        if only is None:
+            return rows
+        return Counter({key: count for key, count in rows.items() if key[file_index] in only})
+
+    missing_modules = sorted(writers - discovered)
     if missing_modules:
         problems.append(
             "manifest writers missing transaction callsites: "
             + ", ".join(missing_modules)
         )
     problems.extend(
-        _counter_diff("transaction callsite", transactions, EXPECTED_TRANSACTION_CALLS)
+        _counter_diff("transaction callsite", transactions, expected(EXPECTED_TRANSACTION_CALLS))
     )
     problems.extend(
-        _counter_diff("direct participant", participants, EXPECTED_PARTICIPANTS)
+        _counter_diff("direct participant", participants, expected(EXPECTED_PARTICIPANTS))
     )
     problems.extend(
-        _counter_diff("primitive sink", sinks, EXEMPT_PRIMITIVE_SINKS)
+        _counter_diff("primitive sink", sinks, expected(EXEMPT_PRIMITIVE_SINKS))
     )
 
-    for path in sorted(SCRIPTS_DIR.glob("*.sh")):
+    shell_paths = sorted(SCRIPTS_DIR.glob("*.sh")) if only is None else []
+    for path in shell_paths:
         global_sinks.update(
             {
                 ("shell", *identity): count
@@ -354,11 +370,11 @@ def inventory(*, extra_python_paths: tuple[Path, ...] = ()) -> dict[str, object]
         )
     global_expected, manifest_problems = load_global_sink_manifest()
     problems.extend(manifest_problems)
-    problems.extend(_counter_diff("global sink", global_sinks, global_expected))
+    problems.extend(_counter_diff("global sink", global_sinks, expected(global_expected, file_index=1)))
 
     return {
         "result": "PASS" if not problems else "FAIL",
-        "manifest": sorted(TRANSACTIONAL_WRITERS),
+        "manifest": sorted(writers),
         "discovered": sorted(discovered),
         "transaction_calls": sum(transactions.values()),
         "direct_participants": sum(participants.values()),
@@ -369,7 +385,20 @@ def inventory(*, extra_python_paths: tuple[Path, ...] = ()) -> dict[str, object]
 
 
 def main() -> int:
-    report = inventory()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Check writer callsites against the inventory.")
+    parser.add_argument("--scripts", nargs="+", type=Path, help="check only these scripts/FILE.py paths")
+    args = parser.parse_args()
+    if args.scripts and any(path.parent != Path("scripts") for path in args.scripts):
+        parser.error("expected top-level scripts/FILE.py paths")
+    only = {path.name for path in args.scripts} if args.scripts else None
+    try:
+        report = inventory(only=only)
+    except ValueError as error:
+        parser.error(str(error))
+    if only is not None:
+        report["scripts"] = sorted(only)
     print(json.dumps(report, indent=2))
     return 0 if report["result"] == "PASS" else 1
 
