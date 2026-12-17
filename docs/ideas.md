@@ -248,6 +248,10 @@ Monitor use manual pickup. Unoffered tasks remain in Codememory.
 stays pending for a later eligible checkpoint. A session's
 [permission mode](persistent-mode.md#session-permissions) overrides the global choice.
 
+Automatic offers also wait if `shell` is missing from the model's tools.
+Load the idea plugin after any plugins that filter tools: OpenCode runs
+context hooks in plugin order.
+
 **Explicit pickup starts a main-agent turn.** Use it when the session is idle
 and no goal is active or resting. The command checks write and read access,
 rechecks the ranked queue and sends an ID-based prompt. It never sends the
