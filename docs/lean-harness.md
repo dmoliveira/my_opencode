@@ -796,9 +796,11 @@ drops context only if that shows more hits. Unused bytes from shorter
 excerpts can fit extra matches in longer ones. If a neighbor is too long,
 `focus` can still show the owner and the complete matching line together.
 `[excerpt clipped]` can mean a neighbor or part of the matching line was
-omitted. Results and `--resume`
-positions stay in request order. Use explicit `--context N` when the
-answer is *beside* the literal.
+omitted. For a hit late on a long line, `focus` can use spare bytes to
+show `...queue.refresh(item)` instead of `...refresh(item)`. The matching
+text and its suffix take priority. Results and `--resume` positions stay
+in request order. Use explicit `--context N` when the answer is *beside*
+the literal.
 
 ```sh
 python3 scripts/code_context.py focus scripts/lean_context.py tests/test_lean_context.py docs/lean-tools.md --literal=--cache --literal=--totals
