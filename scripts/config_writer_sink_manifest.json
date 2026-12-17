@@ -1316,9 +1316,36 @@
   {
     "language": "python",
     "file": "lean_review.py",
-    "function": "new_file",
+    "function": "open_untracked",
     "kind": "os.open",
-    "destination": "file",
+    "destination": "first",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "lean_review.py",
+    "function": "open_untracked",
+    "kind": "os.open",
+    "destination": "name",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "lean_review.py",
+    "function": "open_untracked",
+    "kind": "os.open",
+    "destination": "part",
+    "count": 1,
+    "classification": "runtime_or_artifact_exemption"
+  },
+  {
+    "language": "python",
+    "file": "lean_review.py",
+    "function": "open_untracked",
+    "kind": "os.open",
+    "destination": "path",
     "count": 1,
     "classification": "runtime_or_artifact_exemption"
   },
