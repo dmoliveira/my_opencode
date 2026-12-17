@@ -174,6 +174,29 @@ class ReviewTest(unittest.TestCase):
         self.assertNotIn("excluded content", output)
         self.assertLessEqual(len(output.encode()), 12000)
 
+    def test_compact_batch_fits_all_edits_and_preserves_non_text_headers(self):
+        names = [f"edit{i:02}" for i in range(28)] + ["quoted\nname", "removed", "script"]
+        for name in names:
+            (self.repo / name).write_text("before\n")
+        (self.repo / "binary").write_bytes(b"\0before")
+        self.git("add", "--", ".")
+        self.git("commit", "-qm", "base")
+        for name in names:
+            (self.repo / name).write_text("after\n")
+        (self.repo / "removed").unlink()
+        (self.repo / "new").write_text("created\n")
+        (self.repo / "binary").write_bytes(b"\0after")
+        self.git("add", "--", ".")
+        self.git("update-index", "--chmod=+x", "--", "script")
+
+        output = self.view("staged")
+        self.assertNotIn("partial preview", output)
+        self.assertEqual(output.count("+after\n"), 30)
+        self.assertIn(r'diff --git "a/quoted\nname" "b/quoted\nname"', output)
+        for notice in ("new file mode", "deleted file mode", "new mode 100755", "Binary files"):
+            self.assertIn(notice, output)
+        self.assertIn("--- a/edit00", self.view("staged", "file", "2"))
+
     def test_balances_files_and_expands_only_the_selected_staged_hunk(self):
         source = self.repo / "z.py"
         source.write_text("old\n" + "unchanged\n" * 12 + "last\n")
@@ -196,6 +219,72 @@ class ReviewTest(unittest.TestCase):
         self.assertIn("+faulty return", expanded)
         for forbidden in ("first fix", "generated", "private fixture", "unrelated working tree"):
             self.assertNotIn(forbidden, expanded)
+
+    def test_clipped_replacement_shows_the_new_code_before_the_next_file(self):
+        source = self.repo / "a.py"
+        source.write_text("old_setting = 0\n" + "obsolete = True\n" * 60)
+        self.git("add", "--", "a.py")
+        self.git("commit", "-qm", "base")
+        source.write_text("new_setting = 1\n")
+        (self.repo / "b").write_text("other edit\n" + "large\n" * 2000)
+        self.git("add", "--", "a.py", "b")
+
+        preview = self.view("staged")
+        sample = preview.split('#2 "b" hunk 1')[0]
+        self.assertIn("[samples]\n@@ -1,61 +1 @@\n-old_setting = 0", sample)
+        self.assertIn("+new_setting = 1", sample)
+        self.assertIn("+other edit", preview)
+        full = self.view("staged", "file", "1", "hunk", "1")
+        self.assertIn("-obsolete = True\n" * 60 + "+new_setting = 1", full)
+        self.assertNotIn("[samples]", full)
+
+    def test_wide_additions_leave_complete_edits_visible_in_later_hunks(self):
+        target = self.repo / "target.py"
+        target.write_text("".join(f"old{i}\n" + "keep\n" * 5 for i in range(16)))
+        self.git("add", "--", "target.py")
+        self.git("commit", "-qm", "base")
+        target.write_text(target.read_text().replace("old", "new"))
+        wide = "".join(f"wide{i:02} " + "é" * 45 + "\n" for i in range(30))
+        for i in range(9):
+            (self.repo / f"large{i}").write_text(wide)
+        self.git("add", "--", ".")
+
+        preview = self.view("staged")
+        self.assertIn("+new15\n", preview)
+        self.assertEqual(preview.count("+wide00 "), 9)
+        for line in preview.splitlines():
+            if line.startswith("+wide"):
+                self.assertIn(line[1:], wide.splitlines())
+        self.assertLessEqual(len(preview.encode()), 12000)
+
+    def test_shortening_a_sample_does_not_shift_later_excerpts(self):
+        excerpts = runpy.run_path(str(HELPER))["excerpts"]
+        left = b"@@ -1,31 +1,2 @@\n start\n" + b"-obsolete entry\n" * 30
+        right = b"@@ -1,2 +1,31 @@\n more\n-old\n" + b"+edit\n" * 30
+
+        def preview(value):
+            patches = {"a": left + b"+" + value + b"\n", "b": right}
+            return excerpts(["diff"], [(1, "a"), (2, "b")], 400, 14, None, patches)
+
+        short, long = preview(b"ready"), preview(b"x" * 500)
+        self.assertIn("+ready", short[0])
+        self.assertNotIn("[samples]", long[0])
+        self.assertEqual(short[1:], long[1:])
+
+    def test_type_change_does_not_sample_the_following_patch_header_as_code(self):
+        source = self.repo / "a"
+        source.write_text("old content\n" * 60)
+        self.git("add", "--", "a")
+        self.git("commit", "-qm", "base")
+        source.unlink()
+        source.symlink_to("b")
+        (self.repo / "b").write_text("other content\n" * 1000)
+        self.git("add", "--", "a", "b")
+        preview = self.view("staged")
+        self.assertIn("-old content", preview)
+        self.assertIn("+b", preview)
+        self.assertNotIn("+++ b/a", preview)
+        self.assertNotIn("[samples]", preview)
 
     def test_untracked_line_overflow_opens_each_file_once_per_preview(self):
         paths = ["one", "two"]
