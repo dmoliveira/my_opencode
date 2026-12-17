@@ -215,6 +215,16 @@ test("concentrated matches beat longer titles with the same keywords", () => {
   expect(candidates(text, [details, focused]).map(item => item.id)).toEqual([row.id, details.id])
 })
 
+test("common words still count when nearly every task concerns order exports", () => {
+  const titles = [
+    "Print PDF", "Edit PDF", "Merge PDF", "Preview PDF", "Upload PDF",
+    ...Array.from({ length: 44 }, (_, i) => `Export orders from warehouse ${i + 1}`),
+    "Export orders as PDF files",
+  ]
+  const rows = titles.map((title, i) => ({ ...row, id: `task_${i + 1}`, title }))
+  expect(candidates("Please export orders as PDF", rows)[0].id).toBe("task_50")
+})
+
 test("uncertain writes replay the identical plan across reload without another model turn", async () => {
   const f = await fixture()
   f.tracker.apply = async plan => { f.writes.push(plan.value); throw Error("lost receipt") }

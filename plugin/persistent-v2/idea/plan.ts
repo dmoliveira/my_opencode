@@ -39,12 +39,12 @@ export function candidates(text: string, rows: Row[]): Candidate[] {
     }
     if (shared.length) matches.push({ id, title, shared, length: terms.size })
   }
-  // A word common to the whole queue says less than a distinctive one.
-  // Normalize by title length so broad descriptions don't win by volume.
+  // Weight distinctive words more. Only penalize unrelated words: adding
+  // another query word to a title should never lower its score.
   return matches.map(({ id, title, shared, length }) => {
     let score = 0
     for (const word of shared.sort()) score += Math.log((rows.length + 1) / frequency.get(word)!)
-    return { id, title, score: score / Math.sqrt(length) }
+    return { id, title, score: score / Math.sqrt(1 + length - shared.length) }
   }).sort((a, b) => b.score - a.score).slice(0, 5).map(({ id, title }) => ({ id, title: title.slice(0, 120) }))
 }
 
