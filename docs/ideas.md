@@ -164,6 +164,11 @@ config or raw process output. Verify the service's `ocPath` and `pythonPath`,
 session read access and file permissions. For config or schema failures,
 check `oc config --doctor` in the intended checkout.
 
+If a SQLite writer interrupts an `/idea` queue or duplicate check, the plugin
+can retry that read once within the original deadline. It checks that the
+config and database still point to the same files. This retry never submits
+a plan or calls the model.
+
 - **Not captured:** fix the reported problem and resend the idea.
 - **Saved for retry:** `/idea pending` shows the reference. Retry that entry
   with `/idea retry <ref>`. No need to retype the request.
@@ -239,13 +244,19 @@ isn't a claim. Automatic handoff never starts an execution, wakes a resting
 goal or changes the current worktree binding. Normal sessions, Goal and
 Monitor use manual pickup. Unoffered tasks remain in Codememory.
 
+**Waiting · Read-only** means the session cannot run `oc pickup`. The idea
+stays pending for a later eligible checkpoint. A session's
+[permission mode](persistent-mode.md#session-permissions) overrides the global choice.
+
 **Explicit pickup starts a main-agent turn.** Use it when the session is idle
 and no goal is active or resting. The command checks write and read access,
 rechecks the ranked queue and sends an ID-based prompt. It never sends the
 stored title or goal as instructions. A named task must be a repo idea or a
-match associated with this session. The readiness check uses up to 200 ranked
-open tasks and, if truncated, up to 200 labeled ideas. Outside that window,
-the browser still lists tasks but cannot confirm readiness for pickup.
+match associated with this session. Named pickup checks the task's offer and
+receipt directly. If the first 200 ranked open tasks omit a needed ID and
+the queue has more rows, the plugin also checks up to 200 labeled ideas.
+Outside that window, the browser still lists tasks but cannot confirm
+readiness for pickup.
 
 ## Verify
 

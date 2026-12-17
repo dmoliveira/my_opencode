@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import type { BigIntStats } from "node:fs"
 import { lstat, mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { dirname, isAbsolute, join, resolve } from "node:path"
@@ -12,6 +13,15 @@ const limit = 200
 
 export type Settings = { cwd: string; oc: string; python: string; initRoot?: string }
 export class Unconfigured extends IdeaError {}
+class ValidationFailure extends IdeaError {}
+
+// A missing file or symlink can't establish that a retry targets the same store.
+async function snapshot(path: string) {
+  const file = await lstat(path, { bigint: true }).catch(() => undefined)
+  if (file?.isFile()) return file
+}
+
+const sameFile = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.ino === b.ino
 
 // Never echo the config, task text, stderr or model response in a notice.
 async function run(settings: Settings, args: string[], signal: AbortSignal) {
@@ -29,10 +39,13 @@ async function run(settings: Settings, args: string[], signal: AbortSignal) {
       throw new IdeaError("Cannot run oc. Check the plugin's ocPath and project directory.")
     }
     if (signal.aborted || failure.killed) throw new IdeaError("Codememory timed out. Check `oc config --doctor`.")
-    if (args[0] === "config" && failure.stderr) {
+    if (failure.stderr) {
       let body
       try { body = JSON.parse(failure.stderr) } catch {}
-      if (body?.type === "error" && body.ok === false && body.error?.code === "config_not_found") return undefined
+      if (body?.type === "error" && body.ok === false) {
+        if (args[0] === "config" && body.error?.code === "config_not_found") return undefined
+        if (body.error?.code === "config_validation") throw new ValidationFailure(unavailable)
+      }
     }
     throw new IdeaError(unavailable)
   }
@@ -99,7 +112,7 @@ export async function openStore(settings: Settings, signal: AbortSignal, options
   if (config?.type !== "config" || config.database?.backend !== "sqlite" ||
       typeof path !== "string" || !isAbsolute(path) || typeof db !== "string" || !isAbsolute(db) ||
       typeof scope !== "string" || !/^[\w][\w./-]{0,199}$/.test(scope)) throw new IdeaError(unavailable)
-  const file = await stat(db).catch(error => {
+  const file = await stat(db, { bigint: true }).catch(error => {
     if (error.code === "ENOENT") throw new IdeaError("Configured SQLite file missing. Check the project and `oc config --doctor`.")
     if (error.code === "EACCES" || error.code === "EPERM") throw new IdeaError("Cannot access the configured SQLite file. Check directory permissions.")
     throw new IdeaError(unavailable)
@@ -107,7 +120,25 @@ export async function openStore(settings: Settings, signal: AbortSignal, options
   if (!file.isFile()) throw new IdeaError(unavailable)
   const database = await realpath(db)
   const identity = digest(JSON.stringify([scope, database]))
-  const query = (...args: string[]) => run(settings, ["--config", path, ...args, "--scope", scope], signal)
+
+  async function query(command: "queue" | "list", ...args: string[]) {
+    const read = () => run(settings, ["--config", path, command, ...args, "--scope", scope], signal)
+    const [source, before] = await Promise.all([snapshot(path), snapshot(db)])
+    try {
+      return await read()
+    } catch (error) {
+      // oc 0.3.1 also reports config_validation for a changing SQLite
+      // snapshot. Check the journal first in case the writer is finishing.
+      if (!(error instanceof ValidationFailure) || signal.aborted) throw error
+      if (!source || !before || !sameFile(file, before)) throw error
+      const [checked, journal] = await Promise.all([snapshot(path), snapshot(db + "-journal")])
+      if (!checked || !sameFile(source, checked) || source.ctimeNs !== checked.ctimeNs || source.size !== checked.size) throw error
+      const current = await snapshot(db)
+      if (!current || !sameFile(before, current) || signal.aborted) throw error
+      if (!journal && current.mtimeNs === before.mtimeNs && current.size === before.size) throw error
+      return read()
+    }
+  }
 
   async function queue(label?: string) {
     const data = await query("queue", "--limit", String(limit), ...(label ? ["--label", label] : []))
