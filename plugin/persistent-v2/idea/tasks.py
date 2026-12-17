@@ -29,12 +29,16 @@ def counts(db, scope):
 # A terminal transition can delete active-task before end-session. Use only
 # surviving evidence, including the explicit ID tokens recorded by the pane
 # workflow. Never infer ownership from overlapping times or a shared checkout.
+# Keep the indexed ID lookup separate so SQLite can reuse the union across
+# all three binding reads. Only literal title hits need the Python token check.
 SESSION = """
 and t.id in (
     with bindings as (
+        select id, last_task_id from session where id = :session and scope_key = :scope
+        union
         select id, last_task_id from session
-        where scope_key = :scope and
-            (id = :session or (:opencode and actor = 'opencode' and mentions(title)))
+        where :opencode and scope_key = :scope and actor = 'opencode'
+            and instr(title, :session) and mentions(title)
     )
     select last_task_id from bindings
     union select to_id from link join bindings b on b.id = from_id
