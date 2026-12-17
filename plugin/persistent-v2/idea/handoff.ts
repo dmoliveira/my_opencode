@@ -72,15 +72,15 @@ export function feedback(task: { status: string; priority: string }, row: Row | 
 // first eligible match. Callers needing every row omit the selector.
 export async function ranked(store: Store, needed: readonly string[], { first, select }: {
   first?: { rows: Row[]; more: boolean }
-  select?: (rows: Row[]) => Row | undefined
+  select?: (rows: Row[]) => Row | undefined | Promise<Row | undefined>
 } = {}) {
   const { rows, more } = first ?? await store.queue()
-  const selected = select?.(rows)
+  const selected = await select?.(rows)
   if (!more || selected) return { rows, more, selected }
   const seen = new Set(rows.map(row => row.id))
   // Keep the truncation flag so callers never retire unseen pointers.
   if (needed.every(id => seen.has(id))) return { rows, more, selected }
   const ideas = await store.queue("idea")
   const extra = ideas.rows.filter(row => !seen.has(row.id))
-  return { rows: [...rows, ...extra], more, selected: select?.(extra) }
+  return { rows: [...rows, ...extra], more, selected: await select?.(extra) }
 }

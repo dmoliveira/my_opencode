@@ -518,6 +518,36 @@ test("a decisive match skips the label queue; a later offer can still need it", 
   f.unload()
 })
 
+test.each(["open", "truncated", "closed", "P3"])("failed offer cleanup does not block the next idea: %s", async state => {
+  const f = await fixture()
+  const later = { ...row, id: "task_8", priority: "P2" }
+  f.tracker.existing = async () => [row.id, later.id]
+  await f.send(text)
+  const queries = []
+  let first = { rows: [row, later], more: false }
+  f.tracker.queue = async label => {
+    queries.push(label ?? "all")
+    return label ? { rows: [later], more: false } : first
+  }
+  const remove = f.storage.delete.bind(f.storage)
+  f.storage.delete = key => {
+    if (key.startsWith("offers/") && key.endsWith("/task_7")) throw Error("private storage error")
+    return remove(key)
+  }
+  expect(await f.turn("done")).toContain("oc pickup --task task_7")
+  if (state === "truncated") first = { rows: [row], more: true }
+  if (state === "closed") first = { rows: [later], more: false }
+  if (state === "P3") first = { rows: [later, { ...row, priority: "P3" }], more: false }
+  expect(await f.turn("done")).toContain("oc pickup --task task_8")
+  expect(queries).toEqual(state === "truncated" ? ["all", "all", "idea"] : ["all", "all"])
+  f.storage.delete = remove
+  first = { rows: [row, later], more: false }
+  expect(await f.turn("done")).toBe("Continue.")
+  expect([...f.storage.keys()].some(key => key.startsWith("offers/"))).toBe(false)
+  expect(f.notices.join(" ")).not.toContain("private storage error")
+  f.unload()
+})
+
 test("default pickup can use the first ready match despite an older missing link", async () => {
   const f = await fixture()
   f.status.state = "off"

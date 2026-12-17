@@ -7,6 +7,9 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
+- **Fixed:** [Continuous idea pickup](docs/ideas.md#when-the-main-agent-sees-a-task)
+  can offer the next ready idea even if cleanup of a previous offer failed.
+  Closing and reopening the earlier task no longer causes a repeat hint.
 - **Improved:** [`/idea`](docs/ideas.md#what-gets-saved) gives distinctive
   words more weight when choosing up to five open tasks for Luna to
   consider. A CSV export is easier to find among other export requests.
