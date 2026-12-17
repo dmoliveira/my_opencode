@@ -63,10 +63,19 @@ class HistoricalReviewTests(unittest.TestCase):
         self.assertEqual((row["prompt_tokens"], row["cached_prompt_tokens"], row["completion_tokens"]), (102, 60, 9))
         self.assertEqual(row["session_prompts"], [[[34, 20], [34, 20]], [[34, 20]]])
         self.assertNotIn(case.marker, str(row))
-        denied = {"type": "tool", "name": "shell", "state": {"status": "error"}}
+        denied = {"type": "tool", "name": "shell", "state": {
+            "status": "error", "input": {"command": "PRIVATE"}, "error": "PRIVATE"}}
         review[0]["content"].append(denied)
-        row, _ = history.observation(case, "demo/mock", 1, review, parent)
-        self.assertEqual((row["failed_tools"], row["tools"]), (1, ["shell", "read", "shell"]))
+        mixed, _ = history.observation(case, "demo/mock", 1, review, parent)
+        self.assertEqual((mixed["failed_tools"], mixed["failed_only_turns"]), (1, 0))
+        review.insert(1, dict(step, content=[denied, dict(denied, name="read")]))
+        failed, _ = history.observation(case, "demo/mock", 1, review, parent)
+        self.assertEqual((failed["failed_tools"], failed["failed_only_turns"]), (3, 1))
+        self.assertEqual(failed["tools"], ["shell", "read", "shell", "shell", "read"])
+        self.assertNotIn("PRIVATE", str(failed))
+        report = history.summarize([dict(r, passed=False) for r in (mixed, failed)])
+        self.assertEqual(report["failed_by_tool"], {"shell": 3, "read": 1})
+        self.assertEqual(report["failed_only_turns"], 1)
         state["content"][0]["text"] = "Review unavailable"
         with self.assertRaisesRegex(RuntimeError, "revision"):
             history.observation(case, "demo/mock", 1, review, parent)
@@ -105,6 +114,8 @@ class HistoricalReviewTests(unittest.TestCase):
         pairs = history.score(key, grades)
         self.assertNotIn("PRIVATE", str(pairs))
         self.assertEqual(history.summarize(pairs["baseline"])["caught"], 0)
+        self.assertIsNone(history.summarize(pairs["baseline"])["failed_only_turns"])
+        self.assertIsNone(history.summarize(pairs["baseline"])["failed_by_tool"])
         self.assertEqual(history.summarize(pairs["candidate"])["caught"], 2)
         self.assertEqual(history.summarize(pairs["candidate"])["noise_per_control"], 2)
         self.assertEqual(sum(r["passed"] for r in pairs["candidate"]), 2)

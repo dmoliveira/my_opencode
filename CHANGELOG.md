@@ -24,6 +24,9 @@ Repository tags and OpenCode CLI versions are independent.
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
+- **Improved:** The [reviewer](docs/lean-tools.md#expand-a-preview) uses
+  the review helper for its single shell call and suggests a file expansion
+  when a clipped preview has no next page.
 - **Improved:** [Editable Blender models](docs/asset-tools.md#3d-scenes) open
   centered in the saved layout, including small parts and off-center designs.
 - **Fixed:** The file browser in [editable Blender scenes](docs/asset-tools.md#3d-scenes)
