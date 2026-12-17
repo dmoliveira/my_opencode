@@ -242,11 +242,12 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
       const request = signal(8000)
       const store = await connect(settings, request)
       await access(id, store)
-      const associated = await links(ctx, sessionKey(id), store.identity, request)
       const target = match[1]
+      const associated = await links(ctx, sessionKey(id), store.identity, request, { task: target })
       // An explicit ID also recovers project ideas from older sessions
       // without a pointer. Never pick up an unrelated task by guessing its ID.
-      const { rows } = target && !associated.has(target) ? await store.queue("idea") : await ranked(store)
+      const { rows } = target && !associated.has(target)
+        ? await store.queue("idea") : await ranked(store, [...associated.keys()])
       const row = target ? rows.find(row => row.id === target)
         : rows.find(row => row.ready && associated.has(row.id) && associated.get(row.id) !== "offered")
       if (!row || !taskID(row.id)) return notice(id, target
@@ -333,10 +334,10 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
       if (!continuous(state)) return
       const store = await connect(settings, request)
       await access(id, store, true)
-      const associated = await links(ctx, sessionKey(id), store.identity, request, true)
+      const associated = await links(ctx, sessionKey(id), store.identity, request, { waitingOnly: true })
       const ids = new Set(associated.keys())
       if (!ids.size) return
-      const { rows, more } = await ranked(store)
+      const { rows, more } = await ranked(store, [...ids])
       const row = pick(rows, ids, point === "done")
       if (!more) {
         const open = new Set(rows.filter(r => r.priority !== "P3").map(r => r.id))

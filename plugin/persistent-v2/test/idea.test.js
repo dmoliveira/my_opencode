@@ -295,6 +295,46 @@ test("a failed checkpoint preserves its pointer and passive reads never turn ask
   f.unload()
 })
 
+test("explicit pickup checks exact session receipts even if unrelated history is unreadable", async () => {
+  const f = await fixture()
+  f.tracker.existing = async () => [row.id]
+  await f.send(text)
+  f.status.state = "off"
+  f.storage[Symbol.iterator] = () => { throw Error("unavailable history page") }
+  const queries = []
+  f.tracker.queue = async label => {
+    queries.push(label)
+    return { rows: label ? [] : [row], more: true }
+  }
+  expect(await f.send("pickup task_7")).toContain("Offered task_7")
+  expect(await f.send("pickup task_7")).toContain("Offered task_7")
+  expect(await f.send("pickup task_7", "b")).toContain("No such open idea")
+  f.tracker.identity = "store-b"
+  expect(await f.send("pickup task_7")).toContain("No such open idea")
+  expect(queries).toEqual([undefined, undefined, "idea", "idea"])
+  expect(f.prompts).toHaveLength(2)
+  f.unload()
+})
+
+test("covered checkpoints keep truncated pointers and fall back when a task moves out of view", async () => {
+  const f = await fixture()
+  f.tracker.existing = async () => [row.id]
+  await f.send(text)
+  const queries = []
+  f.tracker.queue = async label => {
+    queries.push(label)
+    if (label) return { rows: [row], more: false }
+    const first = queries.length === 1 ? { ...row, priority: "P3" } : { ...row, id: "task_8" }
+    return { rows: [first], more: true }
+  }
+  expect(await f.turn("done")).toBe("Continue.")
+  expect(queries).toEqual([undefined])
+  expect(await f.turn("done")).toContain("oc pickup --task task_7")
+  expect(queries).toEqual([undefined, undefined, "idea"])
+  expect(await f.turn("done")).toBe("Continue.")
+  f.unload()
+})
+
 test("skip a blocked P0, offer only the ready P0 on progress and keep P3 manual", async () => {
   const f = await fixture()
   f.tracker.existing = async () => ["task_1", "task_2", "task_3"]

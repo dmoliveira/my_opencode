@@ -9,21 +9,27 @@ export type Link = "waiting" | "manual" | "offered"
 
 // Older handled/ entries included P3 and closed tasks as well as actual
 // offers. Keep them discoverable without claiming the agent saw them.
-export async function links(ctx: Plugin.Context, key: string, identity: string, signal: AbortSignal, waitingOnly = false) {
+export async function links(ctx: Plugin.Context, key: string, identity: string, signal: AbortSignal,
+                            { waitingOnly, task }: { waitingOnly?: boolean; task?: string } = {}) {
   const tasks = new Map<string, Link>()
   for (const kind of waitingOnly ? ["offers"] : ["offers", "handled"]) {
     const prefix = `${kind}/${key}/`
+    const record = (id: string, value: unknown) => {
+      if (!taskID(id)) return
+      if (value === identity && !tasks.has(id)) tasks.set(id, kind === "offers" ? "waiting" : "manual")
+      if (value && typeof value === "object" && "store" in value && value.store === identity &&
+          "offered" in value && value.offered === true) tasks.set(id, "offered")
+    }
+    if (task) {
+      signal.throwIfAborted()
+      record(task, await ctx.storage.get(prefix + task))
+      continue
+    }
     let after: string | undefined
     do {
       signal.throwIfAborted()
       const page = await ctx.storage.scan({ prefix, after, limit: 100 })
-      for (const { key, value } of page.entries) {
-        const id = key.slice(prefix.length)
-        if (!taskID(id)) continue
-        if (value === identity && !tasks.has(id)) tasks.set(id, kind === "offers" ? "waiting" : "manual")
-        if (value && typeof value === "object" && "store" in value && value.store === identity &&
-            "offered" in value && value.offered === true) tasks.set(id, "offered")
-      }
+      for (const { key, value } of page.entries) record(key.slice(prefix.length), value)
       after = page.next
     } while (after)
   }
@@ -59,10 +65,13 @@ export function feedback(task: { status: string; priority: string }, row: Row | 
 
 // oc ranks by priority, readiness, unlock count and age. Never assume the
 // first row is ready. If unrelated work fills the window, also try the label.
-export async function ranked(store: Store) {
+export async function ranked(store: Store, needed?: readonly string[]) {
   const { rows, more } = await store.queue()
   if (!more) return { rows, more }
-  const ideas = await store.queue("idea")
   const seen = new Set(rows.map(row => row.id))
+  // The label query can only append missing IDs. Keep the truncation flag
+  // so a caller never retires pointers based on an incomplete queue.
+  if (needed?.every(id => seen.has(id))) return { rows, more }
+  const ideas = await store.queue("idea")
   return { rows: [...rows, ...ideas.rows.filter(row => !seen.has(row.id))], more }
 }

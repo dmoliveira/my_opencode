@@ -113,8 +113,9 @@ export function taskReader(ctx: Plugin.Context, settings: Settings, sessionKey: 
         throw new IdeaError(invalid)
       }
       const rows: Task[] = page.rows
-      if (pending && rows.some(task => task.status === "not-started")) {
-        const [queue, status] = await Promise.all([ranked(store), goal(ctx, sessionID, signal)])
+      const waiting = pending ? rows.filter(task => task.status === "not-started") : []
+      if (waiting.length) {
+        const [queue, status] = await Promise.all([ranked(store, waiting.map(task => task.id)), goal(ctx, sessionID, signal)])
         const byID = new Map(queue.rows.map(row => [row.id, row]))
         for (const task of rows) {
           const row = byID.get(task.id)
