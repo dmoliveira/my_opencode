@@ -33,7 +33,7 @@ class HistoricalReviewTests(unittest.TestCase):
             script.write_text("LIMIT = 10\n")
             git(source, "commit", "-qam", "fix")
             fix = git(source, "rev-parse", "HEAD").decode().strip()
-            self.assertIn(f"prior={revision[:10]}", history.lead(source, fix, set()))
+            self.assertEqual(history.leads(source, [fix]), [f"{fix[:10]} prior={revision[:10]} comparison=-"])
             (source / "scripts/answers.py").write_text("labels")
             history.snapshot(source, target, revision)
             self.assertEqual((target / "scripts/limits.py").read_text(), "LIMIT = 11\n")
@@ -43,6 +43,43 @@ class HistoricalReviewTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 git(target, "cat-file", "-e", fix)
             self.assertIn(b"-LIMIT = 10", git(target, "diff", "HEAD^1", "HEAD", "--"))
+
+    def test_discovery_skips_unusable_owners_and_comparisons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)
+            git(source, "init", "-q", "-b", "main")
+            (source / "scripts").mkdir()
+            script = source / "scripts/limits.py"
+
+            def commit(value, subject="change"):
+                script.write_text(f"LIMIT = {value}\n")
+                git(source, "add", "--", ".")
+                git(source, "commit", "-qm", subject)
+                return git(source, "rev-parse", "HEAD").decode().strip()
+
+            root = commit(0)
+            control = commit(1)
+            (source / "opencode.json").write_text("{}")
+            blocked = commit(2)
+            first_fix = commit(1, "fix invalid change")
+            owner = commit(3)
+            fix = commit(1, "limits\u2028fix upper bound")
+            with patch.object(history, "ROOT", source), patch("builtins.print") as output:
+                history.discover()
+            output.assert_called_with(f"{fix[:10]} prior={owner[:10]} comparison={control[:10]}")
+            with patch.object(history, "CASES", (history.Case(1, owner),)):
+                self.assertEqual(history.leads(source, [fix, first_fix]), [])
+
+            link = source / "scripts/alias.py"
+            link.symlink_to(script.name)
+            linked = commit(4)
+            link.unlink()
+            deleted = commit(5)
+            (source / "scripts/credentials.py").touch()
+            sensitive = commit(6)
+            changes = {root, owner, control, blocked, linked, deleted, sensitive}
+            ready = history.replayable(source, "--no-walk=unsorted", *changes, "--")
+            self.assertEqual(set(ready), {owner, control})
 
     def test_score_the_child_and_charge_both_sessions_once(self):
         case = history.CASES[0]

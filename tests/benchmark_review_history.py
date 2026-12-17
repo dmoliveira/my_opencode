@@ -47,6 +47,17 @@ CASES = (
 RULE = ("When the preview is partial, read the changed implementation most likely to affect callers "
         "before concluding. Check boundary inputs and unchanged consumers of changed outputs.")
 HELPER = "~/.local/bin/opencode-review selected"
+FIX_SUBJECT = re.compile(r"\b(fix|revert|rollback)\b", re.I)
+
+
+def snapshot_path(mode: str, path: str, *, changed: bool) -> bool:
+    """Allow regular source context and reviewed files, never credentials or links."""
+    if mode not in ("100644", "100755") or SENSITIVE.search(path):
+        return False
+    return bool(re.fullmatch(r"(scripts|tests)/[\w.-]+\.py", path) or changed and re.fullmatch(
+        r"Makefile|README\.md|docs/[\w.-]+\.md|scripts/config_writer_sink_manifest\.json|"
+        r"profiles/lean-v2\.json|plugin/persistent-v2/test/[\w.-]+\.py", path
+    ))
 
 
 def snapshot(source: Path, project: Path, revision: str) -> None:
@@ -63,14 +74,7 @@ def snapshot(source: Path, project: Path, revision: str) -> None:
     paths = []
     for item in git(project, "ls-tree", "-rz", "HEAD").split(b"\0")[:-1]:
         meta, path = item.decode().split("\t", 1)
-        if not meta.startswith(("100644 ", "100755 ")) or SENSITIVE.search(path):
-            continue
-        if re.fullmatch(r"(scripts|tests)/[\w.-]+\.py", path) or (
-            path in changed and re.fullmatch(
-                r"Makefile|README\.md|docs/[\w.-]+\.md|scripts/config_writer_sink_manifest\.json|"
-                r"profiles/lean-v2\.json|plugin/persistent-v2/test/[\w.-]+\.py", path
-            )
-        ):
+        if snapshot_path(meta.split()[0], path, changed=path in changed):
             paths.append(path)
     if not changed or changed.difference(paths):
         raise ValueError("unreviewed historical paths; check this case before running it")
@@ -204,23 +208,66 @@ def trial(case: Case, model: str, root: Path, candidate: bool) -> tuple[dict, st
         runtime.close(time.monotonic() + 5)
 
 
-def lead(source: Path, fix: str, exclude: set[str]) -> str:
-    """Trace one replaced line. Blame is a lead, not proof of introduction."""
-    parent = fix + "^1"
-    patch = git(source, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=M",
-                "-U0", parent, fix, "--", "scripts/*.py", "tests/benchmark*.py")
-    for section in patch.split(b"\ndiff --git "):
-        path = re.search(rb"(?m)^--- a/((?:scripts|tests)/[\w.-]+\.py)$", section)
-        old = re.search(rb"(?m)^@@ -([1-9]\d*)(?:,[1-9]\d*)? \+", section)
-        if not path or not old:
+def replayable(source: Path, *selection: str) -> dict[str, str]:
+    """Screen every changed path, even when looking up history for one file."""
+    raw = git(source, "log", "--first-parent", "--min-parents=1", "--diff-merges=first-parent",
+              "--full-diff", "--no-renames", "--format=%x00%H %s", "--raw", "-z", *selection)
+    ready = {}
+    # A NUL before each hash separates commits. No renames means one path per record.
+    for block in raw.strip(b"\0").split(b"\0\0"):
+        header, *items = block.split(b"\0")
+        if items and all(snapshot_path(meta.split()[1].decode(), os.fsdecode(path), changed=True)
+                         for meta, path in zip(items[::2], items[1::2], strict=True)):
+            revision, _, subject = header.decode(errors="replace").partition(" ")
+            ready[revision] = subject
+    return ready
+
+
+def leads(source: Path, fixes: list[str]) -> list[str]:
+    """Trace one replaced line per fix. Blame is a lead, not proof of introduction."""
+    if not fixes:
+        return []
+    batch = fixes[:32]
+    # Limit expensive blame calls to one per fix and fetch the Python patches together.
+    data = git(source, "log", "--no-walk=unsorted", "--diff-merges=first-parent", "--no-ext-diff",
+               "--no-textconv", "--no-renames", "--diff-filter=M", "-U0", "--format=%x00%H%x00",
+               *batch, "--", "scripts/*.py", "tests/benchmark*.py")
+    patches = re.split(rb"\0([a-f0-9]{40,64})\0", data)
+    targets = []
+    for revision, patch in zip(patches[1::2], patches[2::2], strict=True):
+        fix = revision.decode()
+        if fix not in batch:
             continue
-        name, line = path[1].decode(), old[1].decode()
-        before = git(source, "blame", "--first-parent", "--no-textconv", "--porcelain", "-L", f"{line},+1",
-                     parent, "--", name).split()[0].decode()
-        recent = git(source, "log", "--first-parent", "-5", "--format=%H", parent, "--", name).decode()
-        other = next((r[:10] for r in recent.splitlines() if r != before and r not in exclude), "-")
-        return f"{fix[:10]} prior={before[:10]} comparison={other}"
-    return fix[:10]
+        for section in patch.split(b"\ndiff --git "):
+            path = re.search(rb"(?m)^--- a/((?:scripts|tests)/[\w.-]+\.py)$", section)
+            old = re.search(rb"(?m)^@@ -([1-9]\d*)(?:,[1-9]\d*)? \+", section)
+            if path and old and not SENSITIVE.search(os.fsdecode(path[1])):
+                targets.append((fix, os.fsdecode(path[1]), old[1].decode()))
+                break
+
+    def owner(target: tuple[str, str, str]) -> str:
+        fix, path, line = target
+        return git(source, "blame", "--first-parent", "--no-textconv", "--porcelain", "-L", f"{line},+1",
+                   fix + "^1", "--", path).split()[0].decode()
+
+    known = {case.revision for case in CASES}
+    candidates = {}
+
+    def suggestion(prior: str) -> str:
+        fix, path = candidates[prior]
+        recent = replayable(source, "-12", fix + "^1", "--", path)
+        other = next((r[:10] for r, subject in recent.items()
+                      if r not in known and r not in candidates and not FIX_SUBJECT.search(subject)), "-")
+        return f"{fix[:10]} prior={prior[:10]} comparison={other}"
+
+    with ThreadPoolExecutor(4) as workers:
+        for (fix, path, _), prior in zip(targets, workers.map(owner, targets), strict=True):
+            if prior not in known:
+                candidates.setdefault(prior, (fix, path))
+        if not candidates:
+            return []
+        ready = replayable(source, "--no-walk=unsorted", *candidates, "--")
+        return list(workers.map(suggestion, list(ready)[:12]))
 
 
 def discover() -> None:
@@ -228,14 +275,12 @@ def discover() -> None:
     for case in CASES:
         label = f"fixed by {case.fix}" if case.defect else "control"
         print(f"#{case.pr} {case.revision[:10]} {label}")
-    history = git(ROOT, "log", "--first-parent", "--min-parents=1", "-200", "--format=%H %s", "--").decode(errors="replace")
-    fixes = [line.split()[0] for line in history.splitlines()
-             if re.search(r"\b(fix|revert|rollback)\b", line, re.I)]
-    exclude = set(fixes) | {c.revision for c in CASES if c.defect}
-    print("Unverified fix/revert leads: prior line owner and same-file comparison")
-    with ThreadPoolExecutor(4) as workers:
-        for result in workers.map(lambda fix: lead(ROOT, fix, exclude), fixes[:12]):
-            print(result)
+    # Subjects can contain Unicode line separators. Only Git's NUL ends a record.
+    history = git(ROOT, "log", "--first-parent", "--min-parents=1", "-200", "-z", "--format=%H %s", "--")
+    fixes = [row.partition(" ")[0] for row in history.decode(errors="replace").split("\0") if FIX_SUBJECT.search(row)]
+    print("Unverified fix/revert leads: snapshot-compatible prior line owner and same-file comparison")
+    results = leads(ROOT, fixes)
+    print("\n".join(results) or "No new eligible line owners in the scanned history.")
 
 
 def collect(cases: list[Case], model: str, directory: Path, *, compare: bool,

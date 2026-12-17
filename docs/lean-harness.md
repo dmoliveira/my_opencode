@@ -430,12 +430,18 @@ python3 -B tests/benchmark_review_history.py discover
 python3 -B tests/benchmark_review_history.py compare --model 'openai/gpt-6.3-astra#low'
 ```
 
-`discover` lists curated cases and possible fixes from local first-parent
-history. For a replaced Python line it suggests the prior line owner and
-another same-file change. Neither is an automatic label: a consumer can
-break when a different file changes. Inspect the fix and verify the behavior
-on historical revisions before adding a `Case`. Never show the fix or the
-grading key to the reviewer. The pilot has one finding per positive:
+`discover` lists the pilot and up to 12 new leads. It examines up to 32
+fix, revert or rollback subjects among the last 200 first-parent commits.
+For each fix it traces one replaced Python line. `prior` is the commit
+that last changed that line. `comparison` is a separate change from the
+same file's recent history, or `-` if none qualifies. Both revisions must
+pass the snapshot's file and mode checks across **all** changed paths.
+Discovery reads local Git history without checking out revisions.
+
+Neither suggestion is a label: a consumer can break when a different file
+changes. Inspect the fix and verify the behavior on historical revisions
+before adding a `Case`. Never show the fix or the grading key to the
+reviewer. The pilot has one finding per positive:
 
 | PR | What qualifies | Verification |
 | --- | --- | --- |
@@ -446,6 +452,16 @@ grading key to the reviewer. The pilot has one finding per positive:
 Controls #874, #860 and #868 cover check receipts, batched lookups and
 handoff configuration. They have no known introduced defect for this pilot.
 They are not guaranteed bug-free.
+
+On four overlapping 200-commit windows ending at `3c96cf53`, `439aa13d`,
+`c00a41f5` and `d41d34ef`, the original 12-fix search returned 48 rows.
+Only two were new, distinct owners within their window that passed the
+original snapshot builder. Batching and screening returned 15 usable rows
+(seven unique revisions) and six possible same-file comparisons. The
+median combined time rose from 552 ms to 1,136 ms. Widening the old
+search to the same 32-fix limit found the same owners in 124 rows,
+took 1,463 ms and used 318 Git calls versus 122. These are offline
+discovery costs over six runs per window, not reviewer performance.
 
 `review` runs only the baseline. `compare` alternates which arm goes first,
 changing just one instruction: on partial previews, inspect changed code
