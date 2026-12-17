@@ -29,7 +29,7 @@ GENERATED = re.compile(r"(^|/)(dist/|build/|vendor/|generated/|package-lock\.jso
 REVISION = r"(?:commit|since|lane) [a-fA-F0-9]{7,64}"
 SELECTION = r"(?:page [1-9]\d{0,5}|file [1-9]\d{0,5}(?: hunk [1-9]\d{0,5})?)"
 SELECTOR = rf"(?:{REVISION}|(?:(?:staged|branch|{REVISION}) )?{SELECTION})"
-HUNKS = re.compile(r"(?m)(?=^@@ -\d)")
+HUNKS = re.compile(r"(?m)^(?=@@ -\d)")
 
 
 def git(*args: str, limit: int = PATH_LIMIT) -> bytes:
@@ -185,7 +185,7 @@ def batch_patches(diff: list[str], paths: list[str]) -> tuple[bytes, dict[str, b
     if (len(fields) != 2 * len(paths) or set(ordered) != set(paths)
             or any(field[-2:] not in (b" A", b" D", b" M") for field in fields[::2])):
         return patch, {}
-    prefix, *parts = re.split(rb"(?m)(?=^diff --git )", patch)
+    prefix, *parts = re.split(rb"(?m)^(?=diff --git )", patch)
     if prefix or len(parts) > len(paths) or (len(raw) <= limit and len(parts) != len(paths)):
         return patch, {}
     if len(raw) > limit and parts and len(parts[-1]) <= SAMPLE_LIMIT:
@@ -245,7 +245,8 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
                 raw = git(*diff, "--unified=1", "--patch", "--", path, limit=limit)
             incomplete |= len(raw) > limit
             text = raw[:limit].decode(errors="replace")
-            parts = HUNKS.split(text)
+            # The next header ends the selected hunk. Only sampling needs every split.
+            parts = HUNKS.split(text, hunk + 1 if hunk else 0)
             hunks = parts[1:]
             if not hunks and not hunk:
                 # Mode-only changes or binary markers have no text hunks.

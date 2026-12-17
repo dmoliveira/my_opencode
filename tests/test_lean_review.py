@@ -256,25 +256,26 @@ class ReviewTest(unittest.TestCase):
 
     def test_balances_files_and_expands_only_the_selected_staged_hunk(self):
         source = self.repo / "z.py"
-        source.write_text("old\n" + "unchanged\n" * 12 + "last\n")
+        source.write_text("old\n" + "unchanged\n" * 12 + "middle\n" + "stable\n" * 12 + "last\n")
         self.git("add", "--", "z.py")
         self.git("commit", "-qm", "base")
         (self.repo / "a").write_text("large\n" * 30000)
         (self.repo / "dist").mkdir()
         (self.repo / "dist/gen").write_text("generated\n" * 30000)
         (self.repo / ".env").write_text("private fixture")
-        source.write_text("first fix\n" + "unchanged\n" * 12 + "faulty return\n")
+        source.write_text("first fix\n" + "unchanged\n" * 12 + "faulty return\n" + "stable\n" * 12 + "last fix\n")
         self.git("add", "--", ".")
         source.write_text("unrelated working tree\n")
         preview = self.view("staged")
         self.assertIn('#2 "z.py" hunk 2', preview)
         self.assertIn("+faulty return", preview)
+        self.assertIn("+last fix", preview)
         self.assertIn("clipped", preview)
         self.assertNotIn("private fixture", preview)
         self.assertLessEqual(len(preview.encode()), 12000)
         expanded = self.view("staged", "file", "2", "hunk", "2")
         self.assertIn("+faulty return", expanded)
-        for forbidden in ("first fix", "generated", "private fixture", "unrelated working tree"):
+        for forbidden in ("first fix", "last fix", "generated", "private fixture", "unrelated working tree"):
             self.assertNotIn(forbidden, expanded)
 
     def test_clipped_replacement_shows_the_new_code_before_the_next_file(self):
