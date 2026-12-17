@@ -135,21 +135,6 @@ def import_probe(data: bytes) -> bytes | None:
     return data if normalized == text else normalized.encode()
 
 
-def may_import(data: bytes, name: bytes) -> bool:
-    # Avoid parsing large scripts for "tool.py", scripts/tool or tool_suffix.
-    # Preserve dotted imports, explicit continuations and parenthesized lists.
-    if not name:
-        return True
-    start = data.find(name)
-    while start != -1:
-        end = start + len(name)
-        if ((start == 0 or data[start - 1] in b" \t\f\r\n(.,")
-                and (end == len(data) or data[end] in b" \t\f\r\n.),;#\\")):
-            return True
-        start = data.find(name, end)
-    return False
-
-
 def python_entrypoint(path: Path) -> bool:
     return (path.parent == Path("scripts") and path.suffix == ".py"
             or path.parent == Path("tests") and path.match("benchmark_*.py"))
@@ -157,6 +142,8 @@ def python_entrypoint(path: Path) -> bool:
 
 def import_candidates(target: Path, pending: set[Path], probes: dict[Path, bytes | None],
                       mentions: dict[Path, set[Path]]):
+    from code_context import may_import
+
     name = target.stem.encode() if target.name != "__init__.py" else b""
     paths = pending & mentions[target] if target in mentions else pending
     test = Path("tests") / f"test_{target.name}"
@@ -173,9 +160,10 @@ def import_candidates(target: Path, pending: set[Path], probes: dict[Path, bytes
 
 def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
     """Walk reverse imports, parsing each candidate at most once. None requests full validation."""
-    from code_context import imports_target, statements, transient_ast
-
     try:
+        # The selector's own dependencies can be among the files being edited.
+        from code_context import imports_target, package_prefixes, statements, transient_ast
+
         files = import_sources()
         frontier = {Path(p) for p in sources}
         if not frontier <= files.keys():
@@ -189,12 +177,14 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
         while frontier:
             consumers = set()
             for target in frontier:
+                # Test suites can add a nested directory to sys.path. Keep all possible roots.
+                packages = package_prefixes(target, allow_nested_roots=True)
                 for path in import_candidates(target, pending, probes, mentions):
                     if path not in imports:
                         with transient_ast(path):
                             imports[path] = [n for n, _ in statements(ast.parse(files[path]))
                                              if isinstance(n, (ast.Import, ast.ImportFrom))]
-                    if any(imports_target(node, path, target) for node in imports[path]):
+                    if any(imports_target(node, path, target, packages) for node in imports[path]):
                         consumers.add(path)
             for path in consumers:
                 if path.parts[0] == "tests" and path.match("test_*.py"):
@@ -208,7 +198,7 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
             mentions = {p: mentions[p] for p in consumers if p in mentions}
             frontier = consumers
             layer_tests = indirect
-    except (OSError, RuntimeError, SyntaxError, ValueError, subprocess.SubprocessError):
+    except (ImportError, OSError, RuntimeError, SyntaxError, ValueError, subprocess.SubprocessError):
         return None
     return direct, indirect - direct
 

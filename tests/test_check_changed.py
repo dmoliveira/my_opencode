@@ -182,6 +182,9 @@ class ChangedChecksTest(unittest.TestCase):
             (repo / "tests/test_module.py").touch()
             middle = repo / "scripts/bridge.py"
             with patch.object(check_changed, "ROOT", repo):
+                with patch.dict(sys.modules, code_context=None):
+                    plan = check_changed.checks({"scripts/module.py"})
+                    self.assertEqual([cmd[:2] for cmd in plan], [["make", "validate"]])
                 for body in (b"from module import (\n", b"x" * (1024 * 1024 + 1)):
                     middle.write_bytes(body)
                     plan = check_changed.checks({"scripts/module.py"})
@@ -210,6 +213,20 @@ class ChangedChecksTest(unittest.TestCase):
             # Search hints must never replace the bytes passed to the parser.
             files[Path("scripts/helper.py")] = "from . import ｓample，other\n".encode()
             self.assertIsNone(check_changed.importing_tests({"scripts/sample.py"}))
+
+    def test_submodule_consumers_depend_on_code_loaded_by_the_package(self):
+        files = {
+            Path("scripts/value.py"): b"LIMIT = 0\n",
+            Path("scripts/pkg/__init__.py"): b"from scripts.value import LIMIT\nRATIO = 1 / LIMIT\n",
+            Path("scripts/pkg/client.py"): b"VALUE = 1\n",
+            Path("tests/test_qualified.py"): b"from scripts.pkg.client import VALUE\n",
+            Path("tests/test_short.py"): b"import pkg.client as api\n",
+            Path("tests/test_other.py"): b"import other.pkg.client\n",
+        }
+        with patch.object(check_changed, "import_sources", return_value=files):
+            self.assertEqual(check_changed.importing_tests({"scripts/value.py"}), (
+                set(), {"tests/test_qualified.py", "tests/test_short.py"},
+            ))
 
     def test_snapshot_rejects_linked_parents_hardlinks_and_incomplete_reads(self):
         import code_context

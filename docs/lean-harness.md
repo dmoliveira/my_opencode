@@ -430,12 +430,18 @@ python3 -B tests/benchmark_review_history.py discover
 python3 -B tests/benchmark_review_history.py compare --model 'openai/gpt-6.3-astra#low'
 ```
 
-`discover` lists curated cases and possible fixes from local first-parent
-history. For a replaced Python line it suggests the prior line owner and
-another same-file change. Neither is an automatic label: a consumer can
-break when a different file changes. Inspect the fix and verify the behavior
-on historical revisions before adding a `Case`. Never show the fix or the
-grading key to the reviewer. The pilot has one finding per positive:
+`discover` lists curated cases and up to 12 new leads. It examines up to 32
+fix, revert or rollback subjects among the last 200 first-parent commits.
+For each fix it traces one replaced Python line. `prior` is the commit
+that last changed that line. `comparison` is a separate change from the
+same file's recent history, or `-` if none qualifies. Both revisions must
+pass the snapshot's file and mode checks across **all** changed paths.
+Discovery reads local Git history without checking out revisions.
+
+Neither suggestion is a label: a consumer can break when a different file
+changes. Inspect the fix and verify the behavior on historical revisions
+before adding a `Case`. Never show the fix or the grading key to the
+reviewer. The pilot has one finding per positive:
 
 | PR | What qualifies | Verification |
 | --- | --- | --- |
@@ -446,6 +452,35 @@ grading key to the reviewer. The pilot has one finding per positive:
 Controls #874, #860 and #868 cover check receipts, batched lookups and
 handoff configuration. They have no known introduced defect for this pilot.
 They are not guaranteed bug-free.
+
+Before adding the two opt-in cases below, we compared discovery on four
+overlapping 200-commit windows ending at `3c96cf53`, `439aa13d`,
+`c00a41f5` and `d41d34ef`. The original 12-fix search returned 48 rows.
+Only two were new, distinct owners within their window that passed the
+original snapshot builder. Batching and screening returned 15 usable rows
+(seven unique revisions) and six possible same-file comparisons. The
+median combined time rose from 552 ms to 1,136 ms. Widening the old
+search to the same 32-fix limit found the same owners in 124 rows,
+took 1,463 ms and used 318 Git calls versus 122. These are offline
+discovery costs over six runs per window, not reviewer performance.
+
+Two **opt-in positives** came from the same-file search. To review
+only these revisions:
+
+```sh
+python3 -B tests/benchmark_review_history.py review --case 575 --case 540 --model 'openai/gpt-6.3-astra#low'
+```
+
+- **#575** targets intermediate commit `5cb0a47e`, fixed in `adff2fa6`
+  before merge. The historical `ox_command.py ux --json` lost both
+  `recommended_mcp_profiles` (`playwright`, `web`) while still recommending
+  browser setup. Clearing the design profiles alone was intentional.
+- **#540** (`faf2cad1`) looked like a possible comparison until replay
+  exposed a separate regression. More `ox-review` keywords increased the
+  scoring denominator. With an empty config, the historical auto-slash
+  detector scored `review and improve` at 0.7929 on the parent,
+  0.6346 on the change (below 0.75), then 0.8492 after #551. The old
+  end-to-end self-test still matched because it hit two phrases.
 
 `review` runs only the baseline. `compare` alternates which arm goes first,
 changing just one instruction: on partial previews, inspect changed code
@@ -1846,6 +1881,41 @@ scripts/code_context.py`):
 | `resolve changed_files --scope scripts --limit 12` | 73.51 ms | 65.67 ms |
 | `impact scripts/bounded_subprocess.py --scope scripts` | 193.32 ms | 165.71 ms |
 | `symbol importing_tests --scope scripts` | 62.88 ms | 57.00 ms |
+
+### Python package imports
+
+`import pkg.client` loads `pkg/__init__.py`. At `3c96cf53`, both
+`impact` and `check-changed` could miss that dependency. In a disposable
+checkout, the initializer divided by a value from the edited script.
+Setting the value to zero left its named test green. The updated selector
+also ran the two submodule clients, caught both failures and excluded the
+unrelated test. Both selectors passed a valid edit.
+
+| Explicit importer → file pairs | Before | After | Unrelated matches |
+| --- | ---: | ---: | ---: |
+| 48 synthetic clients, 5 initializers | 20/67 | 67/67 | 4 → 0 |
+| Same clients, 4 ordinary modules | 30/30 | 30/30 | 0 → 0 |
+| 298 standard-library files, 23 initializers | 128/224 | 224/224 | 0 → 0 |
+
+The synthetic reference ran each import on Python 3.12.16 and inspected
+the modules it loaded. The independent sample replayed 542 explicit
+imports from 14 standard-library trees against empty files in the same
+package layout. Each client counted once per initializer, excluding
+self-imports. This tests import paths, not runtime branches or dynamic
+loads.
+
+The initial fix (`4644407c`) did extra parsing. Sharing the checker's
+import-name filter with `impact` kept all 1,028 importer/file pairs from
+an unfiltered AST walk of 255 repository and 298 library files. In 12
+alternating rounds of eight `impact` commands, all 96 output pairs were
+byte-identical. The median paired time per round fell 5.54% including
+Python startup. `bounded_subprocess.py --scope scripts` rose 2.32%.
+
+Against `3c96cf53`, four in-process repository queries parsed 38 → 26
+files in total and took 15.59% less time. The `email`, `xml` and `asyncio`
+initializer queries found 32 more clients and took 9.50% longer.
+Two `importing_tests` queries selected the same tests and took 3.48%
+longer. These are median paired changes over 12 alternating rounds.
 
 ### Python identifier coverage
 
