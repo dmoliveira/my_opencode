@@ -204,12 +204,10 @@ def change_samples(hunk: str, body: str) -> str | None:
     if not found or "\ndiff --git " in before:
         return None
     other = (missing + rest.partition("\n")[0]).splitlines()[0]
-    # Keep the range if it wasn't already moved to the file heading. Trade
-    # at most two rows, starting with the possibly incomplete last line.
+    # Keep the range if it wasn't already moved to the file heading. Drop
+    # from the possibly incomplete tail only until the other edit fits.
     span = body.partition(" @@")[0] + " @@\n" if body.startswith("@@ ") else ""
-    for drop in (1, 2):
-        if len(shown) <= drop:
-            break
+    for drop in range(1, len(shown)):
         sample = span + "\n".join([*shown[:-drop], other])
         if len(sample.encode()) + len(" [samples]") <= len(body.encode()) + len(" ..."):
             return sample
@@ -257,6 +255,7 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
     result = []
     shown = clipped = 0
     seen = set()
+    pending = sum(map(len, blocks))
     for turn in range(max(map(len, blocks), default=0)):
         if budget < 32 or count < 2:
             break
@@ -266,6 +265,10 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
             header, part = group[turn]
             room = min(budget, 1200) if len(files) > 1 else budget
             height = min(count, 14) if len(files) > 1 else count
+            # Divide what's left among known hunks. Keep a readable sample
+            # even when the batch contains hundreds of tiny hunks.
+            share = max(384, budget // pending)
+            pending -= 1
             if turn == 0:
                 # Reserve a share for the first hunk of every remaining file.
                 remaining = len(blocks) - index
@@ -275,9 +278,11 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
                 continue
             lines = part.splitlines()
             body = "\n".join(lines[:height - 1]).encode()
-            too_wide = len(body) + len(header) + 2 > room
-            partial = too_wide or len(lines) >= height
             tracked = diff and part.startswith("@@ ")
+            size = len(body) + len(header) + 2
+            crowded = tracked and len(files) > 1 and size > share
+            too_wide = crowded or size > room
+            partial = too_wide or len(lines) >= height
             if partial:
                 if tracked and (height <= 4 or too_wide):
                     # Keep the range when it fits, but put actual edits ahead
@@ -287,6 +292,12 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
                         header += " " + span
                     start = 2 if len(lines) > 1 and lines[1].startswith(" ") else 1
                     body = "\n".join(lines[start:start + height - 1]).encode()
+                    # Only trim one-sided runs at the soft limit, and finish
+                    # the current line. The hard file/section limit still wins.
+                    if crowded and not ("\n+" in part and "\n-" in part):
+                        end = body.find(b"\n", share)
+                        if end >= 0:
+                            body = body[:end]
                 body = body[:room - len(header) - 6]
                 clipped += 1
             text = body.decode(errors="ignore")

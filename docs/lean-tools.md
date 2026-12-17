@@ -43,7 +43,9 @@ Previews limit paths, lines and bytes. They skip common credential names,
 untracked symlinks and binary files. File/directory replacements can hide an
 overlapping path. Each section shows up to 40 safe paths per page, sampling
 files before later hunks and sorting generated files and lockfiles last.
-Git provides one line of context. A clipped hunk marked `[samples]` shows
+In crowded previews, long additions and deletions yield space to later hunks
+at a line break. Hard limits can still cut a line. Git provides one line of
+context. A clipped hunk marked `[samples]` shows
 removed and added lines that may not be adjacent. Use `file N hunk M` to
 read the hunk in order. Expansion scans at most 256 KiB per tracked file.
 **Check reported gaps** before treating a review as complete.

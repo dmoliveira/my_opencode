@@ -215,6 +215,25 @@ class ReviewTest(unittest.TestCase):
         self.assertIn("-obsolete = True\n" * 60 + "+new_setting = 1", full)
         self.assertNotIn("[samples]", full)
 
+    def test_wide_additions_leave_complete_edits_visible_in_later_hunks(self):
+        target = self.repo / "target.py"
+        target.write_text("".join(f"old{i}\n" + "keep\n" * 5 for i in range(16)))
+        self.git("add", "--", "target.py")
+        self.git("commit", "-qm", "base")
+        target.write_text(target.read_text().replace("old", "new"))
+        wide = "".join(f"wide{i:02} " + "é" * 45 + "\n" for i in range(30))
+        for i in range(9):
+            (self.repo / f"large{i}").write_text(wide)
+        self.git("add", "--", ".")
+
+        preview = self.view("staged")
+        self.assertIn("+new15\n", preview)
+        self.assertEqual(preview.count("+wide00 "), 9)
+        for line in preview.splitlines():
+            if line.startswith("+wide"):
+                self.assertIn(line[1:], wide.splitlines())
+        self.assertLessEqual(len(preview.encode()), 12000)
+
     def test_shortening_a_sample_does_not_shift_later_excerpts(self):
         excerpts = runpy.run_path(str(HELPER))["excerpts"]
         left = b"@@ -1,31 +1,2 @@\n start\n" + b"-obsolete entry\n" * 30
