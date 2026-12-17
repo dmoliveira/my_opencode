@@ -2122,7 +2122,7 @@ was excluded; its replacement used three concurrent processes.
 This historical run used the [installer, setup and TUI tests at v1.0.0](https://github.com/dmoliveira/my_opencode/tree/v1.0.0/tests).
 For the current V2 profile use `make install-test`.
 
-Each temporary `opencode` links to [one shell launcher](../tests/fixtures/fake_opencode.sh).
+Each temporary `opencode` linked to [one shell launcher](https://github.com/dmoliveira/my_opencode/blob/6de8bb7dbd459f126b4f1f2c45d0401a457794c5/tests/fixtures/fake_opencode.sh).
 The launcher reads the test's private `opencode.fixture` next to the
 link, using `$0`. Each invocation still runs in a fresh process with the
 same arguments, working directory, environment and process group behavior.
@@ -2144,6 +2144,11 @@ Three successful V1 setup tests were individually slower in part of the
 69 CLI invocations per interpreter, including script contents, exit codes,
 stdout and stderr after normalizing temporary paths. All 13 injected
 timeout, cleanup and write defects were still caught.
+
+The [persistent plugin tests](../plugin/persistent-v2/test/mock-oc.js)
+now use [that launcher](../plugin/persistent-v2/test/mock-oc.sh) for `oc`.
+Only the executable is shared. Each test has a private `oc.fixture`, working
+directory and store, and runs the CLI with the ordinary timeout.
 
 ### Navigation test startup
 
