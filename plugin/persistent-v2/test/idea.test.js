@@ -335,6 +335,33 @@ test("covered checkpoints keep truncated pointers and fall back when a task move
   f.unload()
 })
 
+test("status includes older offers, but default pickup only searches for unoffered tasks", async () => {
+  const f = await fixture()
+  f.status.state = "off"
+  f.tracker.existing = async () => [row.id]
+  const queries = []
+  let visible = true
+  f.tracker.queue = async label => {
+    queries.push(label ?? "all")
+    return { rows: visible || label ? [row] : [], more: !label }
+  }
+  expect(await f.send("status")).toContain("No session ideas")
+  await f.send(text)
+  expect(await f.send("status")).toContain("no active Continuous")
+  expect(await f.send("pickup")).toContain("Offered task_7")
+  expect(queries).toEqual(["all", "all", "all"])
+
+  visible = false
+  queries.length = 0
+  expect(await f.send("status")).toContain("Offered · not started")
+  expect(await f.send("pickup")).toContain("No new ready")
+  expect(queries).toEqual(["all", "idea", "all"])
+  expect(f.prompts).toHaveLength(1)
+  f.tracker.queue = async () => { throw Error("private store details") }
+  expect(await f.send("status")).toContain("Could not read idea status")
+  f.unload()
+})
+
 test("skip a blocked P0, offer only the ready P0 on progress and keep P3 manual", async () => {
   const f = await fixture()
   f.tracker.existing = async () => ["task_1", "task_2", "task_3"]

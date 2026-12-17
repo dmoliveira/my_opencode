@@ -8,8 +8,8 @@ Repository tags and OpenCode CLI versions are independent.
 ## Unreleased
 
 - **Improved:** [Named idea pickup](docs/ideas.md#when-the-main-agent-sees-a-task)
-  reads two session keys instead of scanning the full history. Pickup, pending
-  pages and Continuous checkpoints skip a second queue lookup when the first
+  reads two session keys instead of scanning the full history. Pickup, status,
+  pending pages and checkpoints skip a second queue lookup when the first
   already includes every task they need.
 - **Documentation:** The [V2 field guide](https://dmoliveira.github.io/my_opencode/)
   and [docs index](docs/index.md) now separate profile shortcuts, optional plugins

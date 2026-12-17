@@ -65,13 +65,13 @@ export function feedback(task: { status: string; priority: string }, row: Row | 
 
 // oc ranks by priority, readiness, unlock count and age. Never assume the
 // first row is ready. If unrelated work fills the window, also try the label.
-export async function ranked(store: Store, needed?: readonly string[]) {
-  const { rows, more } = await store.queue()
+export async function ranked(store: Store, needed: readonly string[], first?: { rows: Row[]; more: boolean }) {
+  const { rows, more } = first ?? await store.queue()
   if (!more) return { rows, more }
   const seen = new Set(rows.map(row => row.id))
   // The label query can only append missing IDs. Keep the truncation flag
   // so a caller never retires pointers based on an incomplete queue.
-  if (needed?.every(id => seen.has(id))) return { rows, more }
+  if (needed.every(id => seen.has(id))) return { rows, more }
   const ideas = await store.queue("idea")
   return { rows: [...rows, ...ideas.rows.filter(row => !seen.has(row.id))], more }
 }
