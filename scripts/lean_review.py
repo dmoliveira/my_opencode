@@ -1,4 +1,4 @@
-#!/usr/bin/env -S python3 -I
+#!/usr/bin/env -S python3 -I -S
 """Read-only Git preview for OpenCode. Install outside the repository being reviewed."""
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import subprocess
 import sys
 import time
 from bisect import bisect_left
-from pathlib import Path
 
 GIT = ["git", "--no-pager", "--no-optional-locks", "--literal-pathspecs",
        "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
@@ -158,6 +157,8 @@ def overlaps_directory(path: str, ordered: list[str]) -> bool:
 
 
 def new_file(path: str) -> bytes:
+    from pathlib import Path
+
     file = Path(path)
     if file.resolve() != Path.cwd() / file or not stat.S_ISREG(file.lstat().st_mode):
         raise ValueError("non-regular file")
