@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin"
 import { checkpoint } from "../src/mode.ts"
 import { continuous, feedback, goal, links, opportunity, ranked, type Store } from "./handoff.ts"
-import { candidates, digest, IdeaError, luna, parseIdea, prompt, proposal, taskID, type Row } from "./plan.ts"
+import { candidates, digest, IdeaError, luna, parseIdea, prompt, proposal, taskID, type Idea, type Row } from "./plan.ts"
 import { Ideas } from "./rpc.ts"
 import { openStore } from "./store.ts"
 import { taskReader } from "./task-reader.ts"
@@ -13,12 +13,17 @@ type Pending = {
   plan?: { raw: string; allowed: string[] }
 }
 
-// Worktrees can use the same oc store. Serialize just intake in this host;
-// the coordinator still arbitrates writes across independent processes.
+// Worktrees can share a store. In this host, key short inbox edits by
+// pending/ prefix and background triage by store digest. The coordinator
+// still arbitrates writes across independent processes.
 const registry = Symbol.for("my-opencode-idea.intake.v1")
 type Lane = { tail: Promise<void>; keys: Set<string> }
 const host = globalThis as typeof globalThis & { [registry]?: Map<string, Lane> }
 const lanes = host[registry] ??= new Map<string, Lane>()
+
+function laneFor(key: string): Lane {
+  return lanes.get(key) ?? { tail: Promise.resolve(), keys: new Set<string>() }
+}
 
 export function pick(rows: Row[], ids: Set<string>, milestone: boolean) {
   // oc already orders by priority, readiness, unlock count and age. Its first
@@ -154,6 +159,24 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
     notice(id, `${lines.join(" · ")} · /idea pending`)
   }
 
+  // Keep each inbox's scan and mutation together. Permission checks and
+  // store discovery run before this queue; background triage has its own lane.
+  async function editInbox(id: string, edit: (claimed: Set<string>) => Promise<void>) {
+    const key = pending(id)
+    const inbox = laneFor(key)
+    const task = inbox.tail.catch(() => {}).then(() => {
+      controller.signal.throwIfAborted()
+      return edit(inbox.keys)
+    })
+    inbox.tail = task
+    lanes.set(key, inbox)
+    try {
+      await task
+    } finally {
+      if (inbox.tail === task) lanes.delete(key)
+    }
+  }
+
   async function submit(id: string, input: string) {
     const retry = /^retry(?:\s|$)/.test(input)
     const ref = retry ? input.slice(5).trim() : ""
@@ -161,14 +184,21 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
     const idea = retry ? undefined : parseIdea(input)
     await authorize(id)
     const store = await connect(settings, signal(8000), { create: !retry })
+    await editInbox(id, claimed => capture(id, store, idea, ref, claimed))
+  }
+
+  async function capture(id: string, store: Store, idea: Idea | undefined, ref: string, claimed: Set<string>) {
     const saved = await ctx.storage.scan({ prefix: pending(id), limit: 12 })
-    const lane = lanes.get(store.identity) ?? { tail: Promise.resolve(), keys: new Set<string>() }
+    const lane = laneFor(store.identity)
+    // A fast failure can release the store lane before overlapping commands
+    // finish admission. Don't start a second triage for the same input.
+    const processing = (key: string) => claimed.has(key) || lane.keys.has(key)
     const matches = ref ? saved.entries.filter(entry => entry.key.endsWith(ref)) : []
     if (ref && matches.length !== 1) return notice(id, "Unknown or ambiguous ref. Check /idea pending.", true)
     const key = idea ? pending(id) + digest(JSON.stringify([store.identity, idea.text]))
-      : matches[0]?.key ?? saved.entries.find(entry => !lane.keys.has(entry.key))?.key
+      : matches[0]?.key ?? saved.entries.find(entry => !processing(entry.key))?.key
     if (!key) return notice(id, "No failed or interrupted ideas to retry.")
-    if (lane.keys.has(key)) return notice(id, "That idea is already processing.")
+    if (processing(key)) return notice(id, "That idea is already processing.")
     const previous = saved.entries.find(entry => entry.key === key)
     if (!previous && saved.entries.length >= 12) throw new IdeaError("Inbox full. Use /idea status or /idea retry.")
     const item: Pending = previous ? previous.value as Pending : { ...idea!, store: store.identity }
@@ -185,6 +215,7 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
       if (!lane.keys.size) lanes.delete(store.identity)
       throw error
     }
+    claimed.add(key)
     notice(id, "Captured · triaging in the background")
     lane.tail = lane.tail.then(async () => {
       controller.signal.throwIfAborted()
@@ -298,11 +329,13 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
           }
           if (/^discard(?:\s|$)/.test(input)) {
             await authorize(id)
-            const { waiting } = await intake(id)
-            const matches = waiting.filter(e => input === `discard ${e.key.slice(-10)}`)
-            if (matches.length !== 1) return notice(id, "Use /idea discard <ref> with a pending ref from /idea status.", true)
-            await ctx.storage.remove(matches[0].key)
-            return notice(id, "Discarded pending intake. Check /idea pending for committed work.")
+            return await editInbox(id, async () => {
+              const { waiting } = await intake(id)
+              const matches = waiting.filter(e => input === `discard ${e.key.slice(-10)}`)
+              if (matches.length !== 1) return notice(id, "Use /idea discard <ref> with a pending ref from /idea status.", true)
+              await ctx.storage.remove(matches[0].key)
+              notice(id, "Discarded pending intake. Check /idea pending for committed work.")
+            })
           }
           await submit(id, input)
         } catch (error) {

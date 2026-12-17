@@ -7,6 +7,9 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
+- **Fixed:** Simultaneous [idea submissions](docs/ideas.md#what-gets-saved)
+  respect the 12-item session limit, keeping every saved retry reference
+  visible. A concurrent discard can no longer remove an idea being retried.
 - **Fixed:** [Persistent goals](docs/persistent-mode.md#how-it-works) recognize
   a successful background shell result from the current pass, avoiding an
   extra verification request or a missed Continuous milestone.

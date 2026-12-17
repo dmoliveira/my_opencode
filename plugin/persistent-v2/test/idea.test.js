@@ -191,7 +191,7 @@ async function fixture(storage = new Map()) {
     await context({ sessionID, messages, tools })
     return messages.at(-1).content[0].text
   }
-  return { tracker, storage, calls, writes, notices, status, model, unload, send, turn, permission, session, prompts }
+  return { tracker, storage, calls, writes, notices, status, model, unload, submit, send, turn, permission, session, prompts }
 }
 
 test("uncertain writes replay the identical plan across reload without another model turn", async () => {
@@ -280,6 +280,52 @@ test("select one failed intake by its visible reference without replaying an ear
   expect(await f.send("retry " + second)).toContain("Unknown")
   expect(f.calls).toHaveLength(3)
   f.unload()
+})
+
+test("simultaneous submissions cannot hide a saved idea beyond the session inbox limit", async () => {
+  const f = await fixture()
+  f.model.answer = async () => { throw Error("offline") }
+  await Promise.all(Array.from({ length: 13 }, (_, i) => f.submit(`idea ${i}`)))
+  await new Promise(resolve => setImmediate(resolve))
+  const saved = [...f.storage.keys()].filter(key => key.startsWith("pending/"))
+  expect(saved).toHaveLength(12)
+  expect(f.notices.filter(s => s.includes("Inbox full"))).toHaveLength(1)
+  const pending = await f.send("pending")
+  for (const key of saved) expect(pending).toContain(key.slice(-10))
+  expect(await f.send("another session", "b")).toContain("Saved for")
+  f.unload()
+})
+
+test("overlapping retries share a single attempt even when triage fails immediately", async () => {
+  const f = await fixture()
+  f.model.answer = async () => { throw Error("offline") }
+  const ref = (await f.send(text)).match(/retry ([a-f0-9]{10})/)[1]
+  await Promise.all(Array.from({ length: 8 }, () => f.submit(`retry ${ref}`)))
+  await new Promise(resolve => setImmediate(resolve))
+  expect(f.calls).toHaveLength(2)
+  f.model.answer = async () => JSON.stringify(draft)
+  expect(await f.send(`retry ${ref}`)).toContain("created task_9")
+  expect(f.calls).toHaveLength(3)
+  f.unload()
+})
+
+test("discard cannot remove an intake being retried by a concurrent command", async () => {
+  const f = await fixture()
+  f.model.answer = async () => { throw Error("offline") }
+  const ref = (await f.send(text)).match(/retry ([a-f0-9]{10})/)[1]
+  f.notices.length = 0
+  const gate = Promise.withResolvers()
+  f.model.answer = () => gate.promise
+  try {
+    await Promise.all([f.submit(`retry ${ref}`), f.submit(`discard ${ref}`)])
+    const accepted = f.notices.filter(s => s.startsWith("Captured") || s.startsWith("Discarded"))
+    expect(accepted).toHaveLength(1)
+    expect([...f.storage.keys()].some(key => key.endsWith(ref))).toBe(accepted[0].startsWith("Captured"))
+  } finally {
+    gate.resolve("invalid")
+    await new Promise(resolve => setImmediate(resolve))
+    f.unload()
+  }
 })
 
 test("busy sessions, permission changes and unready or unrelated tasks never prompt the agent", async () => {
