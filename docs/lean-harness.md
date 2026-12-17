@@ -791,9 +791,11 @@ Use `focus` for smaller anchored reads; `cat` has lower startup overhead.
 
 `focus` starts with one neighboring line on each side. When space is
 tight, it can omit neighbors in some files to keep all selected matches.
-If those still won't fit, each file keeps its share of the budget and
-drops context only if that shows more hits. Explicit `--context N` keeps
-the previous behavior. Use it when the answer is *beside* the literal.
+If those still won't fit, each file gets its share of the budget and
+drops context only if that shows more hits. Unused bytes from shorter
+excerpts can fit extra matches in longer ones. Results and `--resume`
+positions stay in request order. Use explicit `--context N` when the
+answer is *beside* the literal.
 
 ```sh
 python3 scripts/code_context.py focus scripts/lean_context.py tests/test_lean_context.py docs/lean-tools.md --literal=--cache --literal=--totals

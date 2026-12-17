@@ -427,8 +427,11 @@ class Page(NamedTuple):
             # Only default focus can trade neighbors for more literal hits.
             room = budget - len(output)
             kept = self.fitting(self.matches, count, room)
-            if kept > max(1, self.fitting(self.rows, count, room)):
-                body = b"".join(self.matches[:kept]) + self.more(kept)
+            if kept > 1:
+                # Keep neighbors on a tie. Emit the fitted prefix together:
+                # its last row can be shorter than the footer it replaces.
+                rows = self.rows if self.fitting(self.rows, count, room) == kept else self.matches
+                body = b"".join(rows[:kept]) + self.more(kept)
                 return bounded(self.header, budget - len(body) - 1) + b"\n" + body
         for i, row in enumerate(self.rows[:count]):
             if len(output) + len(row) + len(self.more(i + 1)) <= budget:
@@ -765,6 +768,17 @@ def render_pages(results: list[Page], limit: int, budget: int, *, whole: bool = 
                 if needed <= 0:
                     break
             budgets = sizes
+        else:
+            # Even the hits alone need another page. Shorter excerpts can
+            # drop neighbors or stop at a line break below their fair share.
+            # Give only those unused bytes to longer excerpts, in one pass.
+            chunks = [b""] * len(items)
+            spare = 0
+            for i in sorted(range(len(items)), key=sizes.__getitem__):
+                room = budgets[i] + spare
+                chunks[i] = items[i].render(counts[i], room)
+                spare = room - len(chunks[i])
+            return b"".join(chunks)
     return b"".join(item.render(count, portion)
                     for item, count, portion in zip(items, counts, budgets, strict=True))
 
