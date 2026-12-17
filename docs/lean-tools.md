@@ -103,8 +103,10 @@ also run `make selftest`.
 
 For targeted Python changes, `writer inventory` checks edited `scripts/*.py`
 files before the tests run. It flags new, changed or missing writer calls,
-including read-only `os.open` calls. Changes to the inventory manifest or
-the checker itself trigger full validation.
+including read-only `os.open` calls. Use module names such as `os.open`,
+`shutil.copy2` and `tempfile.NamedTemporaryFile` so the checker can identify
+these calls. It doesn't resolve import aliases. Changes to the inventory
+manifest or the checker itself trigger full validation.
 
 ### Read the result
 

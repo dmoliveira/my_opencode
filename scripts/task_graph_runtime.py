@@ -8,13 +8,13 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import unicodedata
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import Any
 
 RUNTIME_ENV_VAR = "MY_OPENCODE_TASK_GRAPH_PATH"
@@ -347,7 +347,7 @@ def normalize_state(raw: dict[str, Any] | None) -> dict[str, Any]:
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(
+    with tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=path.parent, delete=False
     ) as tmp:
         tmp.write(json.dumps(payload, indent=2) + "\n")
@@ -359,7 +359,7 @@ def _atomic_write_json_durable(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temp_path: Path | None = None
     try:
-        with NamedTemporaryFile(
+        with tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", dir=path.parent, delete=False
         ) as tmp:
             temp_path = Path(tmp.name)
