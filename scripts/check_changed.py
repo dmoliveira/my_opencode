@@ -170,9 +170,28 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
             return None
         pending = files.keys() - frontier
         probes = {path: import_probe(files[path]) for path in pending}
+        test_files = {p for p in pending if p.parts[0] == "tests" and p.match("test_*.py")}
         imports = {}
         mentions = {}
         direct, indirect = set(), set()
+
+        def parse(path: Path, scripts: set[str] | None = None) -> None:
+            with transient_ast(path):
+                tree = ast.parse(files[path])
+                imports[path] = [n for n, _ in statements(tree) if isinstance(n, (ast.Import, ast.ImportFrom))]
+                if scripts and any(isinstance(n, ast.Constant) and n.value in scripts for n in ast.walk(tree)):
+                    direct.add(str(path))
+                del tree  # Release the rest of the tree before cyclic collection resumes.
+
+        # CLI and source-inventory tests can name an edited script without
+        # importing it. Confirm whole string literals, not comments or prose.
+        named_tests = {Path("tests") / f"test_{p.name}" for p in frontier}
+        filenames = {p.name.encode() for p in frontier}
+        scripts = {name for p in frontier for name in (p.name, p.as_posix(), "./" + p.as_posix())}
+        for path in test_files - named_tests:
+            if probes[path] is None or any(name in files[path] for name in filenames):
+                parse(path, scripts)
+
         layer_tests = direct
         while frontier:
             consumers = set()
@@ -181,13 +200,11 @@ def importing_tests(sources: set[str]) -> tuple[set[str], set[str]] | None:
                 packages = package_prefixes(target, allow_nested_roots=True)
                 for path in import_candidates(target, pending, probes, mentions):
                     if path not in imports:
-                        with transient_ast(path):
-                            imports[path] = [n for n, _ in statements(ast.parse(files[path]))
-                                             if isinstance(n, (ast.Import, ast.ImportFrom))]
+                        parse(path)
                     if any(imports_target(node, path, target, packages) for node in imports[path]):
                         consumers.add(path)
             for path in consumers:
-                if path.parts[0] == "tests" and path.match("test_*.py"):
+                if path in test_files:
                     layer_tests.add(str(path))
                 elif python_entrypoint(path):
                     # CLI tests often launch the consumer rather than importing it.

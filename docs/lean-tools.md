@@ -125,6 +125,13 @@ It uses Python's identifier rules:
 and same-named tests of affected top-level scripts, including CLI tests.
 This includes `tests/benchmark_*.py` entry points that have a matching
 offline `test_benchmark_*.py`. Others still trigger full validation.
+
+A test can also run a CLI or inspect its source without importing it.
+For each edited script, the checker looks for its filename as a string
+literal in `test_*.py`, such as `"git_diff_paths.py"`,
+`"scripts/git_diff_paths.py"` or `"./scripts/git_diff_paths.py"`.
+A matching name can also select a mock. The filename check applies
+only to edited scripts. Import checks still follow indirect dependencies.
 After editing a widely shared module, preview the extra direct and
 indirect test counts with `/check local plan`.
 
@@ -133,7 +140,7 @@ of tracked and non-ignored Python files without importing them. A linked
 file or ancestor in the scan, an incomplete read, a parse error in a candidate
 or a selector dependency that fails to import triggers full validation
 (1,200 files, 1 MiB each, 8 MiB total). Dynamic
-loading and subprocess calls without a matching test name may need additional checks.
+loading and commands that build filenames at runtime may need additional checks.
 Unmerged index entries stop validation until the resolution is staged.
 
 ## Historical review pilot
