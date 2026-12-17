@@ -7,6 +7,12 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
+## v2.0.0 - candidate
+
+**Breaking change:** this is the first OpenCode 2.x-only release. Check the
+[upgrade guide](docs/upgrade.md) before updating a linked installation.
+[Release notes](docs/plan/release-notes-2026-12-17-v2-0-0.md) · [Milestones](docs/plan/v2.0.0-flow-milestones-changelog.md)
+
 - **Added:** [Studio skills](docs/studio-skills.md) for game art and playtesting,
   scientific validation and benchmarks, and QA and Pages verification. Load
   one pair or all six. The art skill includes a local WebP comparison tool.
@@ -50,7 +56,7 @@ Repository tags and OpenCode CLI versions are independent.
 - **Fixed:** [Idea intake and pickup](docs/ideas.md#failures-and-recovery)
   retry an interrupted SQLite read once when another process updates the
   store, reducing spurious configuration errors.
-- **Breaking:** `main` requires OpenCode 2.x. The V1 installer, command templates,
+- **Removed:** The V1 installer, command templates,
   specialist agents, gateway plugin, sidebar and legacy session repair tools have
   been removed. [Upgrade an existing setup](docs/upgrade.md). The four native V2
   shortcuts and provider settings now live together in [opencode.json](opencode.json).
