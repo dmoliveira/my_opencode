@@ -28,6 +28,8 @@ type Run = {
   publishedAt: number
   unverified: number
   lastReply?: string
+  completedStep?: string
+  compactedStep?: string
   recent: { at: number; progress: string }[]
 }
 
@@ -55,7 +57,7 @@ const validID = (id: string) => /^[\w-]{1,160}$/.test(id)
 const utc = (time: number) => new Date(time).toISOString().slice(0, 16).replace("T", " ") + " UTC"
 const usage = "Use /persistent [goal|continuous|monitor] 4h|12h|24h|48h|7d <task> or list|status|wake|pause|resume|stop."
 
-function lastPass(messages: Awaited<ReturnType<Plugin.Context["session"]["context"]>>) {
+function lastPass(messages: Awaited<ReturnType<Plugin.Context["session"]["context"]>>, compactedTool: boolean) {
   // Moving during a model request can append one or more control records
   // after its reply. Never skip steering or a failed turn.
   let index = messages.length - 1
@@ -64,12 +66,15 @@ function lastPass(messages: Awaited<ReturnType<Plugin.Context["session"]["contex
   const text = reply?.type === "assistant" && reply.finish === "stop" && !reply.error &&
       reply.content.at(-1)?.type === "text"
     ? reply.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n").trim() : ""
-  // Check the native transcript, not the delivery order of tool events.
-  // A previous iteration's tool cannot substantiate a later text-only claim.
+  // Walk the native transcript only as far back as the current pass.
   let shellID: string | undefined
   for (; index >= 0; index--) {
     const message = messages[index]
     if (message?.type === "location-switched") continue
+    if (index === 0 && !shellID && compactedTool && message?.type === "compaction" &&
+        message.reason === "auto" && message.status === "completed") {
+      return { id: reply.id, text, tool: true }
+    }
     if (message?.type === "synthetic") {
       // V2 wakes the session with a shell result. Match the latest successful
       // notice to its actual launch, even if other shells finished in between.
@@ -505,9 +510,25 @@ export async function setup(ctx: Plugin.Context, time = clock) {
     event.system.push({ type: "text", text: guidance(run.window) })
   })
 
-  await ctx.session.hook("compaction", ({ sessionID, system }) => {
+  await ctx.session.hook("compaction", ({ sessionID, system, messages }) => {
     const run = local(sessionID)
     if (run && live(sessionID, run)) {
+      // V2 can compact away the whole pass before idle. Parallel calls
+      // produce separate tool messages after a single assistant step.
+      run.compactedStep = undefined
+      let completed = false
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const message = messages[i]
+        if (message.role === "tool") {
+          completed ||= message.content.some(part => part.type === "tool-result" && part.result.type !== "error")
+          continue
+        }
+        if (message.role !== "assistant") break
+        if (completed) {
+          run.compactedStep = message.id
+          break
+        }
+      }
       system.push({ type: "text", text: `Preserve the original timed goal, ${modes[run.window.mode]} mode, subsequent steering, constraints, verified work and next implementation step. The persistent plugin already manages this session's timer; no separate automation is required.` })
     }
   })
@@ -526,8 +547,10 @@ export async function setup(ctx: Plugin.Context, time = clock) {
     if (!live(id, run)) return
     return change(id, async () => {
       if (!live(id, run) || run.rest || revision !== run.revision) return
-      const pass = lastPass(messages ?? [])
+      // The native success event can arrive on either side of the compaction hook.
+      const pass = lastPass(messages ?? [], !!run.completedStep && run.completedStep === run.compactedStep)
       if (pass.id && pass.id === run.lastReply) return
+      run.completedStep = run.compactedStep = undefined
       run.lastReply = pass.id
       run.revision++
       run.window.lastActivity = time.now()
@@ -642,11 +665,15 @@ export async function setup(ctx: Plugin.Context, time = clock) {
       }
       if (event.type === "session.tool.input.started" || event.type === "session.tool.success" || event.type === "session.tool.failed") {
         if (!run || !live(id, run) || run.rest) continue
+        if (event.type === "session.tool.success" && event.data.metadata?.status !== "running") {
+          run.completedStep = event.data.assistantMessageID
+        }
         activity(id, run, event.type === "session.tool.input.started"
           ? (event.data.name === "shell" ? "Running shell" : "Running tools") : "Working")
         continue
       }
       if (event.type === "session.inbox.enqueued") {
+        if (run && event.data.item.type !== "move") run.completedStep = run.compactedStep = undefined
         if (run && live(id, run) && event.data.item.type === "user") supersede(id, run)
         continue
       }

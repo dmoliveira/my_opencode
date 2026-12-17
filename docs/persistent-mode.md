@@ -237,7 +237,10 @@ The model reports progress and ends a successful reply with a checkpoint:
   Monitor rests first. The plugin defers to the session's own running
   background work. When a background shell wakes the session, its zero-exit
   result counts as tool evidence if OpenCode can match it to the shell call
-  in this pass. A new user instruction or goal prompt starts a fresh pass.
+  in this pass. If automatic compaction removes a tool result before the
+  checkpoint, the plugin can still match its step ID to a successful tool
+  event. Summary text alone never counts. A new user instruction or goal
+  prompt starts a fresh pass.
 - `[persistent:wait 15m]` schedules one wake (minimum 5 minutes). No model
   calls are made by the plugin during rest. The next check uses tokens.
   If it would reach or exceed the deadline, no further check is scheduled.
