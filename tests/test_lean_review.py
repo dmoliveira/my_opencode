@@ -197,6 +197,63 @@ class ReviewTest(unittest.TestCase):
             self.assertIn(notice, output)
         self.assertIn("--- a/edit00", self.view("staged", "file", "2"))
 
+    def test_clipped_file_points_to_unseen_edits_in_the_same_scope(self):
+        path = self.repo / "config.py"
+        path.write_text("before = 0\n" + "unchanged\n" * 8 + "last = 0\n")
+        self.git("add", "--", path.name)
+        self.git("commit", "-qm", "base")
+        path.write_text("first = 1\n" * 180 + "unchanged\n" * 8 + "last = 1\n")
+        self.git("add", "--", path.name)
+        path.write_text("unstaged = True\n")
+        preview = self.view("staged")
+        self.assertNotIn("+last = 1", preview)
+        self.assertIn("next: /review staged file 1 hunk 2]", preview)
+        self.assertIn("+last = 1", self.view("staged", "file", "1", "hunk", "2"))
+
+        (self.repo / "a").write_text("another file\n")
+        self.git("add", "--", "a")
+        self.git("commit", "-qm", "change")
+        sha = self.git("rev-parse", "HEAD")[:10]
+        partial = self.view("commit", sha, "file", "2")
+        command = partial.split("next: ")[1].split("]")[0]
+        self.assertEqual(command, f"/review commit {sha} file 2 hunk 2")
+        more = self.view(*command.split()[1:])
+        self.assertIn("+last = 1", more)
+        self.assertNotIn("unstaged", more)
+        self.assertNotIn("another file", more)
+
+    def test_clipped_file_does_not_suggest_replaying_a_giant_hunk_or_repeated_edits(self):
+        path = self.repo / "data"
+        path.write_text("row\n" * 300)
+        self.git("add", "--", path.name)
+        self.assertNotIn("next:", self.view("staged"))
+        self.git("commit", "-qm", "base")
+        path.write_text("changed\n" * 200 + "row\n" * 300 + "changed\n")
+        self.git("add", "--", path.name)
+        self.assertNotIn("next:", self.view("staged", "file", "1"))
+        self.assertIn("+changed", self.view("staged", "file", "1", "hunk", "2"))
+        # A plus sign after a Unicode line separator is still part of the
+        # context line, not a new edit in the second hunk.
+        context = "row\n" * 300 + "row\u2028+not an addition\n"
+        path.write_text(context)
+        self.git("add", "--", path.name)
+        self.git("commit", "-qm", "context")
+        path.write_text("changed\n" * 200 + context + "changed\n")
+        self.assertNotIn("next:", self.view())
+
+    def test_hunk_hint_looks_past_the_byte_cut_without_guessing_at_a_partial_line(self):
+        path = self.repo / "config"
+        path.write_text("old\n" + "same\n" * 8)
+        self.git("add", "--", path.name)
+        self.git("commit", "-qm", "base")
+        path.write_text("x" * 7520 + "\n" + "same\n" * 8 + "next edit\n")
+        preview = self.view()
+        self.assertNotIn("+next edit", preview)
+        self.assertIn("next: /review file 1 hunk 2]", preview)
+        self.assertIn("+next edit", self.view("file", "1", "hunk", "2"))
+        path.write_text("x" * 7520 + "\n" + "same\n" * 8 + "too long" * 1500 + "\n")
+        self.assertNotIn("next:", self.view())
+
     def test_balances_files_and_expands_only_the_selected_staged_hunk(self):
         source = self.repo / "z.py"
         source.write_text("old\n" + "unchanged\n" * 12 + "last\n")

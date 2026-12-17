@@ -29,6 +29,7 @@ GENERATED = re.compile(r"(^|/)(dist/|build/|vendor/|generated/|package-lock\.jso
 REVISION = r"(?:commit|since|lane) [a-fA-F0-9]{7,64}"
 SELECTION = r"(?:page [1-9]\d{0,5}|file [1-9]\d{0,5}(?: hunk [1-9]\d{0,5})?)"
 SELECTOR = rf"(?:{REVISION}|(?:(?:staged|branch|{REVISION}) )?{SELECTION})"
+HUNKS = re.compile(r"(?m)(?=^@@ -\d)")
 
 
 def git(*args: str, limit: int = PATH_LIMIT) -> bytes:
@@ -244,7 +245,7 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
                 raw = git(*diff, "--unified=1", "--patch", "--", path, limit=limit)
             incomplete |= len(raw) > limit
             text = raw[:limit].decode(errors="replace")
-            parts = re.split(r"(?m)(?=^@@ -\d)", text)
+            parts = HUNKS.split(text)
             hunks = parts[1:]
             if not hunks and not hunk:
                 # Mode-only changes or binary markers have no text hunks.
@@ -322,6 +323,30 @@ def excerpts(diff: list[str], files: list[tuple[int, str]], budget: int, count: 
                   f"{missing} known hunks omitted, {clipped} clipped"
                   + ("; scan capped, more may exist" if incomplete else "") + "]")
     return result
+
+
+def next_hunk(data: bytes, shown: list[str], file: tuple[int, str], budget: int, count: int) -> int | None:
+    """Suggest a later hunk only when it can show a complete, unseen edit."""
+    if b"\ndiff --git " in data:  # type change: don't treat another patch's headers as edits
+        return None
+    number, path = file
+    seen = set(shown)
+    # The first hunk would replay the start of the file. Reserve the
+    # selector's heading and line budget when checking later hunks.
+    parts = HUNKS.split(data.decode(errors="replace"))
+    for i, part in enumerate(parts[2:], 2):
+        room = budget - len(f"#{number} {json.dumps(path)} hunk {i} ...\n")
+        for row in part.splitlines(keepends=True)[:count - 1]:
+            # Neither the read cap nor a Unicode separator ends a Git line.
+            if not row.endswith("\n"):
+                break
+            line = row.rstrip("\r\n")
+            room -= len(line.encode()) + 1
+            if room < 0:
+                break
+            if line.startswith(("+", "-")) and line[1:].strip() and line not in seen:
+                return i
+    return None
 
 
 def preview(args: list[str]) -> str:
@@ -408,10 +433,13 @@ def preview(args: list[str]) -> str:
             summary.extend(excerpts(diff, selected, budget, count, hunk, {}))
             continue
         cached = {}
+        # A single tracked file already gets the whole preview. Look a
+        # little farther in the same Git read for a useful hunk selector.
+        follow = len(patches) == len(selected) == 1 and bool(diff) and (target is not None or page == pages)
         if diff and len(selected) > 1:
             data, cached = batch_patches(diff, [p for _, p in selected])
         elif diff:
-            data = git(*diff, "--unified=1", "--patch", "--", *(p for _, p in selected), limit=budget)
+            data = git(*diff, "--unified=1", "--patch", "--", selected[0][1], limit=8192 if follow else budget)
         else:
             data = b""
             for _, path in selected:
@@ -425,7 +453,11 @@ def preview(args: list[str]) -> str:
                 summary.extend(excerpts(diff, selected, budget, count, None, cached))
                 continue
             summary.extend(lines[:count])
-            summary.append("[partial preview: remaining lines or hunks omitted]")
+            if follow and (more := next_hunk(data, lines[:count], selected[0], budget, count)):
+                command = " ".join(["/review", *args, "file", str(selected[0][0]), "hunk", str(more)])
+                summary.append(f"[partial preview: clipped; next: {command}]")
+            else:
+                summary.append("[partial preview: remaining lines or hunks omitted]")
         else:
             summary.extend(lines)
     text = "\n".join(summary)
