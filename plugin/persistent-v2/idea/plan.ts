@@ -26,11 +26,26 @@ export function candidates(text: string, rows: Row[]): Candidate[] {
   const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])
   const query = words(text)
   for (const word of ["the", "for", "and", "with", "this", "that", "please", "add", "fix"]) query.delete(word)
-  return rows.map(({ id, title }) => ({
-    id, title: title.slice(0, 120),
-    score: [...words(title)].filter(word => query.has(word)).length,
-  })).filter(row => row.score > 0)
-    .sort((a, b) => b.score - a.score).slice(0, 5).map(({ id, title }) => ({ id, title }))
+  if (!query.size) return []
+  const frequency = new Map<string, number>()
+  const matches = []
+  for (const { id, title } of rows) {
+    const terms = words(title)
+    const shared = []
+    for (const word of terms) {
+      if (!query.has(word)) continue
+      shared.push(word)
+      frequency.set(word, (frequency.get(word) ?? 0) + 1)
+    }
+    if (shared.length) matches.push({ id, title, shared, length: terms.size })
+  }
+  // A word common to the whole queue says less than a distinctive one.
+  // Normalize by title length so broad descriptions don't win by volume.
+  return matches.map(({ id, title, shared, length }) => {
+    let score = 0
+    for (const word of shared.sort()) score += Math.log((rows.length + 1) / frequency.get(word)!)
+    return { id, title, score: score / Math.sqrt(length) }
+  }).sort((a, b) => b.score - a.score).slice(0, 5).map(({ id, title }) => ({ id, title: title.slice(0, 120) }))
 }
 
 export function prompt(idea: Idea, existing: Candidate[]) {

@@ -194,6 +194,27 @@ async function fixture(storage = new Map()) {
   return { tracker, storage, calls, writes, notices, status, model, unload, submit, send, turn, permission, session, prompts }
 }
 
+test("a specific format can reach triage past five generic export matches", async () => {
+  const f = await fixture()
+  f.tracker.rows = [
+    ...["PDF", "JSON", "XML", "HTML", "XLSX"].map((format, i) =>
+      ({ ...row, id: `task_${i + 1}`, title: `Export orders to ${format}` })),
+    row,
+  ]
+  f.model.answer = async () => JSON.stringify({ ...draft, matches: [row.id], tasks: [] })
+  expect(await f.send(text)).toContain("Already tracked: task_7")
+  expect(f.writes).toHaveLength(0)
+  const { existing } = JSON.parse(f.calls[0].prompt.split("\nData: ")[1])
+  expect(existing.map(item => item.id)).toEqual(["task_7", "task_1", "task_2", "task_3", "task_4"])
+  f.unload()
+})
+
+test("concentrated matches beat longer titles with the same keywords", () => {
+  const details = { ...row, id: "task_8", title: "Document CSV export for orders in the migration guide" }
+  const focused = { ...row, title: "Export orders as CSV" }
+  expect(candidates(text, [details, focused]).map(item => item.id)).toEqual([row.id, details.id])
+})
+
 test("uncertain writes replay the identical plan across reload without another model turn", async () => {
   const f = await fixture()
   f.tracker.apply = async plan => { f.writes.push(plan.value); throw Error("lost receipt") }
