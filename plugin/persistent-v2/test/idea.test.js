@@ -519,6 +519,43 @@ test("a decisive match skips the label queue; a later offer can still need it", 
   f.unload()
 })
 
+test.each(["rejected", "committed", "unreadable"])("failed automatic receipt: %s", async outcome => {
+  const f = await fixture()
+  f.tracker.rows = [row]
+  await f.send(row.title)
+  const set = f.storage.set.bind(f.storage)
+  const get = f.storage.get.bind(f.storage)
+  let attempted = false
+  f.storage.set = (key, value) => {
+    if (!key.startsWith("handled/")) return set(key, value)
+    attempted = true
+    if (outcome !== "rejected") set(key, value)
+    throw Error("private write failure")
+  }
+  f.storage.get = key => {
+    if (attempted && outcome === "unreadable" && key.startsWith("handled/")) throw Error("private read failure")
+    return get(key)
+  }
+  const first = await f.turn("done")
+  if (outcome === "rejected") {
+    expect(first).toBe("Continue.")
+    expect(f.notices.at(-1)).toContain("Kept task_7 for another checkpoint")
+  } else {
+    expect(first).toContain("oc pickup --task task_7")
+    expect(f.notices.at(-1)).toContain("Offered task_7")
+  }
+  expect(f.notices.join(" ")).not.toContain("private")
+  f.unload()
+
+  const next = await fixture(new Map(f.storage))
+  next.tracker.rows = [row]
+  const retry = await next.turn("done")
+  if (outcome === "rejected") expect(retry).toContain("oc pickup --task task_7")
+  else expect(retry).toBe("Continue.")
+  expect(await next.turn("done")).toBe("Continue.")
+  next.unload()
+})
+
 test.each(["open", "truncated", "closed", "P3"])("failed offer cleanup does not block the next idea: %s", async state => {
   const f = await fixture()
   const later = { ...row, id: "task_8", priority: "P2" }
