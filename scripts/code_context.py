@@ -419,7 +419,7 @@ class Page(NamedTuple):
                 best = i
         return best
 
-    def render(self, count: int, budget: int) -> bytes:
+    def render(self, count: int, budget: int, *, keep_clipped_owner: bool = True) -> bytes:
         if self.size(count) <= budget:
             return self.header.encode() + b"\n" + b"".join(self.rows[:count]) + self.more(count)
         output = bytearray(bounded(self.header, budget // 3) + b"\n")
@@ -440,13 +440,16 @@ class Page(NamedTuple):
                 return bytes(output) + self.more(i)
             elif self.anchor:
                 # Prefer the matching line over its context, even for a late hit on a wide line.
-                footer = b"\n[excerpt clipped]\n" + self.more(1)
+                footer = b"[excerpt clipped]\n" + self.more(1)
+                room = budget - len(output) - len(footer)
+                if keep_clipped_owner and self.matches and len(self.matches[0]) <= room:
+                    return bytes(output) + self.matches[0] + footer
                 prefix = f"{self.numbers[0]}: ".encode()
-                room = budget - len(output) - len(prefix) - len(footer)
+                room -= len(prefix) + 1
                 text, offset = self.anchor
                 if offset and len(text.encode()) > room:
                     text = "..." + text[offset:]
-                return bytes(output) + prefix + bounded(text, room) + footer
+                return bytes(output) + prefix + bounded(text, room) + b"\n" + footer
             else:
                 # Never point a caller back to the same oversized line.
                 more = f"; more: --line {self.numbers[1]}" if len(self.numbers) > 1 else ""
@@ -774,9 +777,11 @@ def render_pages(results: list[Page], limit: int, budget: int, *, whole: bool = 
             # Give only those unused bytes to longer excerpts, in one pass.
             chunks = [b""] * len(items)
             spare = 0
-            for i in sorted(range(len(items)), key=sizes.__getitem__):
+            order = sorted(range(len(items)), key=sizes.__getitem__)
+            for i in order:
                 room = budgets[i] + spare
-                chunks[i] = items[i].render(counts[i], room)
+                # An optional owner on a clipped donor could displace a later hit.
+                chunks[i] = items[i].render(counts[i], room, keep_clipped_owner=i == order[-1])
                 spare = room - len(chunks[i])
             return b"".join(chunks)
     return b"".join(item.render(count, portion)
