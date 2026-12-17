@@ -174,6 +174,11 @@ a plan or calls the model.
   with `/idea retry <ref>`. No need to retype the request.
 - **Pickup not confirmed:** check the session before retrying by task ID.
   An unavailable tracker at a checkpoint leaves the offer for a later pass.
+- **Could not save the offer:** the plugin confirmed that the automatic hint
+  had no delivery receipt. It kept the idea for a later checkpoint.
+- **Could not record delivery:** the session may already have the hint or
+  prompt. Check the session before retrying. If the receipt is unreadable,
+  the same hint can appear again.
 
 For every page and sidebar refresh, the plugin locates the store with
 `oc config --format json` and checks the session's read permission.
