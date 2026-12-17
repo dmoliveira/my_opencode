@@ -42,8 +42,12 @@ export async function goal(ctx: Plugin.Context, sessionID: string, signal: Abort
   catch { return undefined }
 }
 
+function readOnly(status?: Status) {
+  return (status?.access ?? status?.globalAccess) === "read-only"
+}
+
 export function continuous(status?: Status) {
-  return status?.state === "active" && status.mode === "continuous" && status.access !== "read-only"
+  return status?.state === "active" && status.mode === "continuous" && !readOnly(status)
 }
 
 export function opportunity(priority: string) {
@@ -51,7 +55,7 @@ export function opportunity(priority: string) {
 }
 
 export function feedback(task: { status: string; priority: string }, row: Row | undefined,
-                         link: Link | undefined, automatic: boolean) {
+                         link: Link | undefined, status?: Status) {
   if (task.status === "doing") return "In progress"
   if (task.status !== "not-started") return task.status
   if (!row || row.status !== task.status || row.priority !== task.priority) return "Readiness unknown · check oc queue"
@@ -60,7 +64,8 @@ export function feedback(task: { status: string; priority: string }, row: Row | 
   if (row.priority === "P3") return "Manual backlog"
   if (!link) return "Repo idea · manual here"
   if (link === "manual") return "Manual pickup"
-  return automatic ? opportunity(row.priority) : "Waiting · no active Continuous"
+  if (readOnly(status)) return "Waiting · Read-only"
+  return continuous(status) ? opportunity(row.priority) : "Waiting · no active Continuous"
 }
 
 // oc ranks by priority, readiness, unlock count and age. Never assume the

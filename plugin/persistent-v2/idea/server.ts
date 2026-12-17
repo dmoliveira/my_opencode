@@ -213,7 +213,7 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
       const local = rows.filter(row => associated.has(row.id))
       const next = local.find(row => row.ready && associated.get(row.id) === "waiting" && row.priority !== "P3")
         ?? local.find(row => row.ready) ?? local[0]
-      const line = next ? `${next.priority} ${next.id} · ${feedback(next, next, associated.get(next.id), continuous(await state))}`
+      const line = next ? `${next.priority} ${next.id} · ${feedback(next, next, associated.get(next.id), await state)}`
         : "No session ideas in the open queue"
       notice(id, `${summary}\n${line} · /idea pending`)
     } catch (error) {
@@ -259,7 +259,7 @@ export async function setup(ctx: Plugin.Context, connect = openStore) {
       if (!row || !taskID(row.id)) return notice(id, target
         ? "No such open idea in the ranked queue. Check /idea pending."
         : "No new ready ideas here. Use /idea pending, then /idea pickup task_123 for a specific idea.")
-      if (!row.ready) return notice(id, `${row.id} · ${feedback(row, row, associated.get(row.id), false)}`)
+      if (!row.ready) return notice(id, `${row.id} · ${feedback(row, row, associated.get(row.id))}`)
       const [info, state] = await Promise.all([ctx.session.get({ sessionID: id }, { signal: request }), goal(ctx, id, request)])
       if (info.parentID || info.revert || info.time.archived || info.location.directory !== directory) {
         throw new IdeaError("Session changed. Check /idea pending in the original session.")

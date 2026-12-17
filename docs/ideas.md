@@ -244,6 +244,10 @@ isn't a claim. Automatic handoff never starts an execution, wakes a resting
 goal or changes the current worktree binding. Normal sessions, Goal and
 Monitor use manual pickup. Unoffered tasks remain in Codememory.
 
+**Waiting · Read-only** means the session cannot run `oc pickup`. The idea
+stays pending for a later eligible checkpoint. A session's
+[permission mode](persistent-mode.md#session-permissions) overrides the global choice.
+
 **Explicit pickup starts a main-agent turn.** Use it when the session is idle
 and no goal is active or resting. The command checks write and read access,
 rechecks the ranked queue and sends an ID-based prompt. It never sends the

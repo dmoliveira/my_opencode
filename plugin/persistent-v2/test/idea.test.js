@@ -335,6 +335,26 @@ test("manual P3 pickup survives a failed prompt and reload, without a second aut
   next.unload()
 })
 
+test("Read-only keeps an idea pending until the session can act on it", async () => {
+  const f = await fixture()
+  f.tracker.rows = [row]
+  await f.send(row.title)
+
+  f.status.globalAccess = "read-only"
+  expect(await f.send("status")).toContain("Waiting · Read-only")
+  expect(await f.turn("done")).toBe("Continue.")
+  f.status.globalAccess = "full"
+  f.status.access = "read-only"
+  expect(await f.turn("done")).toBe("Continue.")
+
+  f.status.globalAccess = "read-only"
+  f.status.access = "auto"
+  expect(await f.send("status")).toContain("Next verified milestone")
+  expect(await f.turn("done")).toContain("oc pickup --task task_7")
+  expect(await f.turn("done")).toBe("Continue.")
+  f.unload()
+})
+
 test("a failed checkpoint preserves its pointer and passive reads never turn asks into prompts", async () => {
   const f = await fixture()
   const evaluation = { action: "read", effect: "ask", metadata: { codememoryPassive: true } }
