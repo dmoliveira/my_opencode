@@ -1847,6 +1847,41 @@ scripts/code_context.py`):
 | `impact scripts/bounded_subprocess.py --scope scripts` | 193.32 ms | 165.71 ms |
 | `symbol importing_tests --scope scripts` | 62.88 ms | 57.00 ms |
 
+### Python package imports
+
+`import pkg.client` loads `pkg/__init__.py`. At `3c96cf53`, both
+`impact` and `check-changed` could miss that dependency. In a disposable
+checkout, the initializer divided by a value from the edited script.
+Setting the value to zero left its named test green. The updated selector
+also ran the two submodule clients, caught both failures and excluded the
+unrelated test. Both selectors passed a valid edit.
+
+| Explicit importer → file pairs | Before | After | Unrelated matches |
+| --- | ---: | ---: | ---: |
+| 48 synthetic clients, 5 initializers | 20/67 | 67/67 | 4 → 0 |
+| Same clients, 4 ordinary modules | 30/30 | 30/30 | 0 → 0 |
+| 298 standard-library files, 23 initializers | 128/224 | 224/224 | 0 → 0 |
+
+The synthetic reference ran each import on Python 3.12.16 and inspected
+the modules it loaded. The independent sample replayed 542 explicit
+imports from 14 standard-library trees against empty files in the same
+package layout. Each client counted once per initializer, excluding
+self-imports. This tests import paths, not runtime branches or dynamic
+loads.
+
+The initial fix (`4644407c`) did extra parsing. Sharing the checker's
+import-name filter with `impact` kept all 1,028 importer/file pairs from
+an unfiltered AST walk of 255 repository and 298 library files. In 12
+alternating rounds of eight `impact` commands, all 96 output pairs were
+byte-identical. The median paired time per round fell 5.54% including
+Python startup. `bounded_subprocess.py --scope scripts` rose 2.32%.
+
+Against `3c96cf53`, four in-process repository queries parsed 38 → 26
+files in total and took 15.59% less time. The `email`, `xml` and `asyncio`
+initializer queries found 32 more clients and took 9.50% longer.
+Two `importing_tests` queries selected the same tests and took 3.48%
+longer. These are median paired changes over 12 alternating rounds.
+
 ### Python identifier coverage
 
 Python normalizes identifiers before recording them in the AST. A search

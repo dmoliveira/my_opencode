@@ -37,6 +37,9 @@ Repository tags and OpenCode CLI versions are independent.
   centered in the saved layout, including small parts and off-center designs.
 - **Fixed:** The file browser in [editable Blender scenes](docs/asset-tools.md#3d-scenes)
   now points to the project folder instead of saving a temporary export path.
+- **Fixed:** `impact` and [targeted checks](docs/lean-tools.md#how-python-tests-are-selected)
+  now find Python clients that load a package's `__init__.py` by importing
+  one of its submodules.
 - **Improved:** The [WAV mixer](docs/asset-tools.md#mixing-a-soundtrack)
   now applies volume changes once per clip in a sequence, making long
   repeats faster while preserving the balance between tracks.
