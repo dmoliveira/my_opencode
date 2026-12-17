@@ -22,6 +22,9 @@ export function parseIdea(input: string): Idea {
   return { text: body, priority: choice }
 }
 
+// Compare simple -s and -ing variants on long enough English words.
+const stem = (word: string) => /[siu]s$/.test(word) ? word : word.replace(/^([a-z]{4,})(?:ing|s)$/, "$1")
+
 export function candidates(text: string, rows: Row[]): Candidate[] {
   const limit = 5
   const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])
@@ -29,10 +32,12 @@ export function candidates(text: string, rows: Row[]): Candidate[] {
   for (const word of ["the", "for", "and", "with", "this", "that", "please", "add", "fix"]) query.delete(word)
   if (!query.size) return []
   const matches = []
+  const unmatched = []
   for (const { id, title } of rows) {
     const terms = words(title)
     const shared = [...terms].filter(word => query.has(word))
     if (shared.length) matches.push({ id, title, shared, extra: terms.size - shared.length, score: shared.length })
+    else if (matches.length < limit && query.size > 1) unmatched.push({ id, title, terms })
   }
   // Keep overlap order when every match fits. At the cutoff, favor distinctive
   // words and penalize only the words outside the query.
@@ -48,8 +53,17 @@ export function candidates(text: string, rows: Row[]): Candidate[] {
       match.score = score / Math.sqrt(1 + match.extra)
     }
   }
-  return matches.sort((a, b) => b.score - a.score).slice(0, limit)
-    .map(({ id, title }) => ({ id, title: title.slice(0, 120) }))
+  const selected: Candidate[] = matches.sort((a, b) => b.score - a.score).slice(0, limit)
+  // Use a spare slot only when two distinct roots identify a single other title.
+  if (selected.length < limit && unmatched.length) {
+    const stems = new Set(Array.from(query, stem))
+    const related = unmatched.filter(({ terms }) => {
+      const hits = new Set(Array.from(terms, stem).filter(word => stems.has(word)))
+      return hits.size >= 2
+    })
+    if (related.length === 1) selected.push(related[0])
+  }
+  return selected.map(({ id, title }) => ({ id, title: title.slice(0, 120) }))
 }
 
 export function prompt(idea: Idea, existing: Candidate[]) {

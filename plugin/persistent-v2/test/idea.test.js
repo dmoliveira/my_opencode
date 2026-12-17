@@ -230,6 +230,20 @@ test("common words still count when nearly every task concerns order exports", (
   expect(candidates("Please export orders as PDF", rows)[0].id).toBe("task_50")
 })
 
+test("two word variants can suggest the missing part of an idea after literal matches", () => {
+  const idea = "Support shortcut keys for zooming and hide empty folders"
+  const zoom = { ...row, title: "Add keyboard shortcuts for zoom" }
+  const folders = { ...row, id: "task_8", title: "Hide empty folders" }
+  const noise = { ...row, id: "task_9", title: "Improve zoom controls" }
+  const ids = rows => candidates(idea, rows).map(item => item.id)
+  expect(ids([zoom, noise, folders])).toEqual([folders.id, zoom.id])
+  expect(ids([noise, folders])).toEqual([folders.id])
+  expect(ids([zoom, folders, { ...noise, title: "Remove zoom shortcuts" }])).toEqual([folders.id])
+  const full = Array.from({ length: 5 }, (_, i) => ({ ...folders, id: `task_${i + 1}` }))
+  expect(ids([zoom, ...full])).toEqual(full.map(t => t.id))
+  expect(candidates("Exporting reports", [{ ...row, title: "Export exports" }])).toEqual([])
+})
+
 test("uncertain writes replay the identical plan across reload without another model turn", async () => {
   const f = await fixture()
   f.tracker.apply = async plan => { f.writes.push(plan.value); throw Error("lost receipt") }

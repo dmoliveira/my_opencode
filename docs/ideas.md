@@ -213,6 +213,8 @@ failed before **Captured**, resend the idea after fixing setup.
   Among the first 200 ranked open tasks, an exact title match (ignoring
   case) also reuses the task directly. Otherwise, `/idea` gives more
   weight to words that distinguish a task from others in the queue.
+  If there's room and exactly one other title matches on two distinct
+  words through simple `-s` or `-ing` variations, Luna sees it too.
   Luna decides which of the suggested titles cover the requested work.
   A conflicting title rejects the batch rather than partly writing it.
 - After success, only task ID pointers remain for handoff and `/tasks session`.
