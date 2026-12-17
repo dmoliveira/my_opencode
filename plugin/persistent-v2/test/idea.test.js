@@ -194,6 +194,42 @@ async function fixture(storage = new Map()) {
   return { tracker, storage, calls, writes, notices, status, model, unload, submit, send, turn, permission, session, prompts }
 }
 
+test("a specific format can reach triage past five generic export matches", async () => {
+  const f = await fixture()
+  f.tracker.rows = [
+    ...["PDF", "JSON", "XML", "HTML", "XLSX"].map((format, i) =>
+      ({ ...row, id: `task_${i + 1}`, title: `Export orders to ${format}` })),
+    row,
+  ]
+  f.model.answer = async () => JSON.stringify({ ...draft, matches: [row.id], tasks: [] })
+  expect(await f.send(text)).toContain("Already tracked: task_7")
+  expect(f.writes).toHaveLength(0)
+  const { existing } = JSON.parse(f.calls[0].prompt.split("\nData: ")[1])
+  expect(existing.map(item => item.id)).toEqual(["task_7", "task_1", "task_2", "task_3", "task_4"])
+  f.unload()
+})
+
+test("a focused title wins a scarce slot without reordering suggestions that all fit", () => {
+  const guides = Array.from({ length: 5 }, (_, i) => ({
+    ...row, id: `task_${i + 1}`, title: `Document CSV export for orders in guide ${i + 1}`,
+  }))
+  const focused = { ...row, title: "Export orders as CSV" }
+  const unrelated = { ...row, id: "task_8", title: "Update translations" }
+  const ids = rows => candidates(text, rows).map(item => item.id)
+  expect(ids([...guides.slice(0, 4), focused, unrelated])).toEqual(["task_1", "task_2", "task_3", "task_4", row.id])
+  expect(ids([...guides, focused])).toEqual([row.id, "task_1", "task_2", "task_3", "task_4"])
+})
+
+test("common words still count when nearly every task concerns order exports", () => {
+  const titles = [
+    "Print PDF", "Edit PDF", "Merge PDF", "Preview PDF", "Upload PDF",
+    ...Array.from({ length: 44 }, (_, i) => `Export orders from warehouse ${i + 1}`),
+    "Export orders as PDF files",
+  ]
+  const rows = titles.map((title, i) => ({ ...row, id: `task_${i + 1}`, title }))
+  expect(candidates("Please export orders as PDF", rows)[0].id).toBe("task_50")
+})
+
 test("uncertain writes replay the identical plan across reload without another model turn", async () => {
   const f = await fixture()
   f.tracker.apply = async plan => { f.writes.push(plan.value); throw Error("lost receipt") }

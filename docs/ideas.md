@@ -210,7 +210,10 @@ failed before **Captured**, resend the idea after fixing setup.
   an epic for multiple tasks and dependencies. Tasks carry the `idea` label.
   A match reuses the ID without changing the existing priority or lifecycle.
 - Repeating identical text checks its fingerprint before calling Luna.
-  Nearby matches are best effort over the first 200 ranked open tasks.
+  Among the first 200 ranked open tasks, an exact title match (ignoring
+  case) also reuses the task directly. Otherwise, `/idea` gives more
+  weight to words that distinguish a task from others in the queue.
+  Luna decides which of the suggested titles cover the requested work.
   A conflicting title rejects the batch rather than partly writing it.
 - After success, only task ID pointers remain for handoff and `/tasks session`.
   Use `/pickup task_123` for details, `/pickup next` to review the project

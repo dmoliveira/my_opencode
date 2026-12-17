@@ -7,6 +7,10 @@ Repository tags and OpenCode CLI versions are independent.
 
 ## Unreleased
 
+- **Improved:** [`/idea`](docs/ideas.md#what-gets-saved) gives distinctive
+  words more weight when choosing five open tasks for Luna to consider.
+  For example, an existing CSV export is easier to find in a queue full
+  of export requests for other formats.
 - **Fixed:** [Persistent mode](docs/persistent-mode.md#how-it-works) honors
   stop acknowledgements and pauses for input even when a background job
   is still running. Its result can no longer restart the timed goal.

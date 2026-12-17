@@ -23,14 +23,33 @@ export function parseIdea(input: string): Idea {
 }
 
 export function candidates(text: string, rows: Row[]): Candidate[] {
+  const limit = 5
   const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])
   const query = words(text)
   for (const word of ["the", "for", "and", "with", "this", "that", "please", "add", "fix"]) query.delete(word)
-  return rows.map(({ id, title }) => ({
-    id, title: title.slice(0, 120),
-    score: [...words(title)].filter(word => query.has(word)).length,
-  })).filter(row => row.score > 0)
-    .sort((a, b) => b.score - a.score).slice(0, 5).map(({ id, title }) => ({ id, title }))
+  if (!query.size) return []
+  const matches = []
+  for (const { id, title } of rows) {
+    const terms = words(title)
+    const shared = [...terms].filter(word => query.has(word))
+    if (shared.length) matches.push({ id, title, shared, extra: terms.size - shared.length, score: shared.length })
+  }
+  // Keep overlap order when every match fits. At the cutoff, favor distinctive
+  // words and penalize only the words outside the query.
+  if (matches.length > limit) {
+    const frequency = new Map<string, number>()
+    for (const { shared } of matches) {
+      for (const word of shared) frequency.set(word, (frequency.get(word) ?? 0) + 1)
+    }
+    for (const match of matches) {
+      let score = 0
+      // Sum in the same order so equivalent titles keep their queue order.
+      for (const word of match.shared.sort()) score += Math.log((rows.length + 1) / frequency.get(word)!)
+      match.score = score / Math.sqrt(1 + match.extra)
+    }
+  }
+  return matches.sort((a, b) => b.score - a.score).slice(0, limit)
+    .map(({ id, title }) => ({ id, title: title.slice(0, 120) }))
 }
 
 export function prompt(idea: Idea, existing: Candidate[]) {
