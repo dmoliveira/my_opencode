@@ -1,4 +1,4 @@
-const groups = document.querySelectorAll(".commands section");
+const groups = [...document.querySelectorAll(".commands section")];
 const filters = document.querySelector(".filters");
 const search = document.querySelector(".search input");
 const results = document.querySelector(".results");
@@ -24,7 +24,7 @@ function render() {
     group.hidden = query ? !group.querySelector("li:not([hidden])") : group !== selected;
   });
   results.textContent = !query ? "" : count
-    ? `${count} matching command${count === 1 ? "" : "s"}`
+    ? `${count} match${count === 1 ? "" : "es"}`
     : "No matches. Try “review”, “task” or “cache”.";
 }
 
@@ -35,7 +35,7 @@ async function copy(code) {
   } catch {
     // Local files and restricted browsers may not have clipboard permission.
     window.getSelection().selectAllChildren(code);
-    statusMessage.textContent = "Command selected. Copy with Ctrl+C or ⌘C.";
+    statusMessage.textContent = "Text selected. Copy with Ctrl+C or ⌘C.";
   }
   clearTimeout(clearStatus);
   clearStatus = setTimeout(() => { statusMessage.textContent = ""; }, 2500);
@@ -59,4 +59,16 @@ groups.forEach(group => {
 });
 search.addEventListener("input", render);
 search.parentElement.hidden = false;
-render();
+
+// A fragment can point to a group hidden by the current filter or search.
+function showLinkedGroup() {
+  const group = groups.find(item => item.id && location.hash === `#${item.id}`);
+  if (group) {
+    selected = group;
+    search.value = "";
+  }
+  render();
+  if (group) filters.scrollIntoView();
+}
+window.addEventListener("hashchange", showLinkedGroup);
+showLinkedGroup();

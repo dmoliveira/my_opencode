@@ -12,6 +12,7 @@ the example path with the absolute path to a checkout you plan to keep.
 
 ```jsonc
 {
+  "$schema": "https://opencode.ai/config.json",
   "skills": ["/absolute/path/to/my_opencode/optional/skills/studio/games"]
 }
 ```
@@ -29,6 +30,9 @@ of these skills. No new permissions, provider or plugin are required for
 discovery.
 
 ## Try it
+
+[Copy a skill mention from the field guide](https://dmoliveira.github.io/my_opencode/#studio-skills)
+and add a request like one of these:
 
 | Group | Mention | Example request |
 | --- | --- | --- |
