@@ -1,15 +1,14 @@
 """Bounded read of the SQLite store selected by oc config (oc 0.3.1)."""
 
-from contextlib import closing
-from datetime import datetime
 import json
-from pathlib import Path
 import re
 import sqlite3
 import sys
+from datetime import datetime
 
-
-IDEA = "exists (select 1 from json_each(t.labels) where value = 'idea')"
+# Only skip JSON expansion for the store's canonical empty array.
+IDEA = """case when t.labels = '[]' then 0
+          else exists (select 1 from json_each(t.labels) where value = 'idea') end"""
 STATES = ("doing", "blocked", "not-started", "done", "failed", "canceled")
 
 
@@ -120,18 +119,32 @@ def read(db, request):
             sys.exit(10)
         if status not in STATES:
             sys.exit(10)
-        rows.append(dict(id=task, title=clip(title, 140), description=clip(description, 220),
-                         priority=priority, status=status, opened=timestamp(opened),
-                         started=timestamp(started), closed=timestamp(closed)))
+        rows.append({
+            "id": task, "title": clip(title, 140), "description": clip(description, 220),
+            "priority": priority, "status": status, "opened": timestamp(opened),
+            "started": timestamp(started), "closed": timestamp(closed),
+        })
     return {"rows": rows, "more": False}
 
 
 if __name__ == "__main__":
     request = json.load(sys.stdin)
-    uri = Path(request["database"]).as_uri() + "?mode=ro"
     try:
-        with closing(sqlite3.connect(uri, uri=True, timeout=0.4)) as db:
+        # A running server can still send a path until its plugin reloads.
+        if "uri" in request:
+            uri = request["uri"]
+        else:
+            from pathlib import Path
+
+            uri = Path(request.get("database")).as_uri()
+        # Only this reader supplies SQLite options.
+        if not isinstance(uri, str) or not uri.startswith("file:///") or "?" in uri or "#" in uri:
+            sys.exit(10)
+        db = sqlite3.connect(uri + "?mode=ro", uri=True, timeout=0.4)
+        try:
             print(json.dumps(read(db, request), ensure_ascii=False))
+        finally:
+            db.close()
     except (TypeError, ValueError):
         sys.exit(10)
     except sqlite3.Error as error:

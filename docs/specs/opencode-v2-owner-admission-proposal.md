@@ -2,8 +2,8 @@
 
 Status: **design proposal only**. This document does not implement or activate a
 guard, qualify a profile, or grant dependency authority. The measured V2 profile
-remains **UNQUALIFIED**, with authority `disabled-unqualified`. The separately
-documented [Python/uv workflow](../dependency-security-workflow.md) is unchanged.
+remains **UNQUALIFIED**, with authority `disabled-unqualified`. The former
+[Python/uv workflow](../dependency-security-workflow.md) was specific to OpenCode 1.x.
 
 The [isolated profile measurement](opencode-v2-dependency-profile.md) observed a
 fresh native call execute after an owned wrapper was disposed. A captured-call

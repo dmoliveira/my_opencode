@@ -87,8 +87,8 @@ then `/check local`. Run the branch check before delivery.
 then `main`, then `HEAD`, without fetching. It skips empty whitespace ranges,
 selects docs checks, Python tests and affected plugin packages, and uses
 already-installed dependencies. Unmapped changes and shared configuration
-trigger `make validate`. Installer and command catalog changes also run
-`make selftest`.
+trigger `make validate`. Changes to `opencode.json` or `scripts/selftest.py`
+also run `make selftest`.
 
 ### Read the result
 

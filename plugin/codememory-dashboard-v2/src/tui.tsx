@@ -10,7 +10,7 @@ import {
   type DashboardSnapshot,
 } from "./provider.ts"
 
-const SUPPORTED_OPENCODE_VERSIONS: ReadonlySet<string> = new Set(["2.4.3"])
+const SUPPORTED_OPENCODE_VERSIONS: ReadonlySet<string> = new Set(["2.4.3", "2.5.1"])
 const PANEL_NAME = "my_opencode.codememory-dashboard"
 const OPEN_COMMAND_ID = "my_opencode.codememory-dashboard.open"
 const CLOSE_COMMAND_ID = "my_opencode.codememory-dashboard.close"

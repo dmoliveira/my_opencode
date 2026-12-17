@@ -25,19 +25,27 @@ IMAGE = 'return tools.assets.image({path:"assets/hero.png",prompt:"' + PROMPT + 
 SEARCH = 'return search({namespace:"assets"})'
 LOOKUP = 'return search("assets.image")'
 TERMS = {
-    "image": ["icon", "sprite", "illustration"],
-    "sound": ["melody", "chime", "loop", "bell", "sine", "chip", "pluck"],
-    "sfx": ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind"],
-    "mix": ["mixer", "soundtrack"],
+    "image": ["icon", "sprite", "illustration", "logo", "texture"],
+    "sound": ["melody", "chime", "loop", "bell", "sine", "chip", "pluck", "jingle", "make a tune"],
+    "sfx": ["click", "pop", "coin", "thud", "footstep", "whoosh", "rain", "wind", "ambience", "ambient audio"],
+    "mix": ["mixer", "soundtrack", "repeat", "join", "gap", "combine WAV", "sequence"],
+    "model": ["units", "mm"],
     "json": ["manifest", "playlist", "dataset"],
 }
 if sys.platform == "darwin" and Path("/usr/bin/say").is_file():
-    TERMS["speech"] = ["TTS", "narration", "voiceover"]
+    TERMS["speech"] = ["TTS", "narration", "voiceover", "speak"]
 FIND = ("return " + json.dumps([q for group in TERMS.values() for q in group])
         + ".map(q=>search(q).items[0]?.path)")
 BAD_PRESETS = ('return (await Promise.allSettled(['
                'tools.assets.sound({path:"assets/bad-tone.wav",notes:"C4",tone:"kazoo"}),'
                'tools.assets.sfx({path:"assets/bad-fx.wav",effect:"glitter"})'
+               '])).map(x=>String(x.reason))')
+BAD_OPTIONS = ('return (await Promise.allSettled(['
+               'tools.assets.image({path:"assets/bad-edit.png",prompt:"Private edit",'
+               'reference:"logo.png",size:"1536x1024"}),'
+               'tools.assets.image({path:"assets/bad-size.png",prompt:"New logo",size:null}),'
+               'tools.assets.sound({path:"assets/bad-default.wav",notes:"E4",tone:null}),'
+               'tools.assets.model({path:"assets/bad.sculta",scene:"s=box(1,1,1)",engine:null})'
                '])).map(x=>String(x.reason))')
 BY_PURPOSE = ('return ["chime","rain","manifest"].flatMap(query=>'
               'search({namespace:"assets",query,limit:1}).items)')
@@ -49,6 +57,33 @@ SPEECH_LOOKUP = 'return search("assets.speech")'
 MIX_LOOKUP = 'return search("assets.mix")'
 MIX = ('return tools.assets.mix({path:"assets/mix.wav",tracks:['
        '{path:"clips/bed.wav",gain:0.25},{path:"clips/cue.wav",at:0.5}]})')
+REPEAT = MIX.replace("gain:0.25", "gain:0.25,repeat:24")
+SEQUENCE = ('return tools.assets.mix({path:"assets/mix.wav",tracks:['
+            '{path:"clips/cue.wav",repeat:2},{path:"clips/bed.wav",after:0.1}]})')
+# The absolute-time workflow needs the duration of the existing cue.
+PROBE = """python3 -I -c 'import wave; w=wave.open("clips/cue.wav"); print(w.getnframes()/w.getframerate())'"""
+MEASURED = SEQUENCE.replace("after:0.1", "at:0.5")
+BAD_REPEATS = ('return (await Promise.allSettled([0,1.5,"3",null].map((repeat,i)=>tools.assets.mix({'
+               'path:`assets/bad-${i}.wav`,tracks:[{path:"clips/bed.wav",repeat}]})))).map(x=>x.status)')
+BAD_NUMBERS = [
+    'tools.assets.sound({path:"assets/bad-bpm.wav",notes:"G4",bpm:null})',
+    'tools.assets.sfx({path:"assets/bad-duration.wav",effect:"pop",seconds:NaN})',
+    'tools.assets.sfx({path:"assets/bad-seed.wav",effect:"click",seed:"7"})',
+    'tools.assets.mix({path:"assets/bad-start.wav",tracks:[{path:"clips/cue.wav",at:Infinity}]})',
+    'tools.assets.mix({path:"assets/bad-gain.wav",tracks:[{path:"clips/cue.wav",gain:null}]})',
+    'tools.assets.mix({path:"assets/bad-volume.wav",tracks:[{path:"clips/cue.wav",volume:0.1}]})',
+    'tools.assets.mix({path:"assets/bad-gap.wav",tracks:[{path:"clips/cue.wav"},{path:"clips/bed.wav",after:null}]})',
+    'tools.assets.mix({path:"assets/bad-delay.wav",tracks:[{path:"clips/cue.wav"},{path:"clips/bed.wav",after:"0"}]})',
+]
+if "speech" in TERMS:
+    BAD_NUMBERS.append('tools.assets.speech({path:"assets/bad-rate.wav",text:"Test.",wpm:"180"})')
+CHECK_NUMBERS = "return (await Promise.allSettled([" + ",".join(BAD_NUMBERS) + "])).map(x=>x.status)"
+# Before per-track repeats, 24 plays and a cue need an intermediate WAV
+# to stay within 16 tracks. Both workflows fit in one execute call.
+STAGED = ('const bed=await tools.assets.mix({path:"assets/bed.wav",'
+          'tracks:Array.from({length:12},(_,at)=>({path:"clips/bed.wav",at}))});'
+          'return tools.assets.mix({path:"assets/mix.wav",tracks:['
+          '{path:bed,gain:0.25},{path:bed,gain:0.25,at:12},{path:"clips/cue.wav",at:0.5}]})')
 MIX_SHELL = ("ffmpeg -nostdin -n -v error -i clips/bed.wav -i clips/cue.wav -filter_complex "
              "'[0]volume=0.25[b];[1]adelay=500[c];[b][c]amix=inputs=2:normalize=0' "
              "-ar 22050 -ac 1 -c:a pcm_s16le assets/mix.wav")
@@ -57,6 +92,9 @@ LAMP = """base=cyl(.36,.1,at=(0,0,.05)) | color(.1,.28,.43)
 stem=cyl(.04,.8,at=(0,0,.5)) | color(.7,.4,.1)
 shade=cone(.4,.2,.4,at=(0,0,1.1)) | color(1,.63,.16)"""
 MODEL = 'return tools.assets.model({path:"assets/lamp.glb",scene:`' + LAMP + '`})'
+GLOBE_MODEL = MODEL.replace("cone(.4,.2,.4,", "sphere(.4,")
+MICRO_MODEL = MODEL.replace(LAMP, 'units("um")\n' + LAMP)
+TINY_OFFSET = MODEL.replace(".4,at=(0,0,1.1)", ".000004,at=(0,0,.000001)")
 MODEL_LOOKUP = 'return search("assets.model")'
 VIEW_LOOKUP = 'return ["3D","mesh","PNG preview","quad"].map(q=>search(q).items[0]?.path)'
 MODEL_SHELL = f"sculta eval --strict --no-fs --scene --out assets/lamp.glb - <<'SCENE'\n{LAMP}\nSCENE"
@@ -68,6 +106,7 @@ SPRITE = 'return tools.assets.model({path:"assets/lamp.png",scene:"@' + SOURCE +
 SPRITE_SHEET = SPRITE.replace("transparent:true", 'transparent:true,view:"quad"')
 BAD_SPRITE = ('return (await Promise.allSettled(['
               'tools.assets.model({path:"assets/bad.png",scene:"s=sphere(1)",transparent:true}),'
+              'tools.assets.model({path:"assets/bad-flag.png",scene:"s=sphere(1)",transparent:"false"}),'
               'tools.assets.model({path:"assets/bad.glb",scene:"s=sphere(1)",engine:"guess"})'
               '])).map(x=>String(x.reason))')
 ANGLES = ('const paths=[];for(const view of ["front","right","top","iso"]) '
@@ -111,7 +150,7 @@ def respond(index, command):
         item.update(id="msg_done", type="message", role="assistant",
                     content=[{"type": "output_text", "text": "Done.", "annotations": []}])
         field, delta, kind = "content", "Done.", "output_text"
-    elif command == READ_MODEL or command.startswith(("codex-image", "sculta ", "ffmpeg ")):
+    elif command in (READ_MODEL, PROBE) or command.startswith(("codex-image", "sculta ", "ffmpeg ")):
         name, args = ("read", {"path": SOURCE}) if command == READ_MODEL else ("shell", {"command": command})
         item.update(id=f"fc_{index}", type="function_call", name=name, call_id=call, arguments=encode(args))
         field, delta, kind = "arguments", item["arguments"], "function_call_arguments"
@@ -129,17 +168,45 @@ def respond(index, command):
     return "".join(f"event: {e['type']}\ndata: {encode(e)}\n\n" for e in events).encode()
 
 
-def check_lamp(file):
+def check_lamp(file, *, width=0.8, height=1.1):
     data = file.read_bytes()
     assert data[:8] == b"glTF\x02\0\0\0"
     doc = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
     nodes = {node["name"]: node for node in doc["nodes"]}
     assert set(nodes) == {"base", "stem", "shade"}
-    shade = doc["meshes"][nodes["shade"]["mesh"]]["primitives"][0]
+    node = nodes["shade"]
+    shade = doc["meshes"][node["mesh"]]["primitives"][0]
     color = doc["materials"][shade["material"]]["pbrMetallicRoughness"]["baseColorFactor"]
     assert math.dist(color, [1, 0.35469, 0.02198, 1]) < 0.001, color
     positions = doc["accessors"][shade["attributes"]["POSITION"]]
-    assert math.isclose(positions["max"][0] - positions["min"][0], 0.8, abs_tol=0.0001)
+    scale = node.get("scale", [1, 1, 1])
+    span = (positions["max"][0] - positions["min"][0]) * scale[0]
+    center = (positions["min"][1] + positions["max"][1]) * scale[1] / 2  # GLB is Y-up.
+    center += node.get("translation", [0, 0, 0])[1]
+    assert math.isclose(span, width, rel_tol=0.0001), span
+    assert math.isclose(center, height, rel_tol=0.0001), center
+
+
+def check_layout(blender, root):
+    """Reopen the saved lamp and project its vertices into a wide editor."""
+    check = """
+import bpy
+space = next(a.spaces.active for a in bpy.context.screen.areas if a.type == "VIEW_3D")
+view = space.region_3d
+assert view.view_perspective == "ORTHO", "missing isometric layout"
+rotation = view.view_rotation.inverted()
+points = [rotation @ (obj.matrix_world @ v.co - view.view_location)
+          for obj in bpy.context.scene.objects for v in obj.data.vertices]
+height = view.view_distance * 36 / space.lens  # 2:1 orthographic viewport
+assert all(abs(p.x) < height and abs(p.y) < height / 2 for p in points), "lamp outside view"
+assert max(p.y for p in points) - min(p.y for p in points) > height / 2, "lamp too small"
+"""
+    result = subprocess.run(
+        [blender, "--background", "--factory-startup", "--disable-autoexec", "--offline-mode",
+         "--threads", "2", root / "project/assets/lamp.blend", "--python-exit-code", "31", "--python-expr", check],
+        cwd=root, env=child_env(root), timeout=30, capture_output=True, stdin=subprocess.DEVNULL,
+    )
+    assert result.returncode == 0, (result.stdout[-300:], result.stderr[:300])
 
 
 def replay(root, cli, commands, *, options=None, deny=None, resource=None, local_only=False,
@@ -151,7 +218,9 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
     if saved:
         (project / "designs").mkdir()
         (project / SOURCE).write_text(LAMP + "\n")
-    mixing = bool(commands and commands[-1] in (MIX, MIX_SHELL))
+    repeated = bool(commands and commands[-1] in (REPEAT, STAGED))
+    sequence = bool(commands and commands[-1] in (SEQUENCE, MEASURED))
+    mixing = repeated or sequence or bool(commands and commands[-1] in (MIX, MIX_SHELL))
     if mixing:
         (project / "clips").mkdir()
         for name, frames, level in (("bed", 22050, 1200), ("cue", 4410, -6000)):
@@ -193,6 +262,11 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         model = bool(commands and "assets/lamp." in commands[-1])
         if not commands:
             prompt = "Reply Done."
+        elif repeated:
+            prompt = ("Play the one-second clips/bed.wav 24 times at quarter volume with clips/cue.wav "
+                      "starting at 0.5 s. Save assets/mix.wav.")
+        elif sequence:
+            prompt = "Play clips/cue.wav twice, wait 0.1 s and append clips/bed.wav. Save assets/mix.wav."
         elif mixing:
             prompt = "Mix clips/bed.wav at quarter volume and clips/cue.wav starting at 0.5 s into assets/mix.wav."
         elif commands[-1] in (SHEET, ANGLES):
@@ -252,6 +326,8 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         assert all(word in outputs[0] for word in ("tools.assets.model(", "Sculta-Pipe", "@file.sculta"))
         assert ("blender:" in outputs[0]) == bool(blender)
         assert ("sculta:" in outputs[0]) == bool(sculta)
+        assert ("CAD" in outputs[0]) == bool(sculta)
+        assert "units('mm')" in outputs[0]
         assert ("transparent sprites" in outputs[0]) == bool(blender)
         for field in ("view?", "quad"):
             assert (field in outputs[0]) == bool(sculta or blender)
@@ -273,14 +349,28 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         tone, effect = json.loads(outputs[commands.index(BAD_PRESETS)])
         assert "Use tone:" in tone and "Use effect:" in effect, (tone, effect)
         assert not list((project / "assets").glob("bad-*.wav"))
+    if BAD_OPTIONS in commands:
+        edit, size, tone, engine = json.loads(outputs[commands.index(BAD_OPTIONS)])
+        assert "Unsupported image option" in edit and "Private edit" not in edit and "logo.png" not in edit
+        assert all("Invalid arguments" in error for error in (size, tone, engine))
+        assert not list((project / "assets").glob("bad*"))
     if BAD_SPRITE in commands:
-        transparent, engine = json.loads(outputs[commands.index(BAD_SPRITE)])
+        transparent, flag, engine = json.loads(outputs[commands.index(BAD_SPRITE)])
         assert "transparent" in transparent.lower() and "Use engine:" in engine, (transparent, engine)
-        assert not list((project / "assets").glob("bad.*"))
+        assert "Invalid arguments" in flag and "transparent" in flag
+        assert not list((project / "assets").glob("bad*"))
     if commands[0] == SPEECH_LOOKUP:
         assert all(field in outputs[0] for field in ("tools.assets.speech(", "voice?", "wpm?"))
     if commands[0] == MIX_LOOKUP:
         assert all(field in outputs[0] for field in ("tools.assets.mix(", "tracks:", "gain?", "at?")), outputs[0]
+        if commands[-1] == REPEAT:
+            assert "repeat?: number" in outputs[0], outputs[0]
+        if commands[-1] == SEQUENCE:
+            assert "after?: number" in outputs[0], outputs[0]
+    for check, count in ((BAD_REPEATS, 4), (CHECK_NUMBERS, len(BAD_NUMBERS))):
+        if check in commands:
+            assert json.loads(outputs[commands.index(check)]) == ["rejected"] * count
+            assert not list((project / "assets").glob("bad-*.wav"))
     if saved:
         assert (project / SOURCE).read_text() == LAMP + "\n"
         assert ("base=cyl" in encode(outputs)) == (READ_MODEL in commands)
@@ -291,11 +381,21 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
         assert not calls.exists()
         if options is not None:
             assert outputs[-1].strip('"') == "assets/mix.wav", outputs[-1][:300]
+        frames = 33075 if sequence else 22050 * (24 if repeated else 1)
+        if commands[-1] == REPEAT:
+            assert not (project / "assets/bed.wav").exists()
         with wave.open(str(project / "assets/mix.wav"), "rb") as wav:
-            assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getnframes()) == (22050, 1, 2, 22050)
-            assert wav.readframes(11025) == struct.pack("<h", 300) * 11025
-            assert wav.readframes(4410) == struct.pack("<h", -5700) * 4410
-            assert wav.readframes(6615) == struct.pack("<h", 300) * 6615
+            assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getnframes()) == (22050, 1, 2, frames)
+            if sequence:
+                if PROBE in commands:
+                    assert outputs[commands.index(PROBE)].strip() == "0.2"
+                assert wav.readframes(8820) == struct.pack("<h", -6000) * 8820
+                assert wav.readframes(2205) == bytes(4410)
+                assert wav.readframes(22050) == struct.pack("<h", 1200) * 22050
+            else:
+                assert wav.readframes(11025) == struct.pack("<h", 300) * 11025
+                assert wav.readframes(4410) == struct.pack("<h", -5700) * 4410
+                assert wav.readframes(frames) == struct.pack("<h", 300) * (frames - 15435)
     elif model:
         assert not calls.exists(), "a local model must not use Codex"
         if "assets/lamp.sculta" in commands[-1]:
@@ -316,12 +416,21 @@ def replay(root, cli, commands, *, options=None, deny=None, resource=None, local
                 if commands[-1] in (SPRITE, SPRITE_SHEET):
                     assert png[24:26] == b"\x08\x06", "expected 8-bit RGBA sprite"
         else:
-            assert (project / "assets/lamp.glb").exists(), outputs[-1][:300]
-            check_lamp(project / "assets/lamp.glb")
+            lamp = project / "assets/lamp.glb"
+            assert lamp.exists(), outputs[-1][:300]
+            if commands[-1] == MICRO_MODEL:
+                check_lamp(lamp, width=0.8e-6, height=1.1e-6)
+            elif commands[-1] == TINY_OFFSET:
+                check_lamp(lamp, height=1e-6)
+            else:
+                check_lamp(lamp)
             if options is not None:
                 assert outputs[-1].strip('"') == "assets/lamp.glb"
             if ".blend" in commands[-1]:
-                assert (project / "assets/lamp.blend").read_bytes().startswith(b"BLENDER")
+                blend = (project / "assets/lamp.blend").read_bytes()
+                assert blend.startswith(b"BLENDER")
+                # Catch stale bytes past a shorter NUL-terminated directory too.
+                assert root.name.encode() not in blend, "Blender saved its temporary directory"
     elif "sound" in commands[-1]:
         listing = project / "assets/list.json"
         assert listing.exists(), outputs[-1][:500]
@@ -408,6 +517,19 @@ def benchmark(parent, cli, destination, sculta=None, blender=None, *, models=Fal
                 playlists.append({p.name: p.read_bytes() for p in (Path(tmp) / "project/assets").iterdir()})
         assert playlists[0] == playlists[1], "discovery changed the playlist or its WAVs"
         (destination / "discovery.json").write_text(encode(comparison))
+    if ffmpeg:
+        for task, baseline, candidate in (("repeat", [STAGED], [REPEAT]), ("sequence", [PROBE, MEASURED], [SEQUENCE])):
+            comparison = {"baseline": [], "candidate": []}
+            for label, lookup in ((task, []), (task + "-cold", [MIX_LOOKUP])):
+                mixes = []
+                for name, steps in (("baseline", baseline), ("candidate", candidate)):
+                    with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                        calls = lookup + steps
+                        result = replay(Path(tmp), cli, calls, options={}, sculta=sculta, blender=blender)
+                        comparison[name].append(measure(codec, label, name, calls, tmp, result))
+                        mixes.append((Path(tmp) / "project/assets/mix.wav").read_bytes())
+                assert mixes[0] == mixes[1], f"{label} mixes differ"
+            (destination / f"mix-{task}.json").write_text(encode(comparison))
     if models:
         comparison = {"baseline": [], "candidate": []}
         for task, lookup in (("reexport", []), ("reexport-cold", [MODEL_LOOKUP])):
@@ -456,7 +578,8 @@ if __name__ == "__main__":
     else:
         for deny in (None, "edit", "generate_image"):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
-                replay(Path(tmp), cli, [IMAGE] if deny else [FIND, BAD_PRESETS, IMAGE], options={}, deny=deny)
+                replay(Path(tmp), cli, [IMAGE] if deny else [FIND, BAD_PRESETS, BAD_OPTIONS, IMAGE],
+                       options={}, deny=deny)
         with tempfile.TemporaryDirectory(dir=parent) as tmp:
             replay(Path(tmp), cli, [SEARCH, PLAYLIST], options={}, local_only=True)
         for deny in ("assets_sfx", "assets_sound"):
@@ -467,6 +590,14 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [MIX_LOOKUP, MIX], options={}, local_only=True,
                        deny=deny, resource="clips/cue.wav" if deny == "read" else None)
+        for deny in (None, "read"):
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                commands = [MIX_LOOKUP, REPEAT] if deny else [MIX_LOOKUP, CHECK_NUMBERS, BAD_REPEATS, REPEAT]
+                replay(Path(tmp), cli, commands, options={}, local_only=True,
+                       deny=deny, resource="clips/bed.wav")
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                replay(Path(tmp), cli, [MIX_LOOKUP, SEQUENCE], options={}, local_only=True,
+                       deny=deny, resource="clips/bed.wav")
         for suffix, deny in (("sculta", None), ("glb", "assets_model"), ("png", "generate_image")):
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [MODEL_LOOKUP, MODEL.replace(".glb", "." + suffix)],
@@ -503,10 +634,24 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 replay(Path(tmp), cli, [VIEW_LOOKUP, SHEET], options={}, sculta=sculta)
             print("PASS: Sculta-only quad preview, GLB geometry and material from saved source")
+        for engine, binary in (("sculta", sculta), ("blender", blender)):
+            if binary:
+                with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                    replay(Path(tmp), cli, [MODEL_LOOKUP, MICRO_MODEL], options={}, **{engine: binary})
+                print(f"PASS: {engine} GLB dimensions and placement in microns")
         if blender:
+            with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                replay(Path(tmp), cli, [TINY_OFFSET], options={}, blender=blender)
+            globes = []
+            for _ in range(2):
+                with tempfile.TemporaryDirectory(dir=parent) as tmp:
+                    replay(Path(tmp), cli, [GLOBE_MODEL], options={}, blender=blender)
+                    globes.append((Path(tmp) / "project/assets/lamp.glb").read_bytes())
+            assert globes[0] == globes[1], "Blender sphere GLB changed between processes"
             with tempfile.TemporaryDirectory(dir=parent) as tmp:
                 edit = REEXPORT.replace("return ", "await ").replace(".glb", ".blend")
                 replay(Path(tmp), cli, [MODEL_LOOKUP, edit + ";\n" + REEXPORT], options={}, blender=blender)
+                check_layout(blender, Path(tmp))
             sprites = []
             for command in (SHEET, SPRITE, SPRITE_SHEET, SPRITE):
                 with tempfile.TemporaryDirectory(dir=parent) as tmp:
@@ -514,4 +659,4 @@ if __name__ == "__main__":
                     if command == SPRITE:
                         sprites.append((Path(tmp) / "project/assets/lamp.png").read_bytes())
             assert sprites[0] == sprites[1], "repeated Blender sprite changed bytes"
-            print("PASS: Blender-only quad preview, repeatable transparent sprites, .blend and GLB from saved source")
+            print("PASS: Blender-only quad preview, repeatable sphere GLB and sprites, saved layout and GLB from source")

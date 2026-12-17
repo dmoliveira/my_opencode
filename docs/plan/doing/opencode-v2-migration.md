@@ -2,10 +2,11 @@
 
 > **Historical migration inventory.** After `v1.0.0`, `main` dropped OpenCode
 > 1.x support. See the [upgrade guide](../../upgrade.md) for the current
-> configuration. The V2 probes below remain experimental.
+> configuration and [sidebar guide](../../execution-status-sidebar.md) for
+> current host versions. The V2 probes below remain experimental.
 
-Status: in progress. This inventory records known gaps and version-scoped evidence; it is not a compatibility
-certification.
+Status at the checkpoint: in progress. Paths, versions and gaps below describe
+the baseline at the time of the investigation.
 
 ## Review checkpoint (2026-12-02; repository baseline `f7a6ebc8`)
 
@@ -14,8 +15,8 @@ not been qualified on `2.4.3`. CI currently pins gateway V2 probes to `2.2.5` an
 sidebar to `2.2.6` and `2.3.2`. Treat every probe result below as specific to its stated version, not as evidence for
 `2.4.3` or for full repository compatibility.
 
-The current upstream [V1-to-V2 migration guide](https://opencode.ai/v2/docs/migrate-v1) and
-[plugin migration guide](https://opencode.ai/v2/docs/build/plugins/migrate-v1) identify plugins, server APIs/clients,
+The upstream [V1-to-V2 migration guide](https://opencode.ai/docs/migrate-v1) and
+[plugin guide](https://opencode.ai/docs/build/plugins) identify plugins, server APIs/clients,
 and terminal-client configuration as migration surfaces. Supported legacy config is normalized without requiring a
 format conversion, but normalization does not port V1 plugin implementations. V2 local plugin paths must name
 directories. The initial `tui.json` migration only carries supported global settings into `cli.json`; project-local TUI
@@ -64,6 +65,8 @@ gateway/sidebar activation.
 
 ## Confirmed incompatibilities
 
+The paths and configuration in this table describe the OpenCode 1.x baseline.
+
 | Surface | Evidence | Required work |
 | --- | --- | --- |
 | Gateway loader | `opencode.json` still uses the legacy `plugin` entry and points to the file `plugin/gateway-core/dist/index.js`; `src/index.ts` default-exports the V1 function plugin. V2 can normalize the config key, but its local plugin paths must name directories and V1 implementations do not run. The no-loaded-plugin observation was specifically on 2.2.5, not 2.4.3. | Port to a V2 plugin definition and directory, then verify activation and teardown on each claimed version before claiming protection. |
@@ -94,11 +97,10 @@ gateway/sidebar activation.
 
 The experimental V2 execution sidebar is a separate, unconfigured TUI plugin
 under `plugin/gateway-sidebar-v2`. It reads the existing private, bounded status
-format for the displayed session's location. Its unit tests and isolated tmux
-smoke cover status updates and plugin unload/reload on OpenCode 2.2.6, 2.3.2,
-and 2.4.3. Private live smokes against separately installed, version-pinned
-`@opencode/cli` packages for all three versions rendered, refreshed, unloaded,
-and reloaded the sidebar without submitting a prompt; CI now pins all three.
+format for the displayed session's location. Isolated tmux smokes on OpenCode
+2.2.6, 2.3.2, 2.4.3 and 2.5.1 rendered, refreshed, unloaded and reloaded
+the sidebar without submitting a prompt. CI pins all four hosts and runs the
+host-independent typecheck and unit tests once.
 This is sidebar qualification only, not evidence of gateway security parity.
 Leave the sidebar unconfigured until the V2 gateway and its activation gates are
 complete.
@@ -109,8 +111,8 @@ ledger. It checks each session's actual location against its own plugin
 location and records generic milestones rather than tool output. Deletion and
 move cleanup are best-effort for sessions observed during that plugin lifetime;
 old entries remain bounded. A private-server smoke exercises a real V2 shell,
-session deletion and, on 2.2.6, the rendered sidebar. The smoke targets do not
-include 2.4.3. This adapter is not a V2 gateway entrypoint and does not enforce
+session deletion and, on 2.2.6, the rendered sidebar. The writer smoke targets
+2.2.5 and 2.2.6. This adapter is not a V2 gateway entrypoint and does not enforce
 or qualify security policy.
 
 ```sh
@@ -231,4 +233,5 @@ The legacy `/plugin` helper similarly refuses an observed native or ambiguous `p
 
 The [auxiliary redaction probe](../../specs/opencode-v2-auxiliary-redaction-probe.md) exercises native context, title, generate and compaction request hooks against an owned localhost provider, with unprotected controls and separate system/message canaries. It measures those synthetic requests only; it does not verify compaction completion, other transports, later-hook ordering or gateway protection.
 
-Reference: <https://opencode.ai/v2/docs/migrate-v1> and <https://opencode.ai/v2/docs/build/plugins/migrate-v1>.
+For current setup, use the [V2 quickstart](../../quickstart.md) and
+[execution sidebar compatibility matrix](../../execution-status-sidebar.md).

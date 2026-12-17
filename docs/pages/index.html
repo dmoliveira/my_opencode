@@ -4,9 +4,9 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#08131f">
-    <title>OpenCode field guide · my_opencode</title>
-    <meta name="description" content="Set up the lean OpenCode V2 profile, find a command and see which features are on main or in a published release.">
-    <meta property="og:title" content="OpenCode field guide · my_opencode">
+    <title>OpenCode V2 field guide · my_opencode</title>
+    <meta name="description" content="Set up or update the OpenCode V2 profile. Find its four shortcuts, choose optional plugins and look up shell commands.">
+    <meta property="og:title" content="OpenCode V2 field guide · my_opencode">
     <meta property="og:image" content="https://dmoliveira.github.io/my_opencode/my_opencode.webp">
     <meta property="og:image:alt" content="A lamplit coding desk overlooking the city at night">
     <link rel="icon" href="mark.svg" type="image/svg+xml">
@@ -23,8 +23,8 @@
         <a class="brand" href="#top"><img src="mark.svg" width="34" height="34" alt="">my<span>_</span>opencode</a>
         <a href="#guides">Guides</a>
         <a href="#commands">Commands</a>
-        <a href="#releases">Releases</a>
-        <a class="reference" href="https://github.com/dmoliveira/my_opencode/blob/main/docs/tooling-quick-ref.md">Reference <span aria-hidden="true">↗</span></a>
+        <a href="#releases">Versions</a>
+        <a class="reference" href="https://github.com/dmoliveira/my_opencode/blob/main/docs/index.md">All docs <span aria-hidden="true">↗</span></a>
         <a class="repo" href="https://github.com/dmoliveira/my_opencode" aria-label="GitHub repository">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
             <path d="M12 .5a12 12 0 0 0-3.793 23.385c.6.11.82-.26.82-.577l-.015-2.234c-3.338.726-4.042-1.61-4.042-1.61-.546-1.385-1.334-1.754-1.334-1.754-1.09-.745.083-.73.083-.73 1.205.084 1.84 1.237 1.84 1.237 1.07 1.834 2.808 1.304 3.492.997.107-.775.418-1.305.762-1.605-2.665-.303-5.466-1.332-5.466-5.932 0-1.31.468-2.38 1.235-3.221-.124-.304-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23a11.5 11.5 0 0 1 6.01 0c2.29-1.552 3.298-1.23 3.298-1.23.653 1.652.242 2.872.118 3.176.77.841 1.234 1.912 1.234 3.22 0 4.612-2.806 5.626-5.478 5.923.43.371.815 1.104.815 2.224l-.013 3.485c0 .32.216.694.824.576A12 12 0 0 0 12 .5Z"/>
@@ -38,11 +38,11 @@
       <div class="hero">
         <img class="studio" src="my_opencode.webp" width="960" height="480" alt="" fetchpriority="high">
         <div class="wrap">
-          <h1>OpenCode<br><span>field guide</span><i>.</i></h1>
-          <p>Set up the lean V2 profile, review changes and pick up where you left off.</p>
+          <h1>OpenCode V2<br><span>field guide</span><i>.</i></h1>
+          <p>Four shortcuts to review changes, run checks and pick up where you left off.</p>
           <div class="actions">
             <a class="primary" href="https://github.com/dmoliveira/my_opencode/blob/main/docs/quickstart.md">
-              Get started
+              Set up V2
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
             </a>
             <a href="#commands">
@@ -50,12 +50,13 @@
               Find a command
             </a>
           </div>
+          <a class="upgrade" href="https://github.com/dmoliveira/my_opencode/blob/main/docs/upgrade.md">Updating an existing setup? <span aria-hidden="true">→</span></a>
         </div>
       </div>
 
       <section class="wrap" id="guides" aria-labelledby="guide-title">
         <div class="section-head">
-          <h2 id="guide-title">Workflow guides</h2>
+          <h2 id="guide-title">Everyday workflows</h2>
           <a class="more" href="https://github.com/dmoliveira/my_opencode/blob/main/docs/index.md">All guides <span aria-hidden="true">→</span></a>
         </div>
         <div class="cards">
@@ -64,30 +65,39 @@
             <h3>Review &amp; checks</h3>
             <p>Inspect a Git diff and run the tests your changes need.</p>
           </a>
+          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/lean-tools.md#hand-off-work">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h18m-5-5 5 5-5 5m5 5H3m5-5-5 5 5 5"/></svg>
+            <h3>Session handoffs</h3>
+            <p>Summarize a chat or recover a saved task with Codememory.</p>
+          </a>
+          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/lean-tools.md#context-pressure-and-cache-reuse">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
+            <h3>Context &amp; cache</h3>
+            <p>Check how much room is left and where tokens went.</p>
+          </a>
+        </div>
+      </section>
+
+      <section class="wrap" id="plugins" aria-labelledby="plugins-title">
+        <div class="section-head">
+          <h2 id="plugins-title">Optional plugins</h2>
+          <a class="more" href="https://github.com/dmoliveira/my_opencode/blob/main/docs/index.md#optional-v2-tools">All tools <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="cards">
           <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/ideas.md">
             <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9Zm1 4h4m-2-5v-5l-2-2m2 2 2-2"/></svg>
             <h3>Ideas &amp; tasks</h3>
-            <p>Capture an idea while you work and see which tasks are ready.</p>
+            <p>Capture a request with /idea or browse open work with /tasks.</p>
           </a>
           <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/persistent-mode.md">
             <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v5h5M3 10a9 9 0 1 1 1 7m8-10v5l3 2"/></svg>
             <h3>Persistent mode</h3>
             <p>Set a goal, monitor CI or change permissions for a session.</p>
           </a>
-          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/lean-tools.md#hand-off-work">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h18m-5-5 5 5-5 5m5 5H3m5-5-5 5 5 5"/></svg>
-            <h3>Session handoffs</h3>
-            <p>Summarize a chat or recover a saved task with Codememory.</p>
-          </a>
-          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/parallel-wt-playbook.md">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M12 4v16m0-8h10M5 9l2 2-2 2"/></svg>
-            <h3>Worktrees &amp; panes</h3>
-            <p>Isolate edits on a branch and track live jobs in tmux.</p>
-          </a>
-          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/lean-tools.md#context-pressure-and-cache-reuse">
-            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
-            <h3>Context &amp; cache</h3>
-            <p>Check how much room is left and where tokens went.</p>
+          <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/asset-tools.md">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 17 4-4 4 4 5-6 5 5"/></svg>
+            <h3>Project assets</h3>
+            <p>Ask for images, audio, 3D models or JSON files in plain language.</p>
           </a>
         </div>
       </section>
@@ -103,16 +113,16 @@
         <div class="filters" role="group" aria-label="Command source" hidden></div>
         <p class="results" role="status"></p>
         <div class="commands">
-          <section>
+          <section id="profile-commands">
             <h3>V2 profile</h3>
             <ul>
+              <li><code>/check plan</code> <span>Preview which checks would run without starting them.</span></li>
               <li><code>/review</code> <span>Review uncommitted edits with a read-only agent.</span></li>
-              <li><code>/check plan</code> <span>Preview the checks for your branch without running them.</span></li>
-              <li><code>/check</code> <span>Validate branch commits and local changes.</span></li>
-              <li><code>/handoff</code> <span>Summarize this conversation for the next session.</span></li>
-              <li><code>/pickup</code> <span>Read the current worktree’s task with Codememory.</span></li>
+              <li><code>/check</code> <span>Run checks for branch commits and local edits.</span></li>
+              <li><code>/handoff</code> <span>Summarize this chat for the next session.</span></li>
+              <li><code>/pickup</code> <span>Read the worktree’s saved task. Requires <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/codememory-workflow.md#choose-one-read">Codememory</a>.</span></li>
             </ul>
-            <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/quickstart.md#native-v2-profile">Install the lean profile</a>
+            <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/command-handbook.md#profile-shortcuts">See shortcut options</a>
           </section>
           <section>
             <h3>Built-in</h3>
@@ -125,29 +135,30 @@
             <a href="https://opencode.ai/docs/cli/tui/">Explore the OpenCode terminal</a>
           </section>
           <section>
-            <h3>V2 plugins</h3>
+            <h3>Optional plugins</h3>
             <ul>
               <li><code>/idea pending</code> <span>Find ideas awaiting intake or retry in the <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/ideas.md#enable">ideas plugin</a>.</span></li>
               <li><code>/tasks</code> <span>Browse open tasks with the ideas plugin, without a model call.</span></li>
               <li><code>/persistent</code> <span>Choose a goal, continuous work or monitoring in the <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/persistent-mode.md#enable">persistent plugin</a>.</span></li>
               <li><code>/permissions status</code> <span>Check session and global access in the persistent plugin.</span></li>
             </ul>
-            <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/index.md#optional-v2-tools">Compare optional tools</a>
+            <a href="#plugins">Choose a plugin</a>
           </section>
           <section>
-            <h3>Shell</h3>
+            <h3>Repository shell</h3>
             <ul>
-              <li><code>make lean-v2-config</code> <span>Print the native V2 profile from the repository root.</span></li>
               <li><code>make check-changed</code> <span>Run the checks for this branch and local edits.</span></li>
               <li><code>make code-context</code> <span>Show a code outline without calling a model.</span></li>
               <li><code>make context BRIEF=1 CACHE=1</code> <span>Inspect token use and cache reuse in a V2 session.</span></li>
+              <li><code>make quality-status</code> <span>Find the <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/command-handbook.md#standalone-settings">standalone Python settings</a> file and quality profile.</span></li>
             </ul>
             <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/tooling-quick-ref.md">Open the shell reference</a>
           </section>
           <section>
-            <h3>Check your setup</h3>
+            <h3>Setup</h3>
             <ul>
               <li><code>opencode --version</code> <span>Confirm you have OpenCode 2.x.</span></li>
+              <li><code>make lean-v2-config</code> <span>Print the native opencode.json profile from the repository root.</span></li>
               <li><code>make install-test</code> <span>Try the profile in a temporary home.</span></li>
               <li><code>opencode debug agents --standalone</code> <span>Check for build and reviewer.</span></li>
               <li><code>make integration-check</code> <span>Check shared skills and Codememory.</span></li>
@@ -160,43 +171,32 @@
 
       <section class="wrap" id="releases" aria-labelledby="release-title">
         <div class="section-head">
-          <h2 id="release-title">Release highlights</h2>
+          <h2 id="release-title">Versions &amp; upgrades</h2>
           <a class="more" href="https://github.com/dmoliveira/my_opencode/blob/main/CHANGELOG.md#published-highlights">Full history <span aria-hidden="true">→</span></a>
         </div>
-        <ol class="timeline">
+        <ul class="timeline">
+          <li>
+            <a href="https://github.com/dmoliveira/my_opencode/blob/main/CHANGELOG.md#unreleased">
+              <span>main · Development</span>
+              <h3>OpenCode 2.x only</h3>
+              <p>One native profile. Standalone Python tools keep their own settings.</p>
+            </a>
+          </li>
           <li>
             <a href="https://github.com/dmoliveira/my_opencode/releases/tag/v1.0.0">
-              <span>v1.0.0 · <time datetime="2026-12-16">Dec 16, 2026</time></span>
-              <h3>V2 profile &amp; plugins</h3>
-              <p>Review changes, capture ideas and hand off work between sessions.</p>
+              <span>v1.0.0 · Repository tag</span>
+              <h3>First native V2 profile</h3>
+              <p>This snapshot also contains the last OpenCode 1.x integration.</p>
             </a>
           </li>
           <li>
-            <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/plan/release-notes-2026-04-18-v0-4-22.md">
-              <span>v0.4.22 · <time datetime="2026-04-18">Apr 18, 2026</time></span>
-              <h3>Session recovery</h3>
-              <p>Resume stalled conversations with fewer false Git warnings.</p>
+            <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/upgrade.md">
+              <span>Existing installations</span>
+              <h3>Move to V2</h3>
+              <p>Check linked files, refresh a profile or find a missing command.</p>
             </a>
           </li>
-          <li>
-            <a href="https://github.com/dmoliveira/my_opencode/blob/main/CHANGELOG.md#v030---2026-02-19">
-              <span>v0.3.0 · <time datetime="2026-02-19">Feb 19, 2026</time></span>
-              <h3>Project tools</h3>
-              <p>Plan with specialist agents and preview code actions before applying them.</p>
-            </a>
-          </li>
-          <li>
-            <a href="https://github.com/dmoliveira/my_opencode/blob/main/CHANGELOG.md#v010---2026-02-11">
-              <span>v0.1.0 · <time datetime="2026-02-11">Feb 11, 2026</time></span>
-              <h3>Portable setup</h3>
-              <p>Install one configuration and choose which plugins to enable.</p>
-            </a>
-          </li>
-        </ol>
-        <div class="release-links">
-          <a class="more" href="https://github.com/dmoliveira/my_opencode/blob/main/docs/upgrade.md">Which version do I need?</a>
-          <a class="more" href="https://github.com/dmoliveira/my_opencode/releases">Browse all releases</a>
-        </div>
+        </ul>
       </section>
     </main>
 
@@ -207,8 +207,9 @@
         <a href="https://github.com/dmoliveira/my_opencode/blob/main/LICENSE"><img height="20" alt="MIT license" src="https://img.shields.io/badge/license-MIT-8fc9ff?style=flat-square&amp;labelColor=152436"></a>
       </div>
       <a id="wiki" hidden href="https://github.com/dmoliveira/my_opencode/wiki">Wiki</a>
-      <a href="https://github.com/dmoliveira/my_opencode/releases/latest">What’s new</a>
-      <a href="https://github.com/dmoliveira/my_opencode/tree/main/docs/plan">Plans</a>
+      <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/tooling-quick-ref.md">Shell reference</a>
+      <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/parallel-wt-playbook.md">Worktrees</a>
+      <a href="https://github.com/dmoliveira/my_opencode/blob/main/CONTRIBUTING.md">Contribute</a>
       <a href="https://buy.stripe.com/8x200i8bSgVe3Vl3g8bfO00">Support <span aria-hidden="true">♡</span></a>
       <a href="#top">Back to top ↑</a>
     </footer>

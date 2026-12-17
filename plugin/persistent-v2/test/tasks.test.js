@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { chmod, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { digest } from "../idea/plan.ts"
 import { taskReader } from "../idea/task-reader.ts"
 import { displayTask, duration, pageSize, parseTasks } from "../idea/tasks.ts"
@@ -12,7 +12,7 @@ const scope = "owner/repo"
 
 async function fixture(run) {
   const directory = await mkdtemp(join(tmpdir(), "task view-"))
-  const database = join(directory, "store #1.sqlite3")
+  const database = join(directory, process.platform === "win32" ? "store #1.sqlite3" : "store %23 π?mode=memory#1.sqlite3")
   const oc = join(directory, "oc")
   const db = new Database(database)
   const storage = new Map()
@@ -136,6 +136,12 @@ test("one scoped aggregate counts beyond a page, including only exact idea label
     expect((await counts()).error).toContain("ocPath")
     await install()
     expect(await counts()).toEqual(snapshot)
+    db.exec(`update task set labels='["id\\u0065a"]' where id='task_4'`)
+    expect((await counts()).ideas.failed).toBe(1)
+    expect((await browse("ideas closed")).rows.map(item => item.id)).toEqual(["task_3", "task_4"])
+    db.exec(`update task set labels='["idea"' where id='task_4'`)
+    expect((await counts()).error).toContain("schema")
+    expect((await browse("ideas closed")).error).toContain("schema")
   }))
 
 test("page boundaries are stable, and --find searches beyond the page as literal text", () =>
@@ -153,7 +159,7 @@ test("page boundaries are stable, and --find searches beyond the page as literal
   }))
 
 test("read errors are distinct from empty results, bounded, private and recoverable without init", () =>
-  fixture(async ({ browse, ctx, db, directory, oc, install }) => {
+  fixture(async ({ browse, ctx, db, directory, oc, install, database }) => {
     ctx.permission.assert = async () => { throw Error("private reason") }
     expect((await browse("all --find secret")).error).toContain("denied")
     ctx.permission.assert = async () => {}
@@ -180,5 +186,5 @@ test("read errors are distinct from empty results, bounded, private and recovera
     expect((await browse("log")).log.split("\n\n")).toHaveLength(6)
     await install()
     expect((await browse("open")).rows).toHaveLength(2)
-    expect((await readdir(directory)).sort()).toEqual(["oc", "store #1.sqlite3"])
+    expect((await readdir(directory)).sort()).toEqual(["oc", basename(database)])
   }))

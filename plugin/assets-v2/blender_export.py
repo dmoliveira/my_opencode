@@ -13,6 +13,23 @@ def linear(c):
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
 
+def order_sphere_faces(mesh):
+    """Blender's UV sphere operator emits faces in process-dependent order."""
+    import bmesh
+
+    bm = bmesh.new(use_operators=False)
+    try:
+        bm.from_mesh(mesh)
+        bm.verts.index_update()
+        # Each directed edge belongs to exactly one face on this closed sphere.
+        # Move whole faces with their UV corners, without changing their winding.
+        count = len(bm.verts)
+        bm.faces.sort(key=lambda face: face.verts[0].index * count + face.verts[1].index)
+        bm.to_mesh(mesh)
+    finally:
+        bm.free()
+
+
 def make_part(name, shape, dims, at, rot, color, segs):
     mesh = bpy.ops.mesh
     transform = {"location": at, "rotation": tuple(map(math.radians, rot))}
@@ -36,6 +53,8 @@ def make_part(name, shape, dims, at, rot, color, segs):
     # Rotate local vertices, not the object's placement or Euler rotation.
     if shape in ("cyl", "cone", "sphere"):
         obj.data.transform(Matrix.Rotation(-math.pi / 2, 4, "Z"))
+    if shape == "sphere":
+        order_sphere_faces(obj.data)
     if shape != "box":
         for face in obj.data.polygons:
             face.use_smooth = True
@@ -51,14 +70,48 @@ def make_part(name, shape, dims, at, rot, color, segs):
         obj.data.materials.append(material)
 
 
+def make_scene(parts, meters, suffix):
+    for name, part in parts.items():
+        make_part(name, **part)
+    # Like Sculta, leave OBJ/STL in model units and frame previews at source scale.
+    if suffix == ".blend" and meters != 1:
+        # Keep the part's local origin and rotation editable.
+        for obj in bpy.context.scene.objects:
+            obj.location *= meters
+            obj.scale *= meters
+    elif suffix == ".glb":
+        bpy.context.view_layer.update()
+        for obj in bpy.context.scene.objects:
+            # glTF export rounds translations within 2 µm of zero. Write vertex
+            # positions directly: Mesh.transform also skips near-identity moves.
+            if meters != 1 or any(0 < abs(x) <= 2e-6 for x in obj.location):
+                transform = Matrix.Scale(meters, 4) @ obj.matrix_world
+                for vertex in obj.data.vertices:
+                    vertex.co = transform @ vertex.co
+                obj.matrix_world = Matrix.Identity(4)
+
+
+def reset_file_browsers():
+    """Use Blender's project-relative directory instead of the worker's HOME."""
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            for space in area.spaces:
+                if space.type == "FILE_BROWSER" and space.params:
+                    # Blender serializes the whole fixed-size buffer. A shorter
+                    # string alone leaves the old path after its NUL terminator.
+                    params = space.params
+                    params.directory = b"/" * len(params.directory)
+                    params.directory = b"//"
+
+
 DIRECTIONS = {
     "iso": (1, -1, 0.82), "front": (0, -1, 0), "back": (0, 1, 0),
     "right": (1, 0, 0), "left": (-1, 0, 0),
 }
 
 
-def frame(scene, direction):
-    """Frame transformed bounds in camera space, even far from the origin."""
+def view_bounds(scene, direction):
+    """Return a rotation, center and size in view space, even far from the origin."""
     # Straight down needs an explicit roll to put +Y at the top, as in Sculta.
     rotation = Quaternion() if direction == "top" else Vector(DIRECTIONS[direction]).to_track_quat("Z", "Y")
     view = rotation.inverted()
@@ -66,11 +119,41 @@ def frame(scene, direction):
                for obj in scene.objects if obj.type == "MESH" for point in obj.bound_box]
     low = Vector(map(min, zip(*corners)))
     high = Vector(map(max, zip(*corners)))
-    size = high - low
+    return rotation, (high + low) / 2, high - low
+
+
+def frame_layout():
+    """Open the editable model in the same orientation as its isometric preview."""
+    screen = bpy.context.screen
+    if not screen:
+        return
+    bpy.context.view_layer.update()
+    rotation, center, size = view_bounds(bpy.context.scene, "iso")
+    span = max(size.x, size.y)
+    if span <= 0:
+        return
+    for area in screen.areas:
+        if area.type != "VIEW_3D":
+            continue
+        space = area.spaces.active
+        view = space.region_3d
+        view.view_perspective = "ORTHO"
+        view.view_rotation = rotation
+        view.view_location = rotation @ center
+        # Blender's viewport uses a 36 mm sensor and 2x zoom factor. Fit
+        # the shorter side of a 2:1 editor with 15% room to spare.
+        view.view_distance = span * 2.3 * space.lens / 72
+        extent = max(size)
+        space.clip_start = min(space.clip_start, extent * 0.001)
+        space.clip_end = max(0.001, extent * 1000)
+
+
+def frame(scene, direction):
+    rotation, center, size = view_bounds(scene, direction)
     extent = max(size)
     if extent <= 0:
         raise ValueError("Empty bounds")
-    scene.camera.location = rotation @ ((high + low) / 2 + Vector((0, 0, 2 * extent)))
+    scene.camera.location = rotation @ (center + Vector((0, 0, 2 * extent)))
     scene.camera.rotation_euler = rotation.to_euler()
     camera = scene.camera.data
     camera.type = "ORTHO"
@@ -148,19 +231,20 @@ def preview(target, direction, mode):
     bpy.ops.render.render(write_still=True)
 
 
+mode, view, name = sys.argv[sys.argv.index("--") + 1:]
+target = Path.cwd() / name
 bpy.ops.wm.read_factory_settings(use_empty=True)
 if Path("parts.json").exists():
-    for name, part in json.loads(Path("parts.json").read_text()).items():
-        make_part(name, **part)
+    make_scene(**json.loads(Path("parts.json").read_text()), suffix=target.suffix)
 else:
     bpy.ops.import_scene.gltf(filepath=str(Path.cwd() / "source.glb"))
 if not any(obj.type == "MESH" and obj.data.polygons for obj in bpy.context.scene.objects):
     raise ValueError("Empty scene")
 
-mode, view, name = sys.argv[sys.argv.index("--") + 1:]
-target = Path.cwd() / name
 options = {"filepath": str(target), "check_existing": False}
 if target.suffix == ".blend":
+    reset_file_browsers()
+    frame_layout()
     bpy.ops.wm.save_as_mainfile(**options, compress=False)
 elif target.suffix == ".glb":
     bpy.ops.export_scene.gltf(**options, export_format="GLB")
