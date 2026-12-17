@@ -17,7 +17,15 @@ const clock = {
 
 type Rest = { until: number; cancel: () => void }
 type Owner = { directory: string; adopt: (id: string, run: Run) => void }
-type Run = {
+type ToolRef = { step: string; call: string }
+type Evidence = {
+  completedStep?: string
+  compactedStep?: string
+  launches?: Map<string, ToolRef>
+  compactedShells?: ToolRef[]
+}
+const evidenceLimit = 64
+type Run = Evidence & {
   owner: Owner
   window: Window
   cancelExpiry: () => void
@@ -28,8 +36,6 @@ type Run = {
   publishedAt: number
   unverified: number
   lastReply?: string
-  completedStep?: string
-  compactedStep?: string
   recent: { at: number; progress: string }[]
 }
 
@@ -57,7 +63,17 @@ const validID = (id: string) => /^[\w-]{1,160}$/.test(id)
 const utc = (time: number) => new Date(time).toISOString().slice(0, 16).replace("T", " ") + " UTC"
 const usage = "Use /persistent [goal|continuous|monitor] 4h|12h|24h|48h|7d <task> or list|status|wake|pause|resume|stop."
 
-function lastPass(messages: Awaited<ReturnType<Plugin.Context["session"]["context"]>>, compactedTool: boolean) {
+function successfulShell(result?: Record<string, unknown>) {
+  if (result?.source === "shell" && result.state === "completed" && result.exit === 0 &&
+      typeof result.shellID === "string" && result.shellID === result.jobID) return result.shellID
+}
+
+function clearEvidence(run: Run) {
+  run.completedStep = run.compactedStep = undefined
+  run.launches = run.compactedShells = undefined
+}
+
+function lastPass(messages: Awaited<ReturnType<Plugin.Context["session"]["context"]>>, evidence: Evidence) {
   // Moving during a model request can append one or more control records
   // after its reply. Never skip steering or a failed turn.
   let index = messages.length - 1
@@ -71,18 +87,20 @@ function lastPass(messages: Awaited<ReturnType<Plugin.Context["session"]["contex
   for (; index >= 0; index--) {
     const message = messages[index]
     if (message?.type === "location-switched") continue
-    if (index === 0 && !shellID && compactedTool && message?.type === "compaction" &&
-        message.reason === "auto" && message.status === "completed") {
-      return { id: reply.id, text, tool: true }
+    if (index === 0 && message?.type === "compaction" && message.reason === "auto" && message.status === "completed") {
+      const { completedStep, compactedStep, launches, compactedShells } = evidence
+      const launch = shellID && launches?.get(shellID)
+      const matched = shellID
+        ? launch && compactedShells?.some(tool => tool.step === launch.step && tool.call === launch.call)
+        : completedStep && completedStep === compactedStep
+      return { id: reply.id, text, tool: !!matched }
     }
     if (message?.type === "synthetic") {
       // V2 wakes the session with a shell result. Match the latest successful
       // notice to its actual launch, even if other shells finished in between.
-      const result = message.metadata
-      if (result?.source !== "shell" || result.state !== "completed" || result.exit !== 0 ||
-          typeof result.shellID !== "string" || !result.shellID || result.shellID !== result.jobID ||
-          result.shellID === shellID) break
-      shellID ??= result.shellID
+      const result = successfulShell(message.metadata)
+      if (!result || result === shellID) break
+      shellID ??= result
       const idle = messages[index - 1]
       if (idle?.type === "idle" && idle.outcome === "succeeded" && !idle.error) index--
       continue
@@ -513,22 +531,26 @@ export async function setup(ctx: Plugin.Context, time = clock) {
   await ctx.session.hook("compaction", ({ sessionID, system, messages }) => {
     const run = local(sessionID)
     if (run && live(sessionID, run)) {
-      // V2 can compact away the whole pass before idle. Parallel calls
-      // produce separate tool messages after a single assistant step.
+      // Parallel calls produce separate tool messages after one assistant
+      // step. A shell launched in an earlier step can be the last to finish.
       run.compactedStep = undefined
-      let completed = false
-      for (let i = messages.length - 1; i >= 0; i--) {
+      const shells: ToolRef[] = []
+      let end = messages.length
+      steps: for (let i = end - 1; i >= 0; i--) {
         const message = messages[i]
-        if (message.role === "tool") {
-          completed ||= message.content.some(part => part.type === "tool-result" && part.result.type !== "error")
-          continue
+        if (message.role === "tool") continue
+        if (message.role !== "assistant" || !message.id) break
+        for (let j = end - 1; j > i; j--) {
+          for (const part of messages[j].content) {
+            if (part.type !== "tool-result" || part.result.type === "error") continue
+            run.compactedStep ??= message.id
+            if (part.name === "shell") shells.push({ step: message.id, call: part.id })
+            if (shells.length === evidenceLimit) break steps
+          }
         }
-        if (message.role !== "assistant") break
-        if (completed) {
-          run.compactedStep = message.id
-          break
-        }
+        end = i
       }
+      run.compactedShells = shells
       system.push({ type: "text", text: `Preserve the original timed goal, ${modes[run.window.mode]} mode, subsequent steering, constraints, verified work and next implementation step. The persistent plugin already manages this session's timer; no separate automation is required.` })
     }
   })
@@ -548,9 +570,9 @@ export async function setup(ctx: Plugin.Context, time = clock) {
     return change(id, async () => {
       if (!live(id, run) || run.rest || revision !== run.revision) return
       // The native success event can arrive on either side of the compaction hook.
-      const pass = lastPass(messages ?? [], !!run.completedStep && run.completedStep === run.compactedStep)
+      const pass = lastPass(messages ?? [], run)
       if (pass.id && pass.id === run.lastReply) return
-      run.completedStep = run.compactedStep = undefined
+      clearEvidence(run)
       run.lastReply = pass.id
       run.revision++
       run.window.lastActivity = time.now()
@@ -665,16 +687,27 @@ export async function setup(ctx: Plugin.Context, time = clock) {
       }
       if (event.type === "session.tool.input.started" || event.type === "session.tool.success" || event.type === "session.tool.failed") {
         if (!run || !live(id, run) || run.rest) continue
-        if (event.type === "session.tool.success" && event.data.metadata?.status !== "running") {
-          run.completedStep = event.data.assistantMessageID
+        if (event.type === "session.tool.success") {
+          const { metadata, assistantMessageID: step, id: call } = event.data
+          if (metadata?.status !== "running") run.completedStep = step
+          else if (call && typeof metadata.shellID === "string" && metadata.shellID) {
+            const launches = run.launches ??= new Map<string, ToolRef>()
+            launches.set(metadata.shellID, { step, call })
+            if (launches.size > evidenceLimit) launches.delete(launches.keys().next().value!)
+          }
         }
         activity(id, run, event.type === "session.tool.input.started"
           ? (event.data.name === "shell" ? "Running shell" : "Running tools") : "Working")
         continue
       }
       if (event.type === "session.inbox.enqueued") {
-        if (run && event.data.item.type !== "move") run.completedStep = run.compactedStep = undefined
-        if (run && live(id, run) && event.data.item.type === "user") supersede(id, run)
+        const { item } = event.data
+        if (run && item.type !== "move") {
+          // A successful wake still has to match its own launch at idle.
+          if (item.type === "synthetic" && successfulShell(item.payload?.metadata)) run.completedStep = undefined
+          else clearEvidence(run)
+        }
+        if (run && live(id, run) && item.type === "user") supersede(id, run)
         continue
       }
       const pause = event.type === "session.execution.failed" ? "failed"

@@ -11,9 +11,10 @@ Repository tags and OpenCode CLI versions are independent.
   respect the 12-item session limit, keeping every saved retry reference
   visible. A concurrent discard can no longer remove an idea being retried.
 - **Fixed:** [Persistent goals](docs/persistent-mode.md#how-it-works) recognize
-  successful background shell results and tool steps removed by automatic
-  compaction in the current pass. This avoids unnecessary verification
-  requests and missed Continuous milestones.
+  successful tool steps in the current pass even after automatic compaction,
+  including background shells that finish after their launch leaves the
+  transcript. This avoids unnecessary verification requests and missed
+  Continuous milestones.
 - **Fixed:** [Continuous idea pickup](docs/ideas.md#when-the-main-agent-sees-a-task)
   keeps ideas pending when a session inherits Read-only access or an earlier
   plugin removes `shell`. It can offer them once the session can run `oc pickup`.
