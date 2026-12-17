@@ -950,6 +950,68 @@ function backgroundShell(shellID) {
   }
 }
 
+test("a compacted shell launch can match its later result once, in either event order", async () => {
+  for (const early of [true, false]) {
+    const f = await fixture()
+    const read = f.session.context
+    const shellID = "sh_build"
+    const { launch, idle, result } = backgroundShell(shellID)
+    const history = [compacted, idle, result]
+    f.session.context = async input => [...history, ...await read(input)]
+    await f.command("continuous 4h build")
+    const start = () => f.event("session.tool.success", {
+      assistantMessageID: "msg_check", id: "check", metadata: launch.content[0].state.metadata,
+    })
+    if (early) await start()
+    // Another shell can be the last tool before compaction and finish first.
+    const other = backgroundShell("sh_other")
+    await f.event("session.tool.success", {
+      assistantMessageID: "msg_other", id: "check", metadata: other.launch.content[0].state.metadata,
+    })
+    f.context("a", "compaction", [...toolStep, { ...toolStep[0], id: "msg_other" }, toolStep[1]])
+    if (!early) await start()
+    await f.reply("Waiting.", "a", [{ sessionID: "a", kind: "shell", shellID }])
+    await f.event("session.inbox.enqueued", { item: { type: "synthetic", payload: result } })
+    await f.reply("Build passed.\n[persistent:done]")
+    expect((await f.status()).milestones).toBe(1)
+    expect(f.calls.at(-1)[1].metadata).toEqual({ ideaCheckpoint: "done" })
+    expect(JSON.stringify([...f.storage])).not.toContain(shellID)
+    await f.reply("Another claim.\n[persistent:done]")
+    expect(f.calls.at(-1)[1].description).toContain("Verify")
+    await f.unload()
+  }
+})
+
+test("a compacted launch needs the same shell, call, step and pass as the successful notice", async () => {
+  const f = await fixture()
+  const read = f.session.context
+  const { launch, result } = backgroundShell("sh_build")
+  for (const { step = toolStep, event, notice = result, message = compacted, steer } of [
+    { step: [] }, { step: [...toolStep, { role: "user" }] },
+    { step: [toolStep[0], { ...failedRead, content: [{ ...failedRead.content[0], name: "shell", id: "check" }] }] },
+    { step: [toolStep[0], { ...toolStep[1], content: [{ ...toolStep[1].content[0], name: "other" }] }] },
+    { event: { id: "wrong" } }, { event: { assistantMessageID: "msg_wrong" } },
+    { event: { sessionID: "elsewhere" } }, { notice: backgroundShell("sh_wrong").result },
+    { notice: { ...result, metadata: { ...result.metadata, exit: 1 } } },
+    { message: { ...compacted, reason: "manual" } }, { message: { ...compacted, status: "failed" } },
+    { steer: { type: "user" } }, { steer: { type: "synthetic", payload: { text: "New goal" } } },
+    { steer: { type: "synthetic", payload: { metadata: { ...result.metadata, exit: 1 } } } },
+  ]) {
+    await f.command("goal 4h check")
+    f.session.context = async input => [message, notice, ...await read(input)]
+    await f.event("session.tool.success", {
+      assistantMessageID: "msg_check", id: "check", metadata: launch.content[0].state.metadata, ...event,
+    })
+    f.context("a", "compaction", step)
+    if (steer) await f.event("session.inbox.enqueued", { item: steer })
+    await f.event("session.inbox.enqueued", { item: { type: "synthetic", payload: notice } })
+    await f.reply("Finished.\n[persistent:done]")
+    expect(f.calls.at(-1)[1].description).toContain("Verify")
+    await f.command("stop")
+  }
+  await f.unload()
+})
+
 test("a successful background shell can finish its pass after idle, but cannot verify the next pass", async () => {
   const f = await fixture()
   await f.command("continuous 4h build")
