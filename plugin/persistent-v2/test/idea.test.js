@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { candidates, digest, parseIdea, proposal } from "../idea/plan.ts"
 import { setup } from "../idea/server.ts"
 import { openStore } from "../idea/store.ts"
+import { installOC } from "./mock-oc.js"
 
 const text = "Add CSV export for orders"
 const draft = {
@@ -25,11 +26,11 @@ test.concurrent("first use requires opt-in, a new submission, and an unambiguous
     type: "error", ok: false, error: { code, message: "private config details" },
   }))
   try {
-    await writeFile(oc, `#!/bin/sh
+    await installOC(oc, `
 if [ "$1" != config ]; then touch "$0.write"; exit 1; fi
 cat "$0.error" >&2
 exit 5
-`, { mode: 0o700 })
+`)
     await error("config_not_found")
     await expect(openStore({ cwd, oc }, signal, { create: true })).rejects.toThrow("oc init")
     await expect(openStore(settings, signal)).rejects.toThrow("first /idea")
@@ -39,7 +40,7 @@ exit 5
     await error("config_not_found")
     await mkdir(join(cwd, ".codememory"))
     await expect(openStore(settings, signal, { create: true })).rejects.toThrow("existing .codememory")
-    expect((await readdir(cwd)).sort()).toEqual([".codememory", "oc", "oc.error"])
+    expect((await readdir(cwd)).sort()).toEqual([".codememory", "oc", "oc.error", "oc.fixture"])
   } finally {
     await rm(cwd, { recursive: true, force: true })
   }
@@ -60,7 +61,7 @@ test.concurrent.each([
     await writeFile(db, "")
     await writeFile(config.config_path, JSON.stringify(config))
     const code = mode === "other-error" ? "config_parse_failed" : "config_validation"
-    await writeFile(settings.oc, `#!/bin/sh
+    await installOC(settings.oc, `
 if [ "$1" = config ]; then cat config; exit; fi
 mode=${mode}
 if [ -e calls ] && [ "$mode" != busy ]; then
@@ -81,7 +82,7 @@ case "$mode" in
 esac
 echo '{"type":"error","ok":false,"error":{"code":"${code}","message":"private details"}}' >&2
 exit 2
-`, { mode: 0o700 })
+`)
     const store = await openStore(settings, AbortSignal.timeout(3000))
     if (mode === "modified") {
       expect(await store.queue()).toEqual({ rows: [], more: false })

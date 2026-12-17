@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
-import { chmod, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { digest } from "../idea/plan.ts"
 import { taskReader } from "../idea/task-reader.ts"
 import { displayTask, duration, pageSize, parseTasks } from "../idea/tasks.ts"
+import { installOC } from "./mock-oc.js"
 
 const sessionID = "ses_fixture"
 const scope = "owner/repo"
@@ -37,12 +38,12 @@ async function fixture(run) {
     type: "config", config_path: join(directory, "config.yaml"), defaults: { scope_key: scope },
     database: { backend: "sqlite", path: database },
   }
-  const install = () => writeFile(oc, `#!/bin/sh
+  const install = () => installOC(oc, `
 if [ "$*" != "config --format json" ]; then touch "$0.unexpected"; exit 1; fi
 cat <<'JSON'
 ${JSON.stringify(config)}
 JSON
-`, { mode: 0o700 })
+`)
   try {
     await install()
     db.exec(`
@@ -172,9 +173,11 @@ test.concurrent("read errors are distinct from empty results, bounded, private a
     db.exec("update __codememory_migrations set dirty=1")
     expect((await browse("")).error).toContain("schema")
     db.exec("update __codememory_migrations set dirty=0")
-    await writeFile(oc, "#!/bin/sh\necho 'private config'\n")
+    await writeFile(oc + ".fixture", "echo 'private config'\n")
     expect((await browse("")).error).toContain("doctor")
-    await chmod(oc, 0o600)
+    // Replace the link with a private, non-executable file.
+    await rm(oc)
+    await writeFile(oc, "", { flag: "wx", mode: 0o600 })
     expect((await browse("")).error).toContain("permission")
     await rm(oc)
     expect((await browse("")).error).toContain("Cannot run oc")
@@ -186,5 +189,5 @@ test.concurrent("read errors are distinct from empty results, bounded, private a
     expect((await browse("log")).log.split("\n\n")).toHaveLength(6)
     await install()
     expect((await browse("open")).rows).toHaveLength(2)
-    expect((await readdir(directory)).sort()).toEqual(["oc", basename(database)])
+    expect((await readdir(directory)).sort()).toEqual(["oc", "oc.fixture", basename(database)])
   }))
