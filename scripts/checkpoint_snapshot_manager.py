@@ -5,11 +5,12 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
-import tempfile
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from atomic_json_state import atomic_write_json_unsynced
 
 
 FORMAT_VERSION = 1
@@ -63,16 +64,6 @@ def _snapshot_paths(
         "latest": root / "latest.json",
         "history": history / f"{snapshot_id}.json",
     }
-
-
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=path.parent, delete=False
-    ) as tmp:
-        tmp.write(json.dumps(payload, indent=2) + "\n")
-        tmp.flush()
-        Path(tmp.name).replace(path)
 
 
 def build_snapshot(
@@ -157,8 +148,8 @@ def write_snapshot(
     snapshot_id = str(snapshot.get("snapshot_id") or "")
     paths = _snapshot_paths(config_write_path, run_id, snapshot_id)
     try:
-        _atomic_write_json(paths["history"], snapshot)
-        _atomic_write_json(paths["latest"], snapshot)
+        atomic_write_json_unsynced(paths["history"], snapshot)
+        atomic_write_json_unsynced(paths["latest"], snapshot)
     except OSError as exc:
         return {
             "result": "FAIL",

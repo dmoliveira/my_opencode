@@ -42,6 +42,24 @@ def json_state_write_lock(path: Path) -> Iterator[None]:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def atomic_write_json_unsynced(path: Path, payload: dict[str, Any]) -> None:
+    """Publish a complete JSON generation without syncing it to disk."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, delete=False
+    )
+    try:
+        with tmp:
+            tmp.write(json.dumps(payload, indent=2) + "\n")
+        os.replace(tmp.name, path)
+    except BaseException as error:
+        try:
+            Path(tmp.name).unlink(missing_ok=True)
+        except OSError as cleanup:
+            error.add_note(f"Failed to remove staged JSON: {cleanup}")
+        raise
+
+
 def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     """Publish owner-only JSON without exposing a truncated generation."""
     path.parent.mkdir(parents=True, exist_ok=True)

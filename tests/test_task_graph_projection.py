@@ -560,6 +560,25 @@ class TaskGraphProjectionTests(unittest.TestCase):
                 edges,
             )
 
+    @patch.dict(
+        os.environ, {"MY_OPENCODE_TASK_GRAPH_PATH": "", "MY_OPENCODE_TASK_GRAPH_LOCK_PATH": ""}
+    )
+    def test_local_serialization_failure_preserves_state_and_cleans_temp(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = write_raw_state(root, [local_task()])
+            before = path.read_bytes()
+
+            def invalid_metadata(state: dict) -> dict:
+                state["tasks"][0]["metadata"]["unsupported"] = set()
+                return state
+
+            with self.assertRaises(TypeError):
+                task_graph_runtime.with_locked_state(write_path(root), invalid_metadata)
+            self.assertEqual(before, path.read_bytes())
+            lock = task_graph_runtime.lock_path(write_path(root))
+            self.assertEqual({path, lock}, set(path.parent.iterdir()))
+
     def test_atomic_replace_failure_preserves_old_bytes_and_cleans_temp(self) -> None:
         projected = make_projection()
         with tempfile.TemporaryDirectory() as tmp:

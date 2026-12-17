@@ -17,6 +17,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from atomic_json_state import atomic_write_json_unsynced
+
 RUNTIME_ENV_VAR = "MY_OPENCODE_TASK_GRAPH_PATH"
 LOCK_ENV_VAR = "MY_OPENCODE_TASK_GRAPH_LOCK_PATH"
 RESERVATION_STATE_ENV_VAR = "MY_OPENCODE_RESERVATION_STATE_PATH"
@@ -345,16 +347,6 @@ def normalize_state(raw: dict[str, Any] | None) -> dict[str, Any]:
     return normalized
 
 
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=path.parent, delete=False
-    ) as tmp:
-        tmp.write(json.dumps(payload, indent=2) + "\n")
-        tmp.flush()
-        Path(tmp.name).replace(path)
-
-
 def _atomic_write_json_durable(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temp_path: Path | None = None
@@ -605,7 +597,7 @@ def with_locked_state(
         changed = normalized != current
         if changed:
             normalized["updated_at"] = now_iso()
-            _atomic_write_json(runtime, normalized)
+            atomic_write_json_unsynced(runtime, normalized)
         else:
             normalized = current
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
