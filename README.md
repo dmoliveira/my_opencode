@@ -11,7 +11,9 @@
 [guide]: https://dmoliveira.github.io/my_opencode/
 
 **One [native profile](opencode.json) for OpenCode 2.x.** Start with the built-in
-`build` agent and four shortcuts. Memory, plugins and MCP connections are opt-in.
+`build` agent and four shortcuts. The global install includes two
+[music skills](docs/studio-skills.md#compose-and-render-a-loop) for editable
+MIDI and sampled stereo soundtracks. Memory, plugins and MCP connections are opt-in.
 
 **[🚀 Set up V2](docs/quickstart.md)** · [Upgrade](docs/upgrade.md) · [Commands](https://dmoliveira.github.io/my_opencode/#commands) · [All guides](docs/index.md)
 

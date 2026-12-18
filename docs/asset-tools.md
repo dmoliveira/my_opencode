@@ -141,6 +141,82 @@ Omit a setting to use its default. Explicit `null`, `NaN` and `Infinity` are
 rejected so a calculation error can't silently change the tempo, duration,
 seed, speech rate, start time or volume.
 
+## Sampled music
+
+Use `@music-composition` to arrange the parts and `@music-rendering` to
+produce a stereo master. [Try the included score](studio-skills.md#compose-and-render-a-loop).
+Both skills install with the [global profile](quickstart.md#native-v2-profile).
+They run locally without the optional assets plug-in, an audio API or a sound device.
+
+**Check the host.** Run `make asset-doctor` here or, from another project:
+
+```sh
+python3 -I -B ~/.config/opencode/lean-v2/scripts/asset_doctor.py --json
+```
+
+`local_music.python_modules` describes the invoking Python. With
+[uv](https://docs.astral.sh/uv/), the scripts resolve Mido, NumPy and SciPy
+in isolated environments on first use. The score needs only Mido. The
+diagnostic checks library locations and SoundFont headers without loading
+instruments, fetching dependencies or testing playback.
+
+**Choose a bank.** MIDI rendering needs the FluidSynth 2 shared library
+and a General MIDI SoundFont. On macOS use `brew install fluid-synth`.
+On Debian, `libfluidsynth3` and either
+[timgm6mb-soundfont](https://packages.debian.org/bookworm/timgm6mb-soundfont)
+or [fluid-soundfont-gm](https://packages.debian.org/bookworm/fluid-soundfont-gm)
+provide these. Keep a local copy with its license in `~/.local/share/soundfonts/`
+or use your system's sound bank directory. The renderer leaves the banks there.
+
+Use the compact **TimGM6mb** for a retro orchestra or **FluidR3 GM** for
+a fuller first pass. Compare the same score using different output names:
+
+```sh
+render="$HOME/.config/opencode/lean-v2/skills/studio/music/music-rendering/soundtrack.py"
+uv run --no-config "$render" lantern.mid --loop --out retro.wav \
+  --soundfont "$HOME/.local/share/soundfonts/TimGM6mb.sf2"
+uv run --no-config "$render" lantern.mid --loop --out full.wav \
+  --soundfont "$HOME/.local/share/soundfonts/FluidR3_GM.sf2"
+```
+
+Selection order: `--soundfont`, `SOUNDFONT`, `SOUNDFONT_PATH`, then known
+bank names (FluidR3 GM, TimGM6mb, system default). Set an environment
+override to an absolute filename. An invalid choice stops the render.
+The [sequencer](../skills/studio/music/music-rendering/synth.py) accepts
+synchronous type 0/1 MIDI with quarter-note ticks, tempo changes, notes,
+program changes, GM controllers and pitch bends. Use GM bank 0, with drums
+on channel 10. Inputs are limited to 0.1–120 seconds and 1 MiB for MIDI.
+
+**Use another orchestra.** Import the MIDI tracks into a DAW and map them to
+[VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) or
+[Sonatina](https://github.com/peastman/sso) in an SFZ player, or to the
+Spitfire [BBC Symphony Orchestra Discover](https://www.spitfireaudio.com/bbc-symphony-orchestra-discover)
+or Professional plug-in. Export one exact loop from the middle of repeated
+playback as a 44.1 or 48 kHz stereo WAV (signed PCM or float, up to 96 MiB).
+Master the bounce without FluidSynth:
+
+```sh
+uv run --no-config "$render" bounce.wav --wet 0 --loop --out master.wav
+```
+
+**Check the master.** MIDI renders to 48 kHz stereo through the FluidSynth
+C API via Python `ctypes`. For WAV inputs the source rate is retained.
+The [mastering helper](../skills/studio/music/music-rendering/soundtrack.py)
+adds a synthetic stereo room by convolution (`--wet 0` to `1`, default `0.16`).
+With `--loop`, it wraps releases and reverb into the start of the authored
+period. Without it, tails extend the file. A shared gain targets −18 dBFS
+RMS with a −1.5 dBFS sample peak ceiling before 16-bit dither. The receipt
+gives duration, levels, clipped samples and, for a loop, the boundary step
+and the 99.9th percentile of within-track sample steps. Listen across
+several repeats to check the musical transition.
+
+Keep the stereo master for playback. If the [mono mixer](#mixing-a-soundtrack)
+needs a copy, convert to a new file and check its duration after resampling:
+
+```sh
+ffmpeg -nostdin -n -i master.wav -ar 22050 -ac 1 -c:a pcm_s16le mix-copy.wav
+```
+
 ## Sound effects
 
 Ask for a click on a button, a whoosh during a transition, or rain behind

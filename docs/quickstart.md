@@ -19,9 +19,9 @@ make lean-v2-config
 ```
 
 The `agents_md` checkout supplies the linked `AGENTS.md` and `.agents/skills`.
-`make lean-v2-config` **prints** [opencode.json](../opencode.json), including
-provider environment references and disabled MCP servers. Run `make install-test`
-to check the profile and review helper in a temporary home.
+`make lean-v2-config` **prints** the global profile, based on
+[opencode.json](../opencode.json) with the packaged music skill path added.
+Run `make install-test` to check the profile and helpers in a temporary home.
 
 ## First session
 
@@ -48,12 +48,15 @@ of proposed checks or a clean-checkout report. No tests run.
 **1. Install for all projects** from the repository root:
 
 ```sh
-mkdir -p "$HOME/.config/opencode" "$HOME/.local/bin"
-install -m 755 scripts/lean_review.py "$HOME/.local/bin/opencode-review"
-cp -n instructions/shell_strategy.md "$HOME/.config/opencode/lean-shell.md"
-make lean-v2-config > "$HOME/.config/opencode/lean-v2.json"
-ln -s lean-v2.json "$HOME/.config/opencode/opencode.json"
+make lean-install
 ```
+
+The installer creates new files only. It installs the profile, shell guidance,
+review helper and [both music skills](studio-skills.md#compose-and-render-a-loop).
+The skills, Python tools and music guides live under `~/.config/opencode/lean-v2/`.
+To inspect a fresh install first, `make lean-package` prints the path of a
+private temporary home. [Audio dependencies and banks](asset-tools.md#sampled-music)
+are needed only for music production.
 
 **2. Verify.** Run `opencode debug agents --standalone` from a neutral
 directory and from your project. Check for `build` and `reviewer`.
@@ -90,7 +93,10 @@ The comparison uses the original, installed and current versions. It updates
 commands, reviewer and `handoff-reader` fields, unmodified helpers and new
 skill denies in an intact permission prefix. Local exceptions stay last.
 Providers, MCP choices, models and personal commands carry over.
-Overlapping edits or a personal agent with the same name block staging.
+The refresh adds the global music skill path before custom skill sources.
+It checks the files under `lean-v2/` against `.managed.json` and carries
+personal skill files separately. Overlapping edits, an unrecognized package
+or a personal agent with the same name block staging.
 Exit codes: `0` ready, `1` conflicts, `2` unavailable.
 
 Set `candidate` to the printed temporary home and test outside project overrides:
@@ -100,8 +106,10 @@ cd "$candidate"
 env -i HOME="$candidate" PATH="$PATH" opencode debug agents --standalone
 ```
 
-Staging leaves the active link in place. Review the private files locally,
-transfer the changes you want and remove the temporary home after inspection.
+Staging leaves the active link in place. Review the private files locally.
+For music, transfer the staged `~/.config/opencode/lean-v2/` directory
+along with the matching `skills` entry from `lean-v2.json`. Back up the
+previous files first and remove the temporary home after inspection.
 
 **Custom paths or JSONC:** compare with [opencode.json](../opencode.json) and merge manually.
 Compare `lean-shell.md` with [the current instructions](../instructions/shell_strategy.md).

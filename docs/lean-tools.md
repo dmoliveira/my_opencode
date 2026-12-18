@@ -710,6 +710,7 @@ Scans stop after 1,200 files or approximately 16 MiB, skip sources over
 
 ## Project skills
 
+The global profile includes [`@music-composition` and `@music-rendering`](studio-skills.md#compose-and-render-a-loop).
 For game development, scientific studies or delivery, [enable a pair of
 Studio skills](studio-skills.md#enable) in the projects that use them.
 

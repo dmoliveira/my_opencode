@@ -147,6 +147,8 @@
           <section id="studio-skills">
             <h3>Studio skills</h3>
             <ul>
+              <li><code>@music-composition</code> <span>Write a theme and arrange it as <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/studio-skills.md#compose-and-render-a-loop">editable MIDI</a> for a game or film.</span></li>
+              <li><code>@music-rendering</code> <span>Render <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/asset-tools.md#sampled-music">sampled instruments</a> and master a loopable stereo WAV.</span></li>
               <li><code>@game-art-direction</code> <span>Compare concept art with a playable frame and refine the scene.</span></li>
               <li><code>@game-playtest</code> <span>Replay a tricky action and check controls, sound and performance.</span></li>
               <li><code>@scientific-validation</code> <span>Check a simulation and its displayed reading against an independent answer.</span></li>
@@ -154,7 +156,7 @@
               <li><code>@review-to-regression</code> <span>Turn a QA report into a reproducible failure and regression check.</span></li>
               <li><code>@pages-release-proof</code> <span>Verify the deployed revision and exercise the change on GitHub Pages.</span></li>
             </ul>
-            <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/studio-skills.md#enable">Enable optional skills</a>
+            <a href="https://github.com/dmoliveira/my_opencode/blob/main/docs/studio-skills.md#enable">Use the Studio skills</a>
           </section>
           <section>
             <h3>Repository shell</h3>
@@ -170,7 +172,9 @@
             <h3>Setup</h3>
             <ul>
               <li><code>opencode --version</code> <span>Confirm you have OpenCode 2.x.</span></li>
-              <li><code>make lean-v2-config</code> <span>Print the native opencode.json profile from the repository root.</span></li>
+              <li><code>make lean-v2-config</code> <span>Print the global profile without applying it.</span></li>
+              <li><code>make lean-install</code> <span>Install the profile, review helper and both music skills in a new setup.</span></li>
+              <li><code>make asset-doctor</code> <span>Check local music tools and SoundFonts.</span></li>
               <li><code>make install-test</code> <span>Try the profile in a temporary home.</span></li>
               <li><code>opencode debug agents --standalone</code> <span>Check for build and reviewer.</span></li>
               <li><code>make integration-check</code> <span>Check shared skills and Codememory.</span></li>

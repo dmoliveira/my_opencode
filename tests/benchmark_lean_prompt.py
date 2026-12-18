@@ -25,6 +25,7 @@ from benchmark_lean_flow import (
     skill_fixtures,
 )
 from benchmark_lean_v2 import Delivery, attachment_args
+from lean_refresh import PROFILE, checkout, install_new
 
 
 class Snapshot(NamedTuple):
@@ -89,9 +90,7 @@ def chat_response(request: dict, names: list[str], snapshots: list[Snapshot], *,
     return ("".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n").encode()
 
 
-def configure(home: Path, port: int) -> None:
-    config = home / ".config/opencode"
-    config.mkdir(parents=True)
+def configure(home: Path, port: int, *, packaged: bool = False) -> None:
     # Use only the workflow settings, with no installed credentials, plugins or MCP.
     settings = reader_profile()
     settings["agents"]["title"] = {"model": "capture/mock"}
@@ -101,6 +100,13 @@ def configure(home: Path, port: int) -> None:
         "models": {"mock": {"name": "mock"}},
     }}
     settings["model"] = "capture/mock"
+    if packaged:
+        files = checkout()
+        settings["skills"] = json.loads(files[PROFILE])["skills"]
+        install_new(home, {**files, PROFILE: json.dumps(settings).encode()})
+        return
+    config = home / ".config/opencode"
+    config.mkdir(parents=True)
     (config / "opencode.json").write_text(json.dumps(settings))
     shutil.copyfile(ROOT / "instructions/shell_strategy.md", config / "lean-shell.md")
 
@@ -164,10 +170,10 @@ def replay_studio(root: Path) -> dict:
         "science": ("scientific-validation", "benchmark-study"),
         "delivery": ("review-to-regression", "pages-release-proof"),
     }
-    bodies = {name: (catalog / group / name / "SKILL.md").read_text().split("---", 2)[2].strip()
-              for group, names in groups.items() for name in names}
-    project, directory = root / "project", root / "home"
-    project.mkdir()
+    music = ("music-composition", "music-rendering")
+    sources = {name: catalog / group / name for group, names in groups.items() for name in names}
+    sources.update({name: ROOT / "skills/studio/music" / name for name in music})
+    bodies = {name: (path / "SKILL.md").read_text().split("---", 2)[2].strip() for name, path in sources.items()}
     snapshots: list[Snapshot] = []
     results = {}
     loaded = ""
@@ -179,10 +185,12 @@ def replay_studio(root: Path) -> dict:
                              load_skills=tuple(bodies) if scope == "all" and not snapshots else ())
 
     with capture("/v1/chat/completions", respond) as port:
-        configure(directory, port)
-        for scope, expected in {"default": (), **groups, "all": tuple(bodies)}.items():
+        for scope, expected in {"control": (), **groups, "installed": music, "all": tuple(bodies)}.items():
             snapshots.clear()
-            if expected:
+            directory, project = root / scope / "home", root / scope / "project"
+            project.mkdir(parents=True)
+            configure(directory, port, packaged=scope in ("installed", "all"))
+            if scope in groups or scope == "all":
                 path = catalog if scope == "all" else catalog / scope
                 (project / "opencode.json").write_text(json.dumps({"skills": [str(path)]}))
             run(directory, project, root / scope)
@@ -194,7 +202,8 @@ def replay_studio(root: Path) -> dict:
                 "visible": len(visible), "system_bytes": len(snapshots[0].system),
                 "passed": visible == set(expected) and not any(body in text for body in bodies.values()),
             }
-    loaded_all = all(body in loaded for body in bodies.values()) and "scripts/compare.py" in loaded
+    resources = ("scripts/compare.py", "lantern.py", "soundtrack.py", "soundfonts.py", "synth.py")
+    loaded_all = all(text in loaded for text in (*bodies.values(), *resources))
     return {"catalogs": results, "loaded_all": loaded_all,
             "passed": loaded_all and all(row["passed"] for row in results.values())}
 

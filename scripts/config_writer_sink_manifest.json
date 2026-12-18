@@ -1361,29 +1361,29 @@
   {
     "language": "python",
     "file": "lean_refresh.py",
-    "function": "stage",
+    "function": "install_new",
     "kind": "path.mkdir",
-    "destination": "path.parent",
+    "destination": "parent",
     "count": 1,
-    "classification": "isolated_fixture_exemption"
+    "classification": "supply_chain_installer"
   },
   {
     "language": "python",
     "file": "lean_refresh.py",
-    "function": "stage",
+    "function": "install_new",
     "kind": "os.open",
     "destination": "path",
     "count": 1,
-    "classification": "isolated_fixture_exemption"
+    "classification": "supply_chain_installer"
   },
   {
     "language": "python",
     "file": "lean_refresh.py",
-    "function": "stage",
+    "function": "install_new",
     "kind": "path.symlink_to",
-    "destination": "home / CONFIG / 'opencode.json'",
+    "destination": "home / ACTIVE",
     "count": 1,
-    "classification": "isolated_fixture_exemption"
+    "classification": "supply_chain_installer"
   },
   {
     "language": "python",

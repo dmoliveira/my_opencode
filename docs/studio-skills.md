@@ -1,12 +1,15 @@
 # Studio skills for OpenCode V2
 
-Give a project two relevant workflows, or enable all six. For example, ask
-for better vehicle handling and get a replay of the troublesome turn with
-speed and ground contact before and after the change.
+The [global V2 installation](quickstart.md#native-v2-profile) includes
+two music skills. Six additional skills cover games, science and delivery.
 
 ## Enable
 
-Add a [skill source](https://opencode.ai/docs/skills/#sources) to the
+For music, use `make lean-install` on a fresh setup or
+[preview a refresh](quickstart.md#preview-a-workflow-refresh) for an existing
+installation. No separate skill installation is needed.
+
+For an optional group, add a [skill source](https://opencode.ai/docs/skills/#sources) to the
 project's `opencode.jsonc`. Append to an existing `skills` array. Replace
 the example path with the absolute path to a checkout you plan to keep.
 
@@ -25,9 +28,8 @@ for a self-contained installation. Copied folders need a fresh copy to update.
 OpenCode reloads configuration on save. Use `/reload` to force a refresh.
 Mention an ID below with `@` to load it explicitly, or ask in ordinary
 language. The model sees names and descriptions before it chooses a skill.
-The full instructions load on demand. The default profile enables none
-of these skills. No new permissions, provider or plugin are required for
-discovery.
+The full instructions load on demand. No new permissions, provider or
+plugin are required for discovery.
 
 ## Try it
 
@@ -36,12 +38,40 @@ and add a request like one of these:
 
 | Group | Mention | Example request |
 | --- | --- | --- |
+| Music | [@music-composition](../skills/studio/music/music-composition/SKILL.md) | Write an eight-bar exploration theme in D minor. Let the flute ask a question and the horn answer it. Give me the editable MIDI. |
+| Music | [@music-rendering](../skills/studio/music/music-rendering/SKILL.md) | Render the score with FluidR3 GM. Make a stereo WAV that loops on the downbeat and check the join. |
 | Games | [@game-art-direction](../optional/skills/studio/games/game-art-direction/SKILL.md) | Compare the first playable scene with the handoff. Which detail would improve the silhouette most? |
 | Games | [@game-playtest](../optional/skills/studio/games/game-playtest/SKILL.md) | Reproduce a rollover at full throttle. Fix it without losing steering and show me how to replay the turn. |
 | Science | [@scientific-validation](../optional/skills/studio/science/scientific-validation/SKILL.md) | Check the RC curve against an independent solution. Does the instrument show the correct value after a power cycle? |
 | Science | [@benchmark-study](../optional/skills/studio/science/benchmark-study/SKILL.md) | Compare native and reference predictions first, then measure fit, inference and peak memory on the same split. |
 | Delivery | [@review-to-regression](../optional/skills/studio/delivery/review-to-regression/SKILL.md) | Reproduce this QA report on the current revision and keep a regression check for each confirmed failure. |
 | Delivery | [@pages-release-proof](../optional/skills/studio/delivery/pages-release-proof/SKILL.md) | Find the revision on Pages and try the new filter there. Report any difference from the local production build. |
+
+## Compose and render a loop
+
+Try both skills together:
+
+> @music-composition @music-rendering Write a 20-second orchestral loop for
+> exploring a flooded observatory. Leave space for footsteps. Deliver the
+> score, MIDI and a stereo WAV with the reverb tail wrapped into the opening.
+
+The package includes [Lantern Tide](../skills/studio/music/music-composition/lantern.py),
+an editable example for flute, harp, cello, strings and horn. With
+[a SoundFont and FluidSynth](asset-tools.md#sampled-music) available, run
+these commands from a project with fresh output names:
+
+```sh
+music="$HOME/.config/opencode/lean-v2/skills/studio/music"
+uv run --no-config "$music/music-composition/lantern.py" --out lantern.mid
+uv run --no-config "$music/music-rendering/soundtrack.py" lantern.mid --loop --out lantern.wav
+```
+
+The MIDI has five named parts plus a tempo track. At 96 BPM the eight bars
+last exactly 20 seconds. The WAV should have 960,000 stereo frames at 48 kHz.
+Play it on repeat and check the horn release under the next harp attack.
+To change the music, copy `lantern.py` into your project and edit the copy.
+For different orchestral libraries, keep the MIDI and change the
+[instrument and rendering route](asset-tools.md#sampled-music).
 
 ## Compare a concept with a game frame
 
@@ -73,7 +103,7 @@ here; use a gameplay clip to judge timing.
 
 Run `python3 tests/benchmark_lean_prompt.py --studio` from this checkout
 with OpenCode 2.x on `PATH`. The test sends synthetic requests to a loopback
-provider in temporary homes. It checks zero Studio entries by default, two
-per group, all six together, then requests their full text and checks that
-the comparison helper is listed. It reports system prompt bytes for each
+provider in temporary homes. It checks an empty control, each optional pair,
+the two installed music skills and all eight together. It requests the full
+instructions and checks the supporting files. It reports system prompt bytes for each
 scope. It does not measure a model's skill selection or task quality.
