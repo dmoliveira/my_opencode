@@ -37,8 +37,9 @@ git tag --points-at HEAD
 
 Already using V2 from `v1.0.0`? Run `make lean-refresh BASE=cb0307d7`
 to preview the workflow changes. The refresh understands the earlier split profile.
-To add [Studio skills](studio-skills.md#enable), point the project's `skills`
-array at the group you want in your updated checkout.
+The staged profile includes [music composition and rendering](studio-skills.md#compose-and-render-a-loop).
+For the other [Studio skills](studio-skills.md#enable), point the project's
+`skills` array at the group you want in your updated checkout.
 
 **Verify V2:** run `opencode debug agents --standalone` in a neutral
 directory and in your project. Look for `build` and `reviewer`. Then

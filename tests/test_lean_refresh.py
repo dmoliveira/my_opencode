@@ -22,6 +22,7 @@ class RefreshTest(unittest.TestCase):
         self.home = self.root / "installed"
         self.repo = self.root / "repo"
         self.repo.mkdir()
+        self.enterContext(patch.object(refresh, "runtime_files", return_value=refresh.runtime_files()))
         self.enterContext(patch.object(tempfile, "tempdir", str(self.root)))
         self.enterContext(patch.object(refresh, "ROOT", self.repo))
         self.enterContext(patch.dict(os.environ, {
@@ -69,7 +70,7 @@ class RefreshTest(unittest.TestCase):
         current.write_text(json.dumps(self.desired))
         self.assertIn("/check, reviewer, handoff-reader, permissions", self.run_cli("--stage"))
         staged, = self.root.glob("opencode-lean-stage-*")
-        self.assertEqual(json.loads((staged / PROFILE).read_text()), self.desired)
+        self.assertEqual(json.loads((staged / PROFILE).read_text()), {**self.desired, "skills": [refresh.SKILL_SOURCE]})
 
     def run_cli(self, *extra, status=0):
         output = io.StringIO()
@@ -84,6 +85,7 @@ class RefreshTest(unittest.TestCase):
         self.local["providers"] = {"PRIVATE": {"settings": {"apiKey": "{env:PRIVATE}"}}}
         self.local["commands"]["PRIVATE"] = {"template": "PRIVATE"}
         self.local["commands"]["check"]["description"] = "PRIVATE"
+        self.local["skills"] = ["~/private-skills"]
         self.local["agents"]["reviewer"]["steps"] = 3
         self.profile.write_text(json.dumps(self.local))
         (self.home / SHELL).write_text("PRIVATE guidance")
@@ -103,6 +105,7 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual((staged / SHELL).read_bytes(), original[SHELL])
         candidate = json.loads((staged / PROFILE).read_text())
         self.assertEqual(candidate["providers"], self.local["providers"])
+        self.assertEqual(candidate["skills"], [refresh.SKILL_SOURCE, "~/private-skills"])
         self.assertEqual(candidate["permissions"], [*self.desired["permissions"], custom])
         self.assertEqual(candidate["commands"]["PRIVATE"], self.local["commands"]["PRIVATE"])
         self.assertEqual(candidate["commands"]["check"]["description"], "PRIVATE")
@@ -112,6 +115,33 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(candidate["agents"]["handoff-reader"], self.desired["agents"]["handoff-reader"])
         with patch.dict(os.environ, HOME=str(staged)):
             self.assertIn("Workflow updates: none", self.run_cli())
+
+    def test_refresh_retains_personal_resources_and_blocks_edited_scores(self):
+        self.run_cli("--stage")
+        staged, = self.root.glob("opencode-lean-stage-*")
+        local = refresh.PACKAGE / "skills/local/SKILL.md"
+        (staged / local).parent.mkdir()
+        (staged / local).write_text("personal")
+        with patch.dict(os.environ, HOME=str(staged)):
+            self.run_cli("--stage")
+            candidate, = (p for p in self.root.glob("opencode-lean-stage-*") if p != staged)
+            self.assertEqual("personal", (candidate / local).read_text())
+            self.assertNotIn("skills/local/SKILL.md", json.loads((candidate / refresh.INVENTORY).read_text()))
+            score = staged / refresh.PACKAGE / "skills/studio/music/music-composition/lantern.py"
+            score.write_text("my arrangement")
+            self.assertIn("Manual merge required", self.run_cli("--stage", status=1))
+            self.assertEqual("my arrangement", score.read_text())
+
+    def test_refuses_to_stage_over_a_larger_package(self):
+        self.run_cli("--stage")
+        staged, = self.root.glob("opencode-lean-stage-*")
+        manifest = staged / refresh.INVENTORY
+        previous = json.loads(manifest.read_text())
+        previous["plugin/another-package.py"] = "0" * 64
+        manifest.write_text(json.dumps(previous))
+        with patch.dict(os.environ, HOME=str(staged)):
+            self.assertIn("Manual merge required", self.run_cli("--stage", status=1))
+        self.assertEqual([staged], list(self.root.glob("opencode-lean-stage-*")))
 
     def test_existing_personal_reader_blocks_automatic_addition(self):
         self.local["agents"]["handoff-reader"] = {"system": "PRIVATE"}
@@ -150,3 +180,33 @@ class RefreshTest(unittest.TestCase):
             self.assertIn("temporary directory", self.run_cli("--stage", status=2))
         self.assertFalse(list(self.root.glob("opencode-lean-stage-*")))
         self.assertTrue(self.active.samefile(self.profile))
+
+
+class MusicInstallTest(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, {"HOME": str(self.home)}, clear=True))
+
+    def test_global_install_is_self_contained_and_refuses_replacement(self):
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(0, refresh.main(["--install"]))
+            config = json.loads(refresh.installed(self.home)[PROFILE])
+            skills = Path(config["skills"][0]).expanduser()
+            self.assertEqual({p.parent.name for p in skills.rglob("SKILL.md")},
+                             {"music-composition", "music-rendering"})
+            for name in ("soundfonts.py", "synth.py", "soundtrack.py"):
+                self.assertTrue((skills / "studio/music/music-rendering" / name).is_file())
+            self.assertTrue((skills / "studio/music/music-composition/lantern.py").is_file())
+            self.assertFalse(any(p.is_symlink() for p in (self.home / refresh.PACKAGE).rglob("*")))
+            (self.home / SHELL).write_text("personal")
+            self.assertEqual(2, refresh.main(["--install"]))
+            self.assertEqual("personal", (self.home / SHELL).read_text())
+
+    def test_activation_failure_rolls_back_without_writing_through_links(self):
+        with redirect_stderr(io.StringIO()):
+            with patch.object(Path, "symlink_to", side_effect=OSError):
+                self.assertEqual(2, refresh.main(["--install"]))
+            self.assertEqual([], list(self.home.iterdir()))
+            (self.home / ".local").symlink_to(self.home)
+            self.assertEqual(2, refresh.main(["--install"]))
+            self.assertFalse((self.home / refresh.PACKAGE).exists())

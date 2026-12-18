@@ -9,6 +9,14 @@ Repository tags and OpenCode CLI versions are independent.
 
 [Changes since v2.0.0](https://github.com/dmoliveira/my_opencode/compare/v2.0.0...main)
 
+- **Added:** [Music Composition and Music Rendering](docs/studio-skills.md#compose-and-render-a-loop)
+  with an editable five-part score, MIDI export, local FluidSynth rendering,
+  convolution reverb and stereo WAV loop checks. The renderer also masters
+  stereo bounces from other samplers.
+- **Added:** [`make lean-install`](docs/quickstart.md#native-v2-profile) installs
+  the profile, review helper and both music skills globally. Preview existing
+  installations with `make lean-refresh` and check local banks with `make asset-doctor`.
+
 ## Published highlights
 
 [Studio skills](#v200---2026-12-17) · [Lean V2](#v100---2026-12-16) · [Session recovery](#v0422---2026-04-18) · [Review and delivery](#v041---2026-03-01) · [CLI and planning](#v030---2026-02-19) · [First release](#v010---2026-02-11)

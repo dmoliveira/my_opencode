@@ -39,7 +39,10 @@ working tree and non-ignored new files.
 | Shell | Use it for |
 | --- | --- |
 | `make help` | List available targets. |
-| `make lean-v2-config` | Print the native profile without applying it. |
+| `make lean-v2-config` | Print the global profile without applying it. |
+| `make lean-package` | Inspect a fresh install in a temporary home. |
+| `make lean-install` | [Install the profile and music skills](quickstart.md#native-v2-profile) in a new setup. |
+| `make asset-doctor` | Check [music tools and SoundFonts](asset-tools.md#sampled-music) without rendering audio. |
 | `make quality-status` | Find the active [standalone Python settings](command-handbook.md#standalone-settings) and quality profile. |
 | `make context` | Compare live settings, instructions and installed helpers with the profile. |
 | `make context BRIEF=1 CACHE=1` | Check [room before compaction and cache reuse](lean-tools.md#context-pressure-and-cache-reuse). Add `TOTALS=1` for the whole session. |

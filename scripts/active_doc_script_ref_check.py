@@ -41,7 +41,7 @@ def local_target(doc: Path, link: str) -> tuple[Path, str] | None:
 
 def main() -> int:
     patterns = (
-        "*.md", ".github/*.md", "docs/**/*.md", "instructions/*.md", "optional/**/*.md",
+        "*.md", ".github/*.md", "docs/**/*.md", "instructions/*.md", "optional/**/*.md", "skills/**/*.md",
         "artifacts/design/README.md", "demo/**/*.md", "plugin/*/*/README.md",
     )
     docs = [p for pattern in patterns for p in REPO_ROOT.glob(pattern) if not p.is_symlink()]

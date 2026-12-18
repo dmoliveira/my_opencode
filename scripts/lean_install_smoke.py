@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 
-from lean_refresh import HELPER, ROOT, SOURCES, read_regular, stage
+from lean_refresh import HELPER, PACKAGE, checkout, stage
 
 
 def main() -> None:
@@ -19,7 +19,7 @@ def main() -> None:
     if not binary:
         raise SystemExit("install-test: OpenCode 2.x is required")
     binary = os.path.abspath(binary)
-    home = stage({target: read_regular(ROOT / name) for target, name in SOURCES.items()})
+    home = stage(checkout())
     env = {
         "HOME": str(home),
         "PATH": os.environ["PATH"],
@@ -45,6 +45,13 @@ def main() -> None:
         missing = {"build", "reviewer", "handoff-reader"} - {agent["id"] for agent in agents}
         if missing:
             raise SystemExit(f"install-test: missing agents: {sorted(missing)}")
+        music = home / PACKAGE / "skills/studio/music"
+        for script in ("music-composition/lantern.py", "music-rendering/soundtrack.py"):
+            if not (music / script).is_file():
+                raise SystemExit(f"install-test: missing music helper: {script}")
+        report = json.loads(run("python3", "-I", "-B", home / PACKAGE / "scripts/asset_doctor.py", "--json"))
+        if report["local_music"]["render"] != "not-tested":
+            raise SystemExit("install-test: music inventory must not render audio")
         run("git", "init", "--quiet", "project")
         # Run the installed helper from an empty checkout with no inherited Git state.
         result = subprocess.run(
@@ -53,7 +60,7 @@ def main() -> None:
         )
         if result.stdout.strip() != "No changes in scope.":
             raise SystemExit("install-test: unexpected review scope")
-        print(f"install-test: PASS ({version}, profile and review helper)")
+        print(f"install-test: PASS ({version}, profile, music helpers and review helper)")
     finally:
         shutil.rmtree(home)
 
